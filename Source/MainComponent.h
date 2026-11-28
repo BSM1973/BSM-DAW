@@ -401,44 +401,82 @@ public:
         refreshLibertyTrackHeaderMixLayout(this);
         repaint();
     }
+    // Separate visual rows from the audio/MIDI lane identity and mixer order.
+    static constexpr int folderRowHeight=38;
+    const std::vector<LibertyTrackFolders::VisualRow>& getArrangeVisualRows() const
+    {
+        const int a=getAudioTrackCount(),m=getMidiTrackCount(),i=getInstrumentTrackCount();
+        if(visualFolderVersion!=trackFolders.version()||visualAudio!=a||visualMidi!=m||visualInstrument!=i||visualOrder!=arrangeTrackOrder)
+        {
+            std::vector<int> order;
+            for(int r=0;r<a+m+i;++r)order.push_back(getLogicalTrackAtDisplayRow(r));
+            visualRows=trackFolders.visualRows(order,a,m,i);
+            visualOrder=arrangeTrackOrder;
+            visualFolderVersion=trackFolders.version();visualAudio=a;visualMidi=m;visualInstrument=i;
+        }
+        return visualRows;
+    }
+    int getArrangeVisualRowCount() const noexcept {return (int)getArrangeVisualRows().size();}
+    int getArrangeVisualHeight(int r) const noexcept
+    {
+        const auto& v=getArrangeVisualRows();
+        if(r<0||r>=(int)v.size())return 0;
+        return v[(size_t)r].logical<0?folderRowHeight:getArrangeTrackHeight(v[(size_t)r].logical);
+    }
+    int getArrangeVisualTop(int r) const noexcept
+    {
+        const int first=getTrackScrollRows();
+        int y=getArrangeTop();
+        if(r<first)for(int j=r;j<first;++j)y-=getArrangeVisualHeight(j);
+        else for(int j=first;j<r;++j)y+=getArrangeVisualHeight(j);
+        return y;
+    }
     int getArrangeTrackTop(int logicalRow) const noexcept
     {
-        const int displayRow = getDisplayRowForLogicalTrack(logicalRow);
-        const int first = getTrackScrollRows();
-        int y = getArrangeTop();
-        if (displayRow < first)
-        {
-            for (int row = displayRow; row < first; ++row)
-                y -= getArrangeTrackHeight(getLogicalTrackAtDisplayRow(row));
-        }
-        else
-        {
-            for (int row = first; row < displayRow; ++row)
-                y += getArrangeTrackHeight(getLogicalTrackAtDisplayRow(row));
-        }
-        return y;
+        if(logicalRow<0||logicalRow>=getTotalArrangeTrackCount())return -100000;
+        const auto& v=getArrangeVisualRows();
+        for(int r=0;r<(int)v.size();++r)if(v[(size_t)r].logical==logicalRow)return getArrangeVisualTop(r);
+        return -100000; // hidden rows never intersect the arranger viewport
+    }
+    int getArrangeVisualAtY(int y) const noexcept
+    {
+        if(y<getArrangeTop()||y>=getMixerTop())return -1;
+        int top=getArrangeTop();
+        for(int r=getTrackScrollRows();r<getArrangeVisualRowCount();++r)
+        {top+=getArrangeVisualHeight(r);if(y<top)return r;}
+        return -1;
     }
     int getArrangeTrackAtY(int y) const noexcept
     {
-        if (y < getArrangeTop() || y >= getMixerTop()) return -1;
-        int top = getArrangeTop();
-        for (int row = getTrackScrollRows(); row < getTotalArrangeTrackCount(); ++row)
-        {
-            const int logical = getLogicalTrackAtDisplayRow(row);
-            top += getArrangeTrackHeight(logical);
-            if (y < top) return logical;
-        }
-        return -1;
+        const int r=getArrangeVisualAtY(y);
+        return r<0?-1:getArrangeVisualRows()[(size_t)r].logical;
     }
+    juce::String getArrangeFolderAtY(int y) const
+    {
+        const int r=getArrangeVisualAtY(y);
+        return r<0?juce::String():getArrangeVisualRows()[(size_t)r].folder;
+    }
+    int getArrangeTrackDepth(int logical) const
+    {
+        for(const auto& r:getArrangeVisualRows())if(r.logical==logical)return r.depth;
+        return 0;
+    }
+    void refreshTrackFolderLayout()
+    {
+        trackScrollRows=getTrackScrollRows();
+        refreshLibertyRecordingTrackLayout(this);
+        refreshLibertyTrackHeaderMixLayout(this);
+        repaint();
+    }
+    void showTrackFolderMenu(const juce::String&,juce::Point<int>);
     bool draggingPlayheadMarker = false;
-    int getTrackScrollRows() const noexcept { return trackScrollRows; }
+    int getTrackScrollRows() const noexcept {return juce::jlimit(0,juce::jmax(0,getArrangeVisualRowCount()-1),trackScrollRows);}
     void setTrackScrollRows(int rows) noexcept
     {
-        const int next = juce::jlimit(0, juce::jmax(0, getTotalArrangeTrackCount() - 1), rows);
-        if (trackScrollRows == next) return;
-        trackScrollRows = next;
-        // Native track-header controls must follow the scroll synchronously,
-        // not on the next periodic timer tick.
+        const int next=juce::jlimit(0,juce::jmax(0,getArrangeVisualRowCount()-1),rows);
+        if(trackScrollRows==next)return;
+        trackScrollRows=next;
+        refreshLibertyRecordingTrackLayout(this);
         refreshLibertyTrackHeaderMixLayout(this);
         repaint();
     }
@@ -501,6 +539,10 @@ public:
     }
     std::vector<int> arrangeTrackOrder;
     LibertyTrackFolders::Model trackFolders;
+    mutable std::vector<LibertyTrackFolders::VisualRow> visualRows;
+    mutable std::vector<int> visualOrder;
+    mutable std::uint64_t visualFolderVersion=0;
+    mutable int visualAudio=-1,visualMidi=-1,visualInstrument=-1;
     // Stable presentation IDs (A, M, I, B) for the Console de mixage.
     // Does not mutate audio, MIDI, instrument or clip identity.
     juce::StringArray mixerStripOrder;

@@ -211,19 +211,18 @@ public:
         if(isLibertyMixConsoleVisible(&owner))return;
         // Track overlays belong strictly to the arranger viewport. Never allow
         // dynamic rows to paint over the fixed mixer at the bottom.
-        g.reduceClipRegion(juce::Rectangle<int>(0, 108, getWidth(),
-                                                juce::jmax(0, owner.getHeight() - 108 - 218)));
+        g.reduceClipRegion(juce::Rectangle<int>(0, owner.getArrangeTop(), getWidth(),
+                                                juce::jmax(0, owner.getMixerTop()-owner.getArrangeTop())));
         const double pixelsPerSecond = getLibertyTimelinePixelsPerSecond();
-        const int rowH = getLibertyTrackRowHeight();
-
         const int totalTracks=owner.getTotalArrangeTrackCount(); ensureTrackMetadata(totalTracks);
-        const int scroll=owner.getTrackScrollRows();
         for (int i = 0; i < totalTracks; ++i)
         {
             const int id = colourIds[(size_t)i];
             const auto colour = colourForId(id);
-            const int rowY = 76 + rulerH + (i-scroll) * rowH;
+            const int rowY=owner.getArrangeTrackTop(i),rowH=owner.getArrangeTrackHeight(i);
+            if(rowY<owner.getArrangeTop()||rowY>=owner.getMixerTop())continue;
             const auto header = juce::Rectangle<int>(0, rowY, headerW, rowH);
+            const int indent=juce::jmin(4,owner.getArrangeTrackDepth(i))*8;
 
             if (id != colourDefault)
             {
@@ -258,6 +257,7 @@ public:
             if (editingTrack != i)
             {
                 const auto titleArea = juce::Rectangle<int>(8, rowY + 6, 96, 24);
+                if(indent>0){g.setColour(juce::Colour(0xff80a9b5));g.drawVerticalLine(9,(float)rowY+4,(float)rowY+30);}
                 g.setColour(juce::Colour(0xff1e232a));
                 g.fillRect(titleArea);
                 if (id != colourDefault)
@@ -267,7 +267,7 @@ public:
                 }
                 g.setColour(juce::Colours::white);
                 g.setFont(juce::Font(13.0f, juce::Font::bold));
-                g.drawText(effectiveTrackName(owner,i), titleArea.reduced(4, 0), juce::Justification::centredLeft, true);
+                g.drawFittedText(effectiveTrackName(owner,i), titleArea.withTrimmedLeft(indent).reduced(4,0), juce::Justification::centredLeft,1);
             }
 
             if (i < owner.getAudioTrackCount())
@@ -313,19 +313,15 @@ private:
     void beginRename(juce::Point<int> point)
     {
         if (point.x < 8 || point.x > 104) return;
-        const int rowH = getLibertyTrackRowHeight();
-        const int y = point.y - 76 - rulerH;
-        if (y < 0) return;
-        const int visibleTrack = y / rowH;
-        const int track = visibleTrack + owner.getTrackScrollRows();
-        const int localY = y % rowH;
+        const int track=owner.getArrangeTrackAtY(point.y);
+        const int localY=point.y-owner.getArrangeTrackTop(track);
         const int totalTracks=owner.getTotalArrangeTrackCount(); ensureTrackMetadata(totalTracks);
         if (track < 0 || track >= totalTracks || localY < 4 || localY > 32) return;
 
         if (editingTrack >= 0) finishRename(true);
         editingTrack = track;
         renameEditor.setText(effectiveTrackName(owner,track), false);
-        renameEditor.setBounds(8, 76 + rulerH + (track-owner.getTrackScrollRows()) * rowH + 6, 96, 24);
+        renameEditor.setBounds(8, owner.getArrangeTrackTop(track)+6, 96, 24);
         renameEditor.setVisible(true);
         renameEditor.toFront(true);
         renameEditor.grabKeyboardFocus();
@@ -355,10 +351,7 @@ private:
     {
         const auto p = event.getPosition();
         if (p.x < 0 || p.x >= headerW || p.y >= owner.getMixerTop()) return;
-        const int rowH = getLibertyTrackRowHeight();
-        const int y = p.y - 76 - rulerH;
-        if (y < 0) return;
-        const int track = y / rowH + owner.getTrackScrollRows();
+        const int track=owner.getArrangeTrackAtY(p.y);
         const int totalTracks=owner.getTotalArrangeTrackCount(); ensureTrackMetadata(totalTracks);
         if (track < 0 || track >= totalTracks) return;
 
@@ -386,7 +379,11 @@ private:
     void resized() override
     {
         if (editingTrack >= 0)
-            renameEditor.setBounds(8, 76 + rulerH + (editingTrack-owner.getTrackScrollRows()) * getLibertyTrackRowHeight() + 6, 96, 24);
+        {
+            const int y=owner.getArrangeTrackTop(editingTrack);
+            if(y<owner.getArrangeTop()||y+30>owner.getMixerTop())finishRename(true);
+            else renameEditor.setBounds(8,y+6,96,24);
+        }
     }
 
     void timerCallback() override

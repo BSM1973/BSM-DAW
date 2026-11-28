@@ -6,6 +6,9 @@ double getLibertySnapStepSeconds(double bpm) noexcept;
 void ensureLibertyTrackHeaderMixControls(MainComponent* owner);
 void showLibertyTrackHeaderColourMenu(MainComponent&, juce::Point<int>, int);
 int getLibertyTrackColourId(int);
+juce::Colour libertySharedTrackColour(int);
+void showLibertyMixerColourPalette(juce::Point<int>,int,std::function<void(int)>);
+void visitLibertyFolderMidiRegions(MainComponent&,bool,int,const std::function<void(double,double)>&);
 constexpr juce::uint32 libertyTrackPalette[33] = {
     0xff31506a, 0xff3b82f6, 0xff22c55e, 0xffeab308, 0xfff97316,
     0xffef4444, 0xffa855f7, 0xffec4899, 0xff14b8a6,
@@ -1975,14 +1978,66 @@ void MainComponent::drawTrackArea(juce::Graphics& g, juce::Rectangle<int> area)
         g.drawText(juce::String(i + 1), x + 6, ruler.getY() + 7, 35, 18, juce::Justification::left);
     }
 
-    const int totalRows = audioCount + midiCount + instrumentCount;
-    // Draw the final partially visible row too, but clip it strictly to the
-    // arranger viewport. This makes the grid meet the mixer with no dead strip.
+    const auto& visual=getArrangeVisualRows();
+    const int totalRows=(int)visual.size();
     for (int displayRow = scrollRows; displayRow < totalRows; ++displayRow)
     {
-        const int logicalRow = getLogicalTrackAtDisplayRow(displayRow);
-        const int laneTop = getArrangeTrackTop(logicalRow);
-        const int laneHeight = getArrangeTrackHeight(logicalRow);
+        const auto& visualRow=visual[(size_t)displayRow];
+        const int logicalRow=visualRow.logical;
+        const int laneTop=getArrangeVisualTop(displayRow);
+        const int laneHeight=getArrangeVisualHeight(displayRow);
+        if(logicalRow<0)
+        {
+            const auto* folder=trackFolders.find(visualRow.folder);
+            if(laneTop>=rows.getBottom())break;
+            if(!folder)continue;
+            const auto lane=juce::Rectangle<int>(rows.getX(),laneTop,rows.getWidth(),laneHeight).getIntersection(rows);
+            if(lane.isEmpty())continue;
+            juce::Graphics::ScopedSaveState state(g);g.reduceClipRegion(lane);
+            const auto accent=libertySharedTrackColour(folder->colour);
+            g.setColour(juce::Colour(0xff22323e));g.fillRect(lane);
+            g.setColour(accent.withAlpha(.32f));g.fillRect(lane.withWidth(headerW));
+            g.setColour(accent);g.fillRect(0,laneTop,4,laneHeight);
+            const int x=17+juce::jmin(visualRow.depth,8)*12;
+            juce::Path arrow;
+            if(folder->collapsed){arrow.startNewSubPath((float)x,(float)laneTop+12);arrow.lineTo((float)x+6,(float)laneTop+19);arrow.lineTo((float)x,(float)laneTop+26);}
+            else{arrow.startNewSubPath((float)x-2,(float)laneTop+15);arrow.lineTo((float)x+4,(float)laneTop+21);arrow.lineTo((float)x+10,(float)laneTop+15);}
+            g.setColour(juce::Colour(0xffe6f0f5));g.strokePath(arrow,juce::PathStrokeType(1.6f));
+            const float ix=(float)x+16,iy=(float)laneTop+11;
+            g.setColour(accent.brighter(.45f));
+            if(folder->icon==1){g.fillEllipse(ix,iy,15.f,15.f);}
+            else if(folder->icon==2){g.drawRoundedRectangle(ix,iy,16.f,16.f,2.f,1.5f);g.drawLine(ix+4,iy+4,ix+12,iy+12,1.4f);}
+            else if(folder->icon==3){juce::Path diamond;diamond.startNewSubPath(ix+8,iy);diamond.lineTo(ix+16,iy+8);diamond.lineTo(ix+8,iy+16);diamond.lineTo(ix,iy+8);diamond.closeSubPath();g.fillPath(diamond);}
+            else{g.fillRoundedRectangle(ix,iy+4,18.f,12.f,2.f);g.fillRoundedRectangle(ix+1,iy,8.f,6.f,1.5f);}
+            const auto members=trackFolders.membersRecursive(folder->id);
+            g.setColour(juce::Colour(0xffe8f2f6));g.setFont(juce::Font(13.f,juce::Font::bold));
+            g.drawFittedText(folder->name,x+40,laneTop+3,juce::jmax(1,headerW-x-126),laneHeight-6,juce::Justification::centredLeft,1);
+            g.setFont(juce::Font(11.f));g.setColour(juce::Colour(0xff9db8c6));
+            g.drawFittedText(juce::String((int)members.size())+" pistes",headerW-84,laneTop+3,68,laneHeight-6,juce::Justification::centredRight,1);
+            const auto region=lane.withTrimmedLeft(headerW);
+            auto drawRegion=[&](double start,double length)
+            {
+                if(!std::isfinite(start)||!std::isfinite(length)||length<=0)return;
+                const double left=headerW+start*pixelsPerSecond,right=left+length*pixelsPerSecond;
+                const int l=(int)juce::jlimit((double)region.getX(),(double)region.getRight(),left);
+                const int r=(int)juce::jlimit((double)region.getX(),(double)region.getRight(),right);
+                if(r<=l)return;
+                g.setColour(accent.withAlpha(.58f));g.fillRoundedRectangle((float)l,(float)laneTop+13,(float)(r-l),12.f,2.f);
+            };
+            for(auto key:members)
+            {
+                if(!key.valid(audioCount,midiCount,instrumentCount))continue;
+                if(key.kind==0)for(const auto& clip:audioEngine.getArrangementAudioClips(key.lane))drawRegion(clip.startSeconds,clip.lengthSeconds);
+                else
+                {
+                    visitLibertyFolderMidiRegions(*this,key.kind==2,key.lane,drawRegion);
+                    if(key.kind==2&&(size_t)key.lane<instrumentStepSequencers.size())
+                        for(const auto& clip:instrumentStepSequencers[(size_t)key.lane].timelineClips)drawRegion(clip.startSeconds,clip.lengthSeconds);
+                }
+            }
+            g.setColour(juce::Colour(0xff405563));g.drawHorizontalLine(lane.getBottom()-1,0.f,(float)lane.getRight());
+            continue;
+        }
         auto row = juce::Rectangle<int>(rows.getX(), laneTop, rows.getWidth(), laneHeight);
         if (row.getY() >= rows.getBottom()) break;
         row = row.getIntersection(rows);
@@ -2008,7 +2063,7 @@ void MainComponent::drawTrackArea(juce::Graphics& g, juce::Rectangle<int> area)
         for (int grip = 0; grip < 3; ++grip)
             g.fillRoundedRectangle(4.0f, (float)row.getY() + 12.0f + grip * 6.0f,
                                    6.0f, 2.0f, 1.0f);
-        if (draggingArrangeTrack >= 0 && arrangeDropDisplayRow == displayRow)
+        if (draggingArrangeTrack >= 0 && arrangeDropDisplayRow == getDisplayRowForLogicalTrack(logicalRow))
         {
             g.setColour(juce::Colour(0xff5ee0e7));
             g.fillRoundedRectangle(1.0f, (float)row.getY(), (float)juce::jmax(1,headerW - 2), 3.0f, 1.5f);
@@ -2291,18 +2346,19 @@ void MainComponent::drawTrackArea(juce::Graphics& g, juce::Rectangle<int> area)
     // header backgrounds. The independent overlay can be occluded by other
     // child components, so it must not be the only visible colour indicator.
 
-    for (int track = scrollRows; track < audioCount + midiCount + instrumentCount; ++track)
+    for (int track = 0; track < audioCount + midiCount + instrumentCount; ++track)
     {
-        const int y = rows.getY() + (track - scrollRows) * rowH;
-        if (y >= rows.getBottom()) break;
+        const int y = getArrangeTrackTop(track);
+        const int trackHeight=getArrangeTrackHeight(track);
+        if(y<rows.getY()||y>=rows.getBottom())continue;
         const int colourId = getLibertyTrackColourId(track);
         if (colourId <= 0 || colourId >= 33) continue;
         const auto colour = juce::Colour(libertyTrackPalette[colourId]);
         g.setColour(colour.withAlpha(0.16f));
-        g.fillRect(0, y, headerW, juce::jmin(rowH, rows.getBottom() - y));
+        g.fillRect(0, y, headerW, juce::jmin(trackHeight, rows.getBottom() - y));
         g.setColour(colour);
         // Preserve the original left-edge track-type stripe (drawn earlier).
-        g.fillRect(10, y, 4, juce::jmin(rowH, rows.getBottom() - y));
+        g.fillRect(10, y, 4, juce::jmin(trackHeight, rows.getBottom() - y));
         g.fillRect(10, y, headerW - 10, 3);
     }
 
@@ -2948,6 +3004,53 @@ void showLibertyAIComposer2(MainComponent&);
 void showLibertyAIArranger(MainComponent&);
 void showLibertyAISongBrain(MainComponent&);
 
+void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> screenPoint)
+{
+    const auto* f=trackFolders.find(id);if(!f)return;
+    juce::PopupMenu menu,icons,parents;
+    menu.addItem(1,f->collapsed?juce::String::fromUTF8("Déplier"):juce::String("Replier"));
+    menu.addItem(2,"Renommer...",!f->locked);
+    menu.addItem(3,"Couleur...",!f->locked);
+    const juce::StringArray labels{"Dossier","Cercle","Module","Losange"};
+    for(int i=0;i<labels.size();++i)icons.addItem(20+i,labels[i],!f->locked,f->icon==i);
+    menu.addSubMenu("Icône",icons,!f->locked);
+    menu.addItem(4,"Verrouiller l'organisation",true,f->locked);
+    menu.addItem(5,"Monter le dossier",!f->locked);menu.addItem(6,"Descendre le dossier",!f->locked);
+    parents.addItem(7,"Racine",!f->locked,f->parent.isEmpty());
+    std::vector<juce::String> ids;
+    for(const auto& candidate:trackFolders.all())
+        if(candidate.id!=id&&!trackFolders.isDescendant(candidate.id,id))
+        {ids.push_back(candidate.id);parents.addItem(100+(int)ids.size()-1,candidate.name,!candidate.locked,candidate.id==f->parent);}
+    menu.addSubMenu("Placer dans un dossier",parents,!f->locked);
+    menu.addItem(8,"Dissocier (conserver les pistes)",!f->locked);
+    juce::Component::SafePointer<MainComponent> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({screenPoint.x,screenPoint.y,1,1}),
+        [safe,id,ids,screenPoint](int result)
+    {
+        if(!safe||result==0)return;
+        auto& model=safe->trackFolders;const auto* folder=model.find(id);if(!folder)return;
+        if(result==1)model.setCollapsed(id,!folder->collapsed);
+        else if(result==4)model.setLocked(id,!folder->locked);
+        else if(result==5||result==6)model.moveSibling(id,result==5?-1:1);
+        else if(result==7)model.setParent(id,{});
+        else if(result==8)model.erase(id);
+        else if(result>=20&&result<24)model.setIcon(id,result-20);
+        else if(result>=100&&result-100<(int)ids.size())model.setParent(id,ids[(size_t)(result-100)]);
+        else if(result==3)
+            showLibertyMixerColourPalette(screenPoint,folder->colour,[safe,id](int colour)
+            {if(safe){safe->trackFolders.setColour(id,colour);safe->refreshTrackFolderLayout();}});
+        else if(result==2)
+        {
+            auto* dialog=new juce::AlertWindow("Renommer le dossier","Nom :",juce::AlertWindow::NoIcon);
+            dialog->addTextEditor("name",folder->name,"Nom");
+            dialog->addButton("Annuler",0);dialog->addButton("OK",1);
+            dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe,id,dialog](int accepted)
+            {if(safe&&accepted==1){safe->trackFolders.rename(id,dialog->getTextEditorContents("name"));safe->refreshTrackFolderLayout();}}),true);
+        }
+        safe->refreshTrackFolderLayout();
+    });
+}
+
 void MainComponent::performMainMenuAction(int commandId)
 {
     switch (commandId)
@@ -3003,10 +3106,10 @@ void MainComponent::performMainMenuAction(int commandId)
                             auto id=safe->trackFolders.create(name);
                             if(id.isNotEmpty()&&hasTrack)safe->trackFolders.assign(id,key,safe->getAudioTrackCount(),safe->getMidiTrackCount(),safe->getInstrumentTrackCount());
                         }
-                        safe->repaint();
+                        safe->refreshTrackFolderLayout();
                     }),true);
                 }
-                safe->repaint();
+                safe->refreshTrackFolderLayout();
             });
             break;
         }
@@ -3948,6 +4051,20 @@ void MainComponent::mouseDown(const juce::MouseEvent& event)
     // A listener attached recursively receives the original child event.
     // Always convert to MainComponent coordinates before dock hit-testing.
     const auto p = event.getEventRelativeTo(this).getPosition();
+    if(!isLibertyMixConsoleVisible(this)&&!isLibertyPerformVisible(this))
+    {
+        const auto folderId=getArrangeFolderAtY(p.y);
+        if(folderId.isNotEmpty())
+        {
+            if(p.x>=14&&p.x<trackHeaderWidth)
+            {
+                if(event.mods.isPopupMenu())showTrackFolderMenu(folderId,event.getScreenPosition());
+                else if(event.mods.isLeftButtonDown())
+                    if(const auto* f=trackFolders.find(folderId)){trackFolders.setCollapsed(folderId,!f->collapsed);refreshTrackFolderLayout();}
+            }
+            return;
+        }
+    }
     if (dockStepSequencerMode && !dockMixerMode && !dockCollapsed
         && beginPolyGridPointer(p, polyGridDockArea(), event.mods, event.getNumberOfClicks()))
         return;
@@ -5258,6 +5375,15 @@ void MainComponent::mouseUp(const juce::MouseEvent& event)
         const int target = arrangeDropDisplayRow;
         draggingArrangeTrack = -1;
         arrangeDropDisplayRow = -1;
+        const auto dropPoint=event.getEventRelativeTo(this).getPosition();
+        const auto folderId=dropPoint.x>=0&&dropPoint.x<trackHeaderWidth?getArrangeFolderAtY(dropPoint.y):juce::String();
+        if(event.getDistanceFromDragStart()>=5&&folderId.isNotEmpty())
+        {
+            const auto key=LibertyTrackFolders::fromLogical(movedTrack,getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
+            trackFolders.assign(folderId,key,getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
+            refreshTrackFolderLayout();
+            return;
+        }
         if (event.getDistanceFromDragStart() >= 5 && moveArrangeTrackToDisplayRow(movedTrack,target))
         {
             // ARRANGEMENT is authoritative when it reorders a lane directly.

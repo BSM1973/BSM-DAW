@@ -155,7 +155,7 @@ public:
   if(wheel.deltaY==0.0f || e.mods.isCtrlDown() || e.mods.isCommandDown())return;
   const int current=owner.getTrackScrollRows();
   const int step=wheel.deltaY<0.0f ? 1 : -1;
-  const int next=juce::jlimit(0,juce::jmax(0,owner.getTotalArrangeTrackCount()-1),current+step);
+  const int next=juce::jlimit(0,juce::jmax(0,owner.getArrangeVisualRowCount()-1),current+step);
   if(next!=current){owner.setTrackScrollRows(next);refreshTrackLayout();}
  }
  void paint(juce::Graphics&g)override
@@ -276,7 +276,7 @@ auto* v=c.vol.get();v->setSliderStyle(juce::Slider::LinearHorizontal);v->setScro
          const int logical=logicalTrack(i);
          const int y=owner.getArrangeTrackTop(logical);
          const int rh=owner.getArrangeTrackHeight(logical);
-         const bool middleVisible=owner.getDisplayRowForLogicalTrack(logical)>=owner.getTrackScrollRows() && y>=owner.getArrangeTop() && y+94<=owner.getMixerTop() && rh>=94;
+         const bool middleVisible=y>=owner.getArrangeTop() && y+94<=owner.getMixerTop() && rh>=94;
          const bool volumeVisible=middleVisible && y+132<=owner.getMixerTop() && rh>=132;
          c.vol->setVisible(volumeVisible);c.pan->setVisible(middleVisible);
          c.mute->setVisible(middleVisible);c.solo->setVisible(middleVisible);
@@ -306,7 +306,6 @@ auto* v=c.vol.get();v->setSliderStyle(juce::Slider::LinearHorizontal);v->setScro
              // Determine visibility from this row's actual bounds instead.
              const int firstInstrument=owner.getAudioTrackCount()+owner.getMidiTrackCount();
              const bool visible=logical>=firstInstrument
-                 && owner.getDisplayRowForLogicalTrack(logical)>=owner.getTrackScrollRows()
                  && rh>=31 && y>=owner.getArrangeTop()
                  && selectorY+24<=owner.getMixerTop()
                  && owner.getArrangeTrackAtY(selectorY+12)==logical;

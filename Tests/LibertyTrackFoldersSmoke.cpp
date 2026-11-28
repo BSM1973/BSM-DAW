@@ -21,6 +21,18 @@ int main()
        restored.find(b)->name!="Keys"||restored.find(a)->members.size()!=2) return 7;
     if(!restored.detach(midi)||restored.folderFor(midi).isNotEmpty()||!restored.erase(a)||
        restored.folderFor(audio).isNotEmpty()||restored.folderFor(inst)!=b) return 8;
+    const auto parent=restored.create("Parent");
+    if(!restored.setParent(b,parent)||restored.setParent(parent,b))return 10;
+    if(!restored.setColour(b,32)||!restored.setIcon(b,3)||!restored.setCollapsed(parent,true))return 11;
+    auto rows=restored.visualRows({0,1,2,3,4},2,1,2);
+    if(rows.size()!=5||rows.front().folder!=parent||std::any_of(rows.begin(),rows.end(),[](const auto& r){return r.logical==3;}))return 12;
+    if(!restored.setCollapsed(parent,false))return 13;
+    rows=restored.visualRows({0,1,2,3,4},2,1,2);
+    if(rows.size()!=7||rows[0].folder!=parent||rows[1].folder!=b||rows[2].logical!=3||rows[2].depth!=2)return 14;
+    if(!restored.setLocked(b,true)||restored.setColour(b,1)||restored.detach(inst))return 15;
+    juce::XmlElement nested("Project");restored.write(nested);
+    Model copy;copy.read(nested.getChildByName("TrackFolders"),2,1,2);
+    if(!copy.find(b)||copy.find(b)->parent!=parent||copy.find(b)->colour!=32||copy.find(b)->icon!=3||!copy.find(b)->locked)return 16;
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";
