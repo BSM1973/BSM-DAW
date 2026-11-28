@@ -33,6 +33,14 @@ int main()
     juce::XmlElement nested("Project");restored.write(nested);
     Model copy;copy.read(nested.getChildByName("TrackFolders"),2,1,2);
     if(!copy.find(b)||copy.find(b)->parent!=parent||copy.find(b)->colour!=32||copy.find(b)->icon!=3||!copy.find(b)->locked)return 16;
+    if(!copy.setLocked(parent,true)||!copy.isTrackLocked(inst)||copy.setLocked(b,false)||copy.setParent(b,{}))return 17;
+    if(!copy.undo()||copy.find(parent)->locked||!copy.redo()||!copy.find(parent)->locked)return 18;
+    if(!copy.setLocked(parent,false)||!copy.setLocked(b,false))return 19;
+    auto sibling=copy.create("Sibling");
+    if(!copy.dropFolder(b,sibling,0)||copy.find(b)->parent!=sibling||copy.dropFolder(sibling,b,0))return 20;
+    if(!copy.undo()||copy.find(b)->parent!=parent||!copy.redo()||copy.find(b)->parent!=sibling)return 21;
+    if(!copy.dropFolder(b,parent,-1)||copy.find(b)->parent.isNotEmpty())return 22;
+    if(!copy.setParent(b,sibling)||copy.canRedo())return 23;
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";

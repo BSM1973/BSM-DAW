@@ -510,6 +510,7 @@ bool MainComponent::resetProjectState()
     trackScrollRows = 0;
     arrangeTrackOrder.clear();
     trackFolders.clear();
+    selectedTrackFolder.clear();draggingTrackFolder.clear();dropTrackFolder.clear();
     mixerStripOrder.clear();
     waveformMin.resize((size_t)AudioEngine::initialAudioTracks);
     waveformMax.resize((size_t)AudioEngine::initialAudioTracks);
@@ -573,6 +574,7 @@ bool MainComponent::configureStartupTracks(int audioCount, int instrumentCount)
     trackScrollRows = 0;
     arrangeTrackOrder.clear();
     trackFolders.clear();
+    selectedTrackFolder.clear();draggingTrackFolder.clear();dropTrackFolder.clear();
     mixerStripOrder.clear();
     selectedTrack = audioCount > 0 ? 0 : (instrumentCount > 0 ? audioCount : -1);
     dockStepSequencerMode = false;
@@ -1571,6 +1573,7 @@ bool MainComponent::loadProjectFromFile(const juce::File& file)
     }
     reconcileArrangeTrackOrder();
     trackFolders.read(project->getChildByName("TrackFolders"),getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
+    selectedTrackFolder.clear();draggingTrackFolder.clear();dropTrackFolder.clear();
 
     if (auto* instrumentMixer = project->getChildByName("InstrumentMixer"))
     {

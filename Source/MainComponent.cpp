@@ -1996,7 +1996,9 @@ void MainComponent::drawTrackArea(juce::Graphics& g, juce::Rectangle<int> area)
             juce::Graphics::ScopedSaveState state(g);g.reduceClipRegion(lane);
             const auto accent=libertySharedTrackColour(folder->colour);
             g.setColour(juce::Colour(0xff22323e));g.fillRect(lane);
-            g.setColour(accent.withAlpha(.32f));g.fillRect(lane.withWidth(headerW));
+            g.setColour(accent.withAlpha(selectedTrackFolder==folder->id?.66f:.32f));g.fillRect(lane.withWidth(headerW));
+            g.setColour(accent.brighter(.4f));
+            for(int grip=0;grip<3;++grip)g.fillRoundedRectangle(5.f,(float)laneTop+12+grip*6.f,6.f,2.f,1.f);
             g.setColour(accent);g.fillRect(0,laneTop,4,laneHeight);
             const int x=17+juce::jmin(visualRow.depth,8)*12;
             juce::Path arrow;
@@ -2035,6 +2037,8 @@ void MainComponent::drawTrackArea(juce::Graphics& g, juce::Rectangle<int> area)
                         for(const auto& clip:instrumentStepSequencers[(size_t)key.lane].timelineClips)drawRegion(clip.startSeconds,clip.lengthSeconds);
                 }
             }
+            if(trackFolders.isLocked(folder->id)){g.setColour(juce::Colour(0xffe0b66a));g.drawRoundedRectangle((float)headerW-14,(float)laneTop+17,9.f,9.f,1.f,1.f);g.drawRoundedRectangle((float)headerW-12,(float)laneTop+11,5.f,8.f,2.f,1.f);}
+            if(dropTrackFolder==folder->id){g.setColour(juce::Colour(0xff5ee0e7));if(folderDropZone==0)g.drawRect(lane.reduced(1),2);else g.fillRect(0,folderDropZone<0?lane.getY():lane.getBottom()-3,headerW,3);}
             g.setColour(juce::Colour(0xff405563));g.drawHorizontalLine(lane.getBottom()-1,0.f,(float)lane.getRight());
             continue;
         }
@@ -2052,12 +2056,13 @@ void MainComponent::drawTrackArea(juce::Graphics& g, juce::Rectangle<int> area)
         const bool detachedDrumSource = floatingDrumSamplerWindow != nullptr
             && floatingDrumSamplerWindow->isVisible()
             && logicalRow == floatingDrumSamplerSourceTrack;
-        const bool activeLane = logicalRow == selectedTrack || detachedSource || detachedDrumSource;
+        const bool activeLane = logicalRow == selectedTrack || detachedSource || detachedDrumSource || isFolderTrackSelected(logicalRow);
         g.setColour(activeLane ? LibertyUI::Colour::selection.withAlpha(0.52f)
                      : (logicalRow % 2 == 0 ? LibertyUI::Colour::panel
                                             : LibertyUI::Colour::canvas));
         g.fillRect(row);
         auto header = row.withWidth(headerW);
+        if(isFolderTrackSelected(logicalRow)){g.setColour(juce::Colour(0xff55d5df));g.fillRect(headerW-4,laneTop,3,juce::jmin(laneHeight,rows.getBottom()-laneTop));}
         // Dedicated reorder grip stays visible on every track type.
         g.setColour(juce::Colour(0xff6d9aa8));
         for (int grip = 0; grip < 3; ++grip)
@@ -3023,6 +3028,9 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
         {ids.push_back(candidate.id);parents.addItem(100+(int)ids.size()-1,candidate.name,!candidate.locked,candidate.id==f->parent);}
     menu.addSubMenu("Placer dans un dossier",parents,!f->locked);
     menu.addItem(8,"Dissocier (conserver les pistes)",!f->locked);
+    menu.addItem(9,juce::String::fromUTF8("Sélectionner les pistes du dossier"));
+    menu.addSeparator();menu.addItem(10,"Annuler une action dossier",trackFolders.canUndo());
+    menu.addItem(11,juce::String::fromUTF8("Rétablir une action dossier"),trackFolders.canRedo());
     juce::Component::SafePointer<MainComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({screenPoint.x,screenPoint.y,1,1}),
         [safe,id,ids,screenPoint](int result)
@@ -3034,6 +3042,9 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
         else if(result==5||result==6)model.moveSibling(id,result==5?-1:1);
         else if(result==7)model.setParent(id,{});
         else if(result==8)model.erase(id);
+        else if(result==9)safe->selectTrackFolder(id);
+        else if(result==10)model.undo();
+        else if(result==11)model.redo();
         else if(result>=20&&result<24)model.setIcon(id,result-20);
         else if(result>=100&&result-100<(int)ids.size())model.setParent(id,ids[(size_t)(result-100)]);
         else if(result==3)
@@ -4056,15 +4067,26 @@ void MainComponent::mouseDown(const juce::MouseEvent& event)
         const auto folderId=getArrangeFolderAtY(p.y);
         if(folderId.isNotEmpty())
         {
-            if(p.x>=14&&p.x<trackHeaderWidth)
+            if(p.x>=0&&p.x<trackHeaderWidth)
             {
                 if(event.mods.isPopupMenu())showTrackFolderMenu(folderId,event.getScreenPosition());
                 else if(event.mods.isLeftButtonDown())
-                    if(const auto* f=trackFolders.find(folderId)){trackFolders.setCollapsed(folderId,!f->collapsed);refreshTrackFolderLayout();}
+                {
+                    const int r=getArrangeVisualAtY(p.y);
+                    const int arrowX=17+juce::jmin(getArrangeVisualRows()[(size_t)r].depth,8)*12;
+                    if(p.x>=arrowX-2&&p.x<arrowX+14)
+                    {if(const auto* f=trackFolders.find(folderId)){trackFolders.setCollapsed(folderId,!f->collapsed);refreshTrackFolderLayout();}}
+                    else
+                    {
+                        selectTrackFolder(folderId);
+                        if(p.x<14&&!trackFolders.isLocked(folderId))draggingTrackFolder=folderId;
+                    }
+                }
             }
             return;
         }
     }
+    if(p.x>=0&&p.x<trackHeaderWidth&&getArrangeTrackAtY(p.y)>=0)selectedTrackFolder.clear();
     if (dockStepSequencerMode && !dockMixerMode && !dockCollapsed
         && beginPolyGridPointer(p, polyGridDockArea(), event.mods, event.getNumberOfClicks()))
         return;
@@ -4762,7 +4784,7 @@ void MainComponent::mouseDown(const juce::MouseEvent& event)
         && p.x >= 0 && p.x < 14 && p.y >= getArrangeTop() && p.y < getMixerTop())
     {
         const int logical = getArrangeTrackAtY(p.y);
-        if (logical >= 0)
+        if (logical >= 0 && !isFolderTrackLocked(logical))
         {
             reconcileArrangeTrackOrder();
             draggingArrangeTrack = logical;
@@ -5191,6 +5213,22 @@ void MainComponent::mouseDown(const juce::MouseEvent& event)
 
 void MainComponent::mouseDrag(const juce::MouseEvent& event)
 {
+    if(draggingTrackFolder.isNotEmpty())
+    {
+        const auto p=event.getEventRelativeTo(this).getPosition();
+        dropTrackFolder={};folderDropZone=0;
+        if(p.x>=0&&p.x<trackHeaderWidth)
+        {
+            const int r=getArrangeVisualAtY(p.y);
+            if(r>=0)
+            {
+                const auto id=getArrangeVisualRows()[(size_t)r].folder;
+                if(id.isNotEmpty()&&!trackFolders.isDescendant(id,draggingTrackFolder)&&!trackFolders.isLocked(id))
+                {dropTrackFolder=id;const int y=p.y-getArrangeVisualTop(r);folderDropZone=y<9?-1:y>folderRowHeight-9?1:0;}
+            }
+        }
+        repaint();return;
+    }
     if (dragPolyGridPointer(event.getEventRelativeTo(this).getPosition()))
         return;
     if (draggingArrangeTrack >= 0)
@@ -5368,6 +5406,13 @@ void MainComponent::mouseDrag(const juce::MouseEvent& event)
 
 void MainComponent::mouseUp(const juce::MouseEvent& event)
 {
+    if(draggingTrackFolder.isNotEmpty())
+    {
+        const auto source=draggingTrackFolder,target=dropTrackFolder;const int zone=folderDropZone;
+        draggingTrackFolder={};dropTrackFolder={};folderDropZone=0;
+        if(event.getDistanceFromDragStart()>=5&&target.isNotEmpty())trackFolders.dropFolder(source,target,zone);
+        refreshTrackFolderLayout();return;
+    }
     if (endPolyGridPointer()) return;
     if (draggingArrangeTrack >= 0)
     {

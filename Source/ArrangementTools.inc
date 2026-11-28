@@ -127,7 +127,24 @@ bool groupLocked(juce::String id)const{
     }
     return id.isNotEmpty();
 }
-bool lockedMember(const juce::String& key)const{return groupLocked(groupFor(key));}
+bool lockedMember(const juce::String& key)const{
+    if(groupLocked(groupFor(key)))return true;
+    if(!owner.trackFolders.hasLocks()||key.isEmpty())return false;
+    if(key.startsWith("midi:"))
+    {
+        const int id=key.fromFirstOccurrenceOf(":",false,false).getIntValue();
+        for(const auto& clip:midiClips)if(clip.id==id)return owner.trackFolders.isTrackLocked({1,clip.trackLane});
+        for(const auto& clip:instrumentClips)if(clip.id==id)return owner.trackFolders.isTrackLocked({2,clip.trackLane});
+    }
+    else if(key.startsWith("audio:"))
+    {
+        const auto id=key.fromFirstOccurrenceOf(":",false,false);
+        for(int lane=0;lane<owner.getAudioTrackCount();++lane)
+            if(owner.trackFolders.isTrackLocked({0,lane}))
+                for(const auto& clip:owner.audioEngine.getArrangementAudioClips(lane))if(clip.id==id)return true;
+    }
+    return false;
+}
 std::set<juce::String> groupDescendants(const std::set<juce::String>& roots)const{
     std::map<juce::String,std::vector<juce::String>> children;
     for(const auto& entry:permanentGroups)if(entry.second.parent.isNotEmpty())children[entry.second.parent].push_back(entry.first);

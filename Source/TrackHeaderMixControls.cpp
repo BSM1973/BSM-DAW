@@ -58,12 +58,12 @@ public:
  }
  void mouseDrag(const juce::MouseEvent& e) override
  {
-     if (owner.draggingArrangeTrack >= 0)
+     if (owner.draggingArrangeTrack >= 0 || owner.draggingTrackFolder.isNotEmpty())
          owner.mouseDrag(e.getEventRelativeTo(&owner));
  }
  void mouseUp(const juce::MouseEvent& e) override
  {
-     if (owner.draggingArrangeTrack >= 0)
+     if (owner.draggingArrangeTrack >= 0 || owner.draggingTrackFolder.isNotEmpty())
          owner.mouseUp(e.getEventRelativeTo(&owner));
  }
 private:
@@ -113,7 +113,7 @@ public:
      if (p.x<0 || p.x>=owner.trackHeaderWidth || p.y<owner.getArrangeTop() || p.y>=owner.getMixerTop()) return;
      const int logical=owner.getArrangeTrackAtY(p.y);
      const int firstInstrument=owner.getAudioTrackCount()+owner.getMidiTrackCount();
-     if (p.x < 14 && logical >= 0)
+     if (p.x < 14 && (logical >= 0 || owner.getArrangeFolderAtY(p.y).isNotEmpty()))
      {
          owner.mouseDown(e.getEventRelativeTo(&owner));
          return;
@@ -139,12 +139,12 @@ public:
  }
  void mouseDrag(const juce::MouseEvent& e) override
  {
-     if (stopped || owner.draggingArrangeTrack < 0) return;
+     if (stopped || (owner.draggingArrangeTrack < 0 && owner.draggingTrackFolder.isEmpty())) return;
      owner.mouseDrag(e.getEventRelativeTo(&owner));
  }
  void mouseUp(const juce::MouseEvent& e) override
  {
-     if (stopped || owner.draggingArrangeTrack < 0) return;
+     if (stopped || (owner.draggingArrangeTrack < 0 && owner.draggingTrackFolder.isEmpty())) return;
      owner.mouseUp(e.getEventRelativeTo(&owner));
  }
  void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override

@@ -469,6 +469,28 @@ public:
         repaint();
     }
     void showTrackFolderMenu(const juce::String&,juce::Point<int>);
+    juce::String selectedTrackFolder,draggingTrackFolder,dropTrackFolder;
+    int folderDropZone=0;
+    bool isFolderTrackSelected(int logical) const
+    {
+        return selectedTrackFolder.isNotEmpty()&&trackFolders.isDescendant(
+            trackFolders.folderFor(LibertyTrackFolders::fromLogical(logical,getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount())),selectedTrackFolder);
+    }
+    bool isFolderTrackLocked(int logical) const
+    {
+        return trackFolders.hasLocks()&&trackFolders.isTrackLocked(LibertyTrackFolders::fromLogical(logical,getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount()));
+    }
+    void selectTrackFolder(const juce::String& id)
+    {
+        selectedTrackFolder=id;
+        const auto members=trackFolders.membersRecursive(id);
+        if(!members.empty())
+        {
+            const int lane=LibertyTrackFolders::toLogical(members.front(),getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
+            if(lane>=0)selectedTrack=lane;
+        }
+        repaint();
+    }
     bool draggingPlayheadMarker = false;
     int getTrackScrollRows() const noexcept {return juce::jlimit(0,juce::jmax(0,getArrangeVisualRowCount()-1),trackScrollRows);}
     void setTrackScrollRows(int rows) noexcept

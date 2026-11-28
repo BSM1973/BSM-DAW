@@ -444,6 +444,9 @@ void mouseDown(const juce::MouseEvent&e)override{
             repaint();return;
         }
     }
+    if(e.eventComponent==this&&e.mods.isLeftButtonDown()&&owner.isFolderTrackLocked(owner.getArrangeTrackAtY(ownerPoint.y))){
+        arrangementFocus=true;grabKeyboardFocus();operationMessage=juce::String::fromUTF8("Dossier verrouillé");repaint();return;
+    }
     if(e.eventComponent==this&&e.mods.isLeftButtonDown()&&lockedMember(permanentKeyAt(ownerPoint))){
         selectPermanentAt(ownerPoint,false,true);
         arrangementFocus=true;grabKeyboardFocus();operationMessage=juce::String::fromUTF8("Groupe verrouillé");repaint();return;

@@ -2,6 +2,8 @@
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <vector>
+#include <map>
+#include <utility>
 
 namespace LibertyTrackFolders
 {
@@ -43,7 +45,11 @@ class Model
 public:
     static constexpr int maxFolders = 256, maxMembers = 2048;
     const std::vector<Folder>& all() const noexcept { return folders; }
-    void clear() noexcept { folders.clear(); ++revision; }
+    void clear() noexcept { folders.clear(); undoStates.clear(); redoStates.clear(); ++revision; }
+    bool canUndo() const noexcept {return !undoStates.empty();}
+    bool canRedo() const noexcept {return !redoStates.empty();}
+    bool undo() {return restoreHistory(undoStates,redoStates);}
+    bool redo() {return restoreHistory(redoStates,undoStates);}
     std::uint64_t version() const noexcept { return revision; }
     const Folder* find(const juce::String& id) const noexcept
     {
@@ -57,57 +63,66 @@ public:
                 return folder.id;
         return {};
     }
+    bool isLocked(juce::String id) const
+    {
+        for(int depth=0;depth<maxFolders&&id.isNotEmpty();++depth)
+        {const auto* f=find(id);if(!f)return false;if(f->locked)return true;id=f->parent;}
+        return id.isNotEmpty();
+    }
+    bool hasLocks() const noexcept {return std::any_of(folders.begin(),folders.end(),[](const Folder& f){return f.locked;});}
+    bool isTrackLocked(TrackKey key) const {return isLocked(folderFor(key));}
     juce::String create(juce::String name)
     {
         name = name.trim().substring(0,64);
         if (name.isEmpty() || folders.size() >= maxFolders) return {};
         Folder f; f.id = juce::Uuid().toString(); f.name = name;
-        auto id = f.id; folders.push_back(std::move(f)); ++revision; return id;
+        auto id = f.id; remember(); folders.push_back(std::move(f)); ++revision; return id;
     }
     bool rename(const juce::String& id, juce::String name)
     {
         auto* f = mutableFolder(id); name = name.trim().substring(0,64);
-        if (!f || f->locked || name.isEmpty()) return false;
-        f->name = name; ++revision; return true;
+        if (!f || isLocked(id) || name.isEmpty() || f->name==name) return false;
+        remember(); f->name = name; ++revision; return true;
     }
     bool assign(const juce::String& id, TrackKey key, int audio, int midi, int instrument)
     {
         auto* target = mutableFolder(id);
-        if (!target || target->locked || !key.valid(audio,midi,instrument)) return false;
+        if (!target || isLocked(id) || !key.valid(audio,midi,instrument)) return false;
         auto previous = folderFor(key);
         if (previous == id) return true;
         if (target->members.size() >= maxMembers) return false;
         auto* old = mutableFolder(previous);
-        if (old && old->locked) return false;
+        if (old && isLocked(previous)) return false;
         // Allocate before removing previous membership.
-        target->members.push_back(key);
+        remember(); target->members.push_back(key);
         if (old) old->members.erase(std::remove(old->members.begin(), old->members.end(), key),old->members.end());
         ++revision; return true;
     }
     bool detach(TrackKey key)
     {
         auto* f = mutableFolder(folderFor(key));
-        if (!f || f->locked) return false;
-        f->members.erase(std::remove(f->members.begin(),f->members.end(),key),f->members.end());
+        if (!f || isLocked(f->id)) return false;
+        remember(); f->members.erase(std::remove(f->members.begin(),f->members.end(),key),f->members.end());
         ++revision; return true;
     }
     bool erase(const juce::String& id)
     {
         auto* f = mutableFolder(id);
-        if (!f || f->locked) return false;
-        const auto parent=f->parent;
+        if (!f || isLocked(id)) return false;
+        for(const auto& child:folders)if(child.locked&&isDescendant(child.id,id))return false;
+        remember(); const auto parent=f->parent;
         for(auto& child:folders)if(child.parent==id)child.parent=parent;
         folders.erase(std::remove_if(folders.begin(),folders.end(),[&](const Folder& x){ return x.id == id; }),folders.end());
         ++revision; return true; // never removes tracks
     }
     bool setCollapsed(const juce::String& id,bool value)
-    { auto* f=mutableFolder(id); if(!f)return false; f->collapsed=value; ++revision; return true; }
+    { auto* f=mutableFolder(id); if(!f||f->collapsed==value)return false; remember(); f->collapsed=value; ++revision; return true; }
     bool setLocked(const juce::String& id,bool value)
-    { auto* f=mutableFolder(id); if(!f)return false; f->locked=value; ++revision; return true; }
+    { auto* f=mutableFolder(id); if(!f||f->locked==value||isLocked(f->parent))return false; remember(); f->locked=value; ++revision; return true; }
     bool setColour(const juce::String& id,int value)
-    { auto* f=mutableFolder(id); if(!f||f->locked)return false; f->colour=juce::jlimit(0,32,value); ++revision; return true; }
+    { auto* f=mutableFolder(id); if(!f||isLocked(id)||f->colour==juce::jlimit(0,32,value))return false; remember(); f->colour=juce::jlimit(0,32,value); ++revision; return true; }
     bool setIcon(const juce::String& id,int value)
-    { auto* f=mutableFolder(id); if(!f||f->locked)return false; f->icon=juce::jlimit(0,3,value); ++revision; return true; }
+    { auto* f=mutableFolder(id); if(!f||isLocked(id)||f->icon==juce::jlimit(0,3,value))return false; remember(); f->icon=juce::jlimit(0,3,value); ++revision; return true; }
     bool isDescendant(juce::String child,const juce::String& ancestor) const
     {
         for(int i=0;i<maxFolders && child.isNotEmpty();++i)
@@ -117,23 +132,39 @@ public:
     bool setParent(const juce::String& id,const juce::String& parent)
     {
         auto* f=mutableFolder(id);
-        if(!f||f->locked||id==parent)return false;
-        if(parent.isNotEmpty()&&(!find(parent)||find(parent)->locked||isDescendant(parent,id)))return false;
-        if(const auto* old=find(f->parent);old&&old->locked)return false;
-        f->parent=parent;++revision;return true;
+        if(!f||isLocked(id)||id==parent||f->parent==parent)return false;
+        if(parent.isNotEmpty()&&(!find(parent)||isLocked(parent)||isDescendant(parent,id)))return false;
+        if(isLocked(f->parent))return false;
+        remember(); f->parent=parent;++revision;return true;
     }
     bool moveSibling(const juce::String& id,int direction)
     {
         if(direction!=1&&direction!=-1)return false;
         for(int i=0;i<(int)folders.size();++i)if(folders[(size_t)i].id==id)
         {
-            if(folders[(size_t)i].locked)return false;
+            if(isLocked(id))return false;
             for(int j=i+direction;j>=0&&j<(int)folders.size();j+=direction)
                 if(folders[(size_t)j].parent==folders[(size_t)i].parent)
-                { if(folders[(size_t)j].locked)return false; std::swap(folders[(size_t)i],folders[(size_t)j]);++revision;return true; }
+                { if(isLocked(folders[(size_t)j].id))return false; remember(); std::swap(folders[(size_t)i],folders[(size_t)j]);++revision;return true; }
             return false;
         }
         return false;
+    }
+    // Drop onto a folder centre to nest; drop near its edge to reorder
+    // as a sibling. All descendants retain their stable track identities.
+    bool dropFolder(const juce::String& id,const juce::String& target,int zone)
+    {
+        const auto* source=find(id);const auto* dest=find(target);
+        if(!source||!dest||id==target||isLocked(id)||isLocked(target)||isDescendant(target,id))return false;
+        if(zone==0)return setParent(id,target);
+        const auto parent=dest->parent;
+        if(isLocked(parent))return false;
+        auto next=folders;
+        auto it=std::find_if(next.begin(),next.end(),[&](const Folder& x){return x.id==id;});
+        Folder moving=std::move(*it);next.erase(it);moving.parent=parent;
+        auto pos=std::find_if(next.begin(),next.end(),[&](const Folder& x){return x.id==target;});
+        if(zone>0)++pos;
+        next.insert(pos,std::move(moving));remember();folders.swap(next);++revision;return true;
     }
     std::vector<TrackKey> membersRecursive(const juce::String& id) const
     {
@@ -145,19 +176,31 @@ public:
     // logical ordering within their folder; roots precede ungrouped tracks.
     std::vector<VisualRow> visualRows(const std::vector<int>& order,int audio,int midi,int instrument) const
     {
-        std::vector<VisualRow> out;
+        std::vector<VisualRow> out;out.reserve(folders.size()+order.size());
+        std::map<juce::String,std::vector<const Folder*>> children;
+        std::map<std::pair<int,int>,juce::String> membership;
+        std::map<juce::String,std::vector<int>> lanes;
+        for(const auto& f:folders)
+        {
+            children[f.parent].push_back(&f);
+            for(auto key:f.members)membership[{key.kind,key.lane}]=f.id;
+        }
+        for(int logical:order)
+        {
+            auto key=fromLogical(logical,audio,midi,instrument);
+            const auto it=membership.find({key.kind,key.lane});
+            lanes[it==membership.end()?juce::String():it->second].push_back(logical);
+        }
         auto walk=[&](auto&& self,const Folder& f,int depth)->void
         {
             if(depth>=maxFolders)return;
             out.push_back({-1,f.id,depth});
             if(f.collapsed)return;
-            for(const auto& child:folders)if(child.parent==f.id)self(self,child,depth+1);
-            for(int logical:order)
-                if(std::find(f.members.begin(),f.members.end(),fromLogical(logical,audio,midi,instrument))!=f.members.end())
-                    out.push_back({logical,{},depth+1});
+            if(auto it=children.find(f.id);it!=children.end())for(const auto* child:it->second)self(self,*child,depth+1);
+            if(auto it=lanes.find(f.id);it!=lanes.end())for(int logical:it->second)out.push_back({logical,{},depth+1});
         };
-        for(const auto& f:folders)if(f.parent.isEmpty())walk(walk,f,0);
-        for(int logical:order)if(folderFor(fromLogical(logical,audio,midi,instrument)).isEmpty())out.push_back({logical,{},0});
+        for(const auto* root:children[juce::String()])walk(walk,*root,0);
+        for(int logical:lanes[juce::String()])out.push_back({logical,{},0});
         return out;
     }
     void write(juce::XmlElement& parent) const
@@ -208,7 +251,7 @@ public:
         }
         for(auto& f:next.folders)
             if(f.parent.isNotEmpty()&&(!next.find(f.parent)||next.isDescendant(f.parent,f.id)))f.parent.clear();
-        folders.swap(next.folders); ++revision;
+        folders.swap(next.folders); undoStates.clear(); redoStates.clear(); ++revision;
     }
 private:
     Folder* mutableFolder(const juce::String& id) noexcept
@@ -216,6 +259,13 @@ private:
         for (auto& folder : folders) if (folder.id == id) return &folder;
         return nullptr;
     }
+    using Snapshot=std::vector<Folder>;
+    std::vector<Snapshot> undoStates,redoStates;
+    static void pushHistory(std::vector<Snapshot>& stack,const Snapshot& snapshot)
+    {if(stack.size()>=32)stack.erase(stack.begin());stack.push_back(snapshot);}
+    void remember(){pushHistory(undoStates,folders);redoStates.clear();}
+    bool restoreHistory(std::vector<Snapshot>& from,std::vector<Snapshot>& to)
+    {if(from.empty())return false;pushHistory(to,folders);folders=std::move(from.back());from.pop_back();++revision;return true;}
     std::vector<Folder> folders;
     std::uint64_t revision=0;
 };
