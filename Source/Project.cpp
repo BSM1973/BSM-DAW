@@ -292,6 +292,9 @@ juce::String MainComponent::getProjectStateSignature() const
     signature << "|arrangeOrder=";
     for(int row=0;row<getTotalArrangeTrackCount();++row)
         signature << getLogicalTrackAtDisplayRow(row) << ",";
+    juce::XmlElement folderSignature("Signature");
+    trackFolders.write(folderSignature);
+    signature << "|trackFolders=" << juce::String::toHexString((juce::int64)folderSignature.toString().hashCode64());
     signature << "|mixerOrder=" << mixerStripOrder.joinIntoString(",");
     signature << "|mixerBusCount=" << audioEngine.getMixerBusCount();
     signature << "|masterLabel=" << mixerMasterName
@@ -506,6 +509,7 @@ bool MainComponent::resetProjectState()
     stepSequencerSelectedStep = 0;
     trackScrollRows = 0;
     arrangeTrackOrder.clear();
+    trackFolders.clear();
     mixerStripOrder.clear();
     waveformMin.resize((size_t)AudioEngine::initialAudioTracks);
     waveformMax.resize((size_t)AudioEngine::initialAudioTracks);
@@ -568,6 +572,7 @@ bool MainComponent::configureStartupTracks(int audioCount, int instrumentCount)
     instrumentStepSequencers.resize((size_t) instrumentCount);
     trackScrollRows = 0;
     arrangeTrackOrder.clear();
+    trackFolders.clear();
     mixerStripOrder.clear();
     selectedTrack = audioCount > 0 ? 0 : (instrumentCount > 0 ? audioCount : -1);
     dockStepSequencerMode = false;
@@ -717,6 +722,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
     auto* arrangeOrderXml=project.createNewChildElement("ArrangementTrackOrder");
     for(const int logical:arrangeTrackOrder)
         arrangeOrderXml->createNewChildElement("Track")->setAttribute("logical",logical);
+    trackFolders.write(project);
     auto* mixerOrderXml=project.createNewChildElement("MixerStripOrder");
     for(const auto& key:mixerStripOrder)
     {
@@ -1564,6 +1570,7 @@ bool MainComponent::loadProjectFromFile(const juce::File& file)
         }
     }
     reconcileArrangeTrackOrder();
+    trackFolders.read(project->getChildByName("TrackFolders"),getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
 
     if (auto* instrumentMixer = project->getChildByName("InstrumentMixer"))
     {

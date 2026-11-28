@@ -294,3 +294,12 @@ set_tests_properties(LibertyCpuPerformanceSmoke PROPERTIES TIMEOUT 300)
 
 add_test(NAME ArrangementToolsSmoke COMMAND BSM_DAW --arrangement-tools-test)
 set_tests_properties(ArrangementToolsSmoke PROPERTIES TIMEOUT 60)
+
+# Phase 2.6.1: project-only folder metadata, independent of the audio engine.
+juce_add_console_app(LibertyTrackFoldersSmoke PRODUCT_NAME "Liberty Track Folders Smoke")
+target_sources(LibertyTrackFoldersSmoke PRIVATE Tests/LibertyTrackFoldersSmoke.cpp)
+target_include_directories(LibertyTrackFoldersSmoke PRIVATE Source)
+target_compile_features(LibertyTrackFoldersSmoke PRIVATE cxx_std_17)
+target_compile_definitions(LibertyTrackFoldersSmoke PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(LibertyTrackFoldersSmoke PRIVATE juce::juce_core)
+add_test(NAME LibertyTrackFoldersSmoke COMMAND LibertyTrackFoldersSmoke)

@@ -10,6 +10,7 @@ void refreshLibertyMixConsole(MainComponent*);
 #include "MidiEngine.h"
 #include "StepSequencer.h"
 #include "PolyphonicStepGridEditing.h"
+#include "LibertyTrackFolders.h"
 #include <array>
 #include <vector>
 #include <functional>
@@ -499,6 +500,7 @@ public:
         return -1;
     }
     std::vector<int> arrangeTrackOrder;
+    LibertyTrackFolders::Model trackFolders;
     // Stable presentation IDs (A, M, I, B) for the Console de mixage.
     // Does not mutate audio, MIDI, instrument or clip identity.
     juce::StringArray mixerStripOrder;

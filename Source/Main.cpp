@@ -186,6 +186,8 @@ public:
             case 2:
                 menu.addItem(3001, juce::String::fromUTF8("Cr\xC3\xA9" "er une piste audio"), false, false);
                 menu.addItem(3002, juce::String::fromUTF8("Cr\xC3\xA9" "er une piste instrument"), false, false);
+                menu.addSeparator();
+                menu.addItem(3003, "Dossiers de pistes...");
                 break;
             case 3:
                 menu.addItem(4001, owner.isAudioPlaying() ? "Pause" : "Lecture");

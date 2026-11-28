@@ -2956,6 +2956,60 @@ void MainComponent::performMainMenuAction(int commandId)
         case 1002: openProject(); break;
         case 1003: saveProject(); break;
         case 1004: saveProjectAs(); break;
+        case 3003:
+        {
+            using namespace LibertyTrackFolders;
+            const auto key=fromLogical(selectedTrack,getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
+            const bool hasTrack=key.valid(getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());
+            const auto current=trackFolders.folderFor(key);
+            juce::PopupMenu menu, assign;
+            menu.addItem(1,juce::String::fromUTF8("Créer un dossier..."));
+            menu.addItem(2,juce::String::fromUTF8("Renommer le dossier de la piste..."),current.isNotEmpty());
+            menu.addItem(3,"Retirer la piste du dossier",current.isNotEmpty());
+            menu.addItem(4,"Dissocier le dossier de la piste",current.isNotEmpty());
+            std::vector<juce::String> ids;
+            for(const auto& f:trackFolders.all())
+            {
+                ids.push_back(f.id);
+                assign.addItem(100+static_cast<int>(ids.size())-1,
+                    f.name+" ("+juce::String(static_cast<int>(f.members.size()))+")",
+                    hasTrack&&!f.locked,f.id==current);
+            }
+            menu.addSubMenu("Affecter la piste au dossier",assign,hasTrack&&!ids.empty());
+            juce::Component::SafePointer<MainComponent> safe(this);
+            menu.showMenuAsync(juce::PopupMenu::Options(),[safe,key,hasTrack,current,ids](int result)
+            {
+                if(!safe || result==0)return;
+                auto& model=safe->trackFolders;
+                if(result>=100 && result-100<static_cast<int>(ids.size()))
+                    model.assign(ids[static_cast<size_t>(result-100)],key,safe->getAudioTrackCount(),safe->getMidiTrackCount(),safe->getInstrumentTrackCount());
+                else if(result==3)model.detach(key);
+                else if(result==4)model.erase(current);
+                else if(result==1 || result==2)
+                {
+                    const auto* folder=model.find(current);
+                    if(result==2 && !folder)return;
+                    auto* dialog=new juce::AlertWindow(result==1?juce::String::fromUTF8("Créer un dossier"):juce::String("Renommer le dossier"),
+                        result==1&&hasTrack?juce::String::fromUTF8("La piste sélectionnée sera ajoutée au dossier."):juce::String("Nom du dossier :"),juce::AlertWindow::NoIcon);
+                    dialog->addTextEditor("name",result==2?folder->name:juce::String("Dossier"),"Nom");
+                    dialog->addButton("Annuler",0);dialog->addButton("OK",1);
+                    dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe,key,hasTrack,current,result,dialog](int accepted)
+                    {
+                        if(!safe||accepted!=1)return;
+                        const auto name=dialog->getTextEditorContents("name");
+                        if(result==2)safe->trackFolders.rename(current,name);
+                        else
+                        {
+                            auto id=safe->trackFolders.create(name);
+                            if(id.isNotEmpty()&&hasTrack)safe->trackFolders.assign(id,key,safe->getAudioTrackCount(),safe->getMidiTrackCount(),safe->getInstrumentTrackCount());
+                        }
+                        safe->repaint();
+                    }),true);
+                }
+                safe->repaint();
+            });
+            break;
+        }
         case 4001:
             isPlaying = !audioEngine.isPlaying();
             audioEngine.setPlaying(isPlaying);
