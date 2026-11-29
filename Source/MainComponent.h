@@ -54,7 +54,21 @@ public:
     void rebuildWaveformCache(int);
     bool saveProjectToFile(const juce::File&, bool snapshotOnly=false);
     void exportDuplicatedTrackFolder(const juce::String&);
-    bool loadProjectFromFile(const juce::File&);
+    bool loadProjectFromFile(const juce::File&,bool strictDuplication=false);
+    void duplicateTrackFolderLive(const juce::String&);
+    void restoreTrackFolderDuplication(bool redo);
+    bool canRestoreTrackFolderDuplication(bool redo) const;
+    struct FolderLiveHistory
+    {
+        juce::File before,after,project;
+        juce::String expectedSignature,savedSignature;
+        bool applied=false;
+    };
+    FolderLiveHistory folderLiveHistory;
+    bool folderLiveReload=false;
+    bool canStartFolderLiveReload() const;
+    bool applyFolderLiveCheckpoint(const juce::File& target,const juce::File& fallback,
+                                   const juce::File& project,const juce::String& savedSignature);
     void openAudioSettings();
     int getAudioTrackAtPosition(juce::Point<int>) const;
     bool isPointInsideAudioClip(int, juce::Point<int>) const;

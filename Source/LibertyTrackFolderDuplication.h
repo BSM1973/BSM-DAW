@@ -178,6 +178,46 @@ inline std::unique_ptr<juce::XmlElement> stageProjectDuplication(const juce::Xml
     return next;
 }
 
+// Conservative eligibility for the checkpoint/reload implementation. Audio
+// snapshots currently write 24-bit media; never use them to replace live audio.
+inline bool supportsLiveCheckpoint(const juce::XmlElement& project)
+{
+    if(!project.hasTagName("LibertyProject")||project.getIntAttribute("audioTrackCount")<4||
+       project.getIntAttribute("midiTrackCount")<1||project.getIntAttribute("instrumentTrackCount")<1||
+       project.getChildByName("DrumSampler"))return false;
+    for(const auto* track:project.getChildIterator())
+        if(track->hasTagName("Track"))
+        {
+            if(track->getBoolAttribute("loaded")||track->getStringAttribute("sourceFile").isNotEmpty())return false;
+            if(const auto* clips=track->getChildByName("AudioClips"))if(clips->getNumChildElements()>0)return false;
+        }
+    if(const auto* session=project.getChildByName("PerformanceSession"))
+        for(const auto* child:session->getChildIterator())if(child->hasTagName("Clip"))return false;
+    if(const auto* inserts=project.getChildByName("DynamicInserts"))
+    {
+        std::set<juce::String> locations;
+        for(const auto* e:inserts->getChildIterator())
+        {
+            const auto kind=e->getStringAttribute("kind");
+            const auto lane=e->getIntAttribute("lane",-1),slot=e->getIntAttribute("slot",-1);
+            const int limit=project.getIntAttribute(kind=="audio"||kind=="audioFX"?"audioTrackCount":"instrumentTrackCount");
+            if(lane<0||lane>=limit)return false;
+            const bool instrument=e->hasTagName("Plugin")&&kind=="instrument";
+            if(!instrument&&(slot<0||slot>=8))return false;
+            const auto loc=(instrument?juce::String("I"):kind=="audio"||kind=="audioFX"?juce::String("A"):juce::String("F"))+
+                juce::String(lane)+":"+juce::String(instrument?-1:slot);
+            if(!locations.insert(loc).second)return false;
+            if(e->hasTagName("Plugin"))
+            {
+                juce::MemoryBlock state;const auto encoded=e->getStringAttribute("state");
+                if(e->getStringAttribute("identifier").isEmpty()||encoded.isEmpty()||encoded.length()>96*1024*1024||
+                    !state.fromBase64Encoding(encoded)||state.getSize()==0||state.getSize()>64u*1024u*1024u)return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Publish only a verified new file. No original or existing destination is
 // overwritten. A failed write leaves no partially published project.
 inline bool publishStagedProject(const juce::XmlElement& source,const juce::String& folderId,const juce::File& target)

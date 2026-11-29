@@ -81,6 +81,19 @@ int main()
     // Cross-boundary group must still fail closed.
     groups->createNewChildElement("Member")->setAttribute("key","midi:999");
     if(stageProjectDuplication(snapshot,folder))return 36;
+    juce::XmlElement live("LibertyProject");
+    live.setAttribute("audioTrackCount",4);live.setAttribute("midiTrackCount",1);live.setAttribute("instrumentTrackCount",1);
+    if(!supportsLiveCheckpoint(live))return 37;
+    auto* liveTrack=live.createNewChildElement("Track");liveTrack->setAttribute("loaded",true);
+    if(supportsLiveCheckpoint(live))return 38;
+    liveTrack->setAttribute("loaded",false);
+    auto* livePlugin=live.createNewChildElement("DynamicInserts")->createNewChildElement("Plugin");
+    livePlugin->setAttribute("kind","instrument");livePlugin->setAttribute("lane",0);livePlugin->setAttribute("identifier","test");
+    if(supportsLiveCheckpoint(live))return 39;
+    juce::MemoryBlock state("test",4);livePlugin->setAttribute("state",state.toBase64Encoding());
+    if(!supportsLiveCheckpoint(live))return 40;
+    live.createNewChildElement("DrumSampler");
+    if(supportsLiveCheckpoint(live))return 41;
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";

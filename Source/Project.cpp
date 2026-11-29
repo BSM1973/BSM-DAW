@@ -21,6 +21,7 @@ void resetLibertyMultiMidiProject(MainComponent&);
 void refreshLibertyMixConsole(MainComponent*);
 void prepareLibertyAudioRecordingForProjectReset(MainComponent*);
 bool isLibertyAudioRecordingActive(MainComponent*);
+bool isLibertyPerformVisible(MainComponent*);
 void clearLibertyAudioClipResizeSource(AudioEngine&, int);
 
 namespace
@@ -452,6 +453,7 @@ void MainComponent::showProjectMenu()
 
 bool MainComponent::resetProjectState()
 {
+    if(!folderLiveReload)folderLiveHistory={};
     if (!audioEngine.resetInstrumentPlayback(1))
         return false;
 
@@ -729,6 +731,105 @@ void MainComponent::exportDuplicatedTrackFolder(const juce::String& id)
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Liberty",
                 juce::String::fromUTF8("Projet dupliqué enregistré. Ouvrez Duplication.bsmproj pour vérifier le résultat. Le projet actif reste ouvert.\n\n")+result.getFullPathName());
         });
+}
+
+bool MainComponent::canStartFolderLiveReload() const
+{
+    // A saved original is required for the initial, deliberately restricted
+    // reload path. Do not touch active audio media or capture.
+    if(folderLiveReload||isAudioPlaying()||audioEngine.getMidiCaptureTrack()>=0||
+       isLibertyAudioRecordingActive(const_cast<MainComponent*>(this))||
+       isLibertyPerformVisible(const_cast<MainComponent*>(this))||
+       audioEngine.getDrumSampler()||getAudioTrackCount()<AudioEngine::initialAudioTracks||
+       getMidiTrackCount()<1||getInstrumentTrackCount()<1)return false;
+    for(int lane=0;lane<getAudioTrackCount();++lane)
+        if(audioEngine.hasAudioFile(lane)||!audioEngine.getArrangementAudioClips(lane).empty()||
+           ((size_t)lane<trackSourceFiles.size()&&trackSourceFiles[(size_t)lane].getFullPathName().isNotEmpty()))return false;
+    return true;
+}
+
+bool MainComponent::applyFolderLiveCheckpoint(const juce::File& target,const juce::File& fallback,
+        const juce::File& project,const juce::String& savedSignature)
+{
+    if(!target.existsAsFile()||!fallback.existsAsFile())return false;
+    juce::ScopedValueSetter<bool> reloading(folderLiveReload,true);
+    bool ok=false;
+    try {ok=loadProjectFromFile(target,true);}catch(...){ok=false;}
+    if(ok)
+    {
+        currentProjectFile=project;savedProjectStateSignature=savedSignature;
+        refreshTrackFolderLayout();return true;
+    }
+    bool recovered=false;
+    try {recovered=loadProjectFromFile(fallback,true);}catch(...){recovered=false;}
+    if(recovered){currentProjectFile=project;savedProjectStateSignature=savedSignature;}
+    else
+    {
+        // Never let a partially restored session overwrite the real project.
+        currentProjectFile=juce::File{};savedProjectStateSignature.clear();
+    }
+    juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+        (recovered?juce::String::fromUTF8("Duplication annulée. Le point de restauration a été rechargé."):
+        juce::String::fromUTF8("Restauration incomplète. Le projet sur disque n'a pas été modifié. Ouvrez la sauvegarde de récupération :"))+
+        "\n"+fallback.getFullPathName());
+    return false;
+}
+
+void MainComponent::duplicateTrackFolderLive(const juce::String& id)
+{
+    if(!canStartFolderLiveReload()||!currentProjectFile.existsAsFile()||hasUnsavedChanges())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+            juce::String::fromUTF8("Enregistrez le projet et arrêtez la lecture avant la duplication. Les médias audio et le Drum Sampler ne sont pas encore pris en charge par ce mode."));
+        return;
+    }
+    if(!trackFolders.find(id)||trackFolders.isLocked(id))return;
+    const auto project=currentProjectFile;
+    const auto saved=savedProjectStateSignature;
+    const auto directory=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Liberty").getChildFile("DuplicationRecovery").getChildFile(juce::Uuid().toString());
+    if(directory.exists()||!directory.createDirectory().wasOk())return;
+    const auto before=directory.getChildFile("Original.bsmproj"),after=directory.getChildFile("Duplication.bsmproj");
+    bool prepared=false;
+    try
+    {
+        if(saveProjectToFile(before,true))
+            if(auto xml=juce::parseXML(before))
+                if(LibertyTrackFolders::supportsLiveCheckpoint(*xml)&&
+                   LibertyTrackFolders::publishStagedProject(*xml,id,after))
+                    if(auto staged=juce::parseXML(after))prepared=LibertyTrackFolders::supportsLiveCheckpoint(*staged);
+    }
+    catch(...){prepared=false;}
+    if(!prepared)
+    {
+        directory.deleteRecursively();
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+            juce::String::fromUTF8("Duplication non préparée : état de plug-in, groupe, média ou limite non compatible. Le projet actif est conservé."));
+        return;
+    }
+    folderLiveHistory={};
+    if(!applyFolderLiveCheckpoint(after,before,project,saved))return;
+    folderLiveHistory={before,after,project,getProjectStateSignature(),saved,true};
+}
+
+bool MainComponent::canRestoreTrackFolderDuplication(bool redo) const
+{
+    return canStartFolderLiveReload()&&folderLiveHistory.before.existsAsFile()&&folderLiveHistory.after.existsAsFile()&&
+        folderLiveHistory.applied!=redo&&currentProjectFile==folderLiveHistory.project&&
+        getProjectStateSignature()==folderLiveHistory.expectedSignature;
+}
+
+void MainComponent::restoreTrackFolderDuplication(bool redo)
+{
+    if(!canRestoreTrackFolderDuplication(redo))return;
+    const auto history=folderLiveHistory;
+    if(!applyFolderLiveCheckpoint(redo?history.after:history.before,redo?history.before:history.after,
+                                 history.project,history.savedSignature))
+    {folderLiveHistory={};return;}
+    folderLiveHistory=history;folderLiveHistory.applied=redo;
+    folderLiveHistory.expectedSignature=getProjectStateSignature();
+    if(!redo)markProjectClean();
+    else savedProjectStateSignature=history.savedSignature;
 }
 
 bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
@@ -1162,6 +1263,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
         media.backupFile.deleteFile();
 
     if(snapshotOnly)return true; // checkpoint is not a normal project save
+    folderLiveHistory={};
     // The saved project now owns these media files. Keep the in-memory source
     // metadata aligned with what was serialized so dirty-state tracking and
     // subsequent saves do not keep referring to the pre-save source files.
@@ -1175,7 +1277,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
     return true;
 }
 
-bool MainComponent::loadProjectFromFile(const juce::File& file)
+bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplication)
 {
     auto project = juce::parseXML(file);
     if (project == nullptr || project->getTagName() != "LibertyProject")
@@ -1200,6 +1302,7 @@ bool MainComponent::loadProjectFromFile(const juce::File& file)
         return false;
     }
 
+    if(strictDuplication&&!LibertyTrackFolders::supportsLiveCheckpoint(*project))return false;
     if (!resetProjectState())
     {
         juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
@@ -1261,7 +1364,7 @@ bool MainComponent::loadProjectFromFile(const juce::File& file)
         return false;
     }
 
-    while (getMidiTrackCount() < savedMidiTracks) addMidiTrack();
+    while (getMidiTrackCount() < savedMidiTracks) if(addMidiTrack()<0)return false;
 
     while (getInstrumentTrackCount() < savedInstrumentTracks)
     {
@@ -1767,8 +1870,28 @@ bool MainComponent::loadProjectFromFile(const juce::File& file)
     playheadSeconds = audioEngine.getCurrentTimeSeconds();
     isPlaying = false;
     audioEngine.setPlaying(false);
+    if(strictDuplication)
+    {
+        if(missingFiles.isNotEmpty()||missingPlugins.isNotEmpty()||pluginStateWarnings.isNotEmpty()||mixerRoutingWarning.isNotEmpty())return false;
+        if(auto* inserts=project->getChildByName("DynamicInserts"))
+        {
+            auto& host=LibertyPluginHost::instance();
+            for(const auto* e:inserts->getChildIterator())
+            {
+                if(!e->hasTagName("Plugin"))continue;
+                const auto kind=e->getStringAttribute("kind");
+                const int lane=e->getIntAttribute("lane",-1),slot=e->getIntAttribute("slot",-1);
+                juce::MemoryBlock expected,actual;juce::PluginDescription description;bool found=false,read=false;
+                if(!expected.fromBase64Encoding(e->getStringAttribute("state")))return false;
+                if(kind=="instrument"){found=host.getInstrumentDescriptionForTrack(lane,description);read=host.getInstrumentStateForTrack(lane,actual);}
+                else if(kind=="audioFX"){found=host.getEffectDescriptionForTrackSlot(lane,slot,description);read=host.getEffectStateForTrackSlot(lane,slot,actual);}
+                else if(kind=="instrumentFX"){found=host.getEffectDescriptionForInstrumentTrackSlot(lane,slot,description);read=host.getEffectStateForInstrumentTrackSlot(lane,slot,actual);}
+                if(!found||!read||description.fileOrIdentifier!=e->getStringAttribute("identifier")||actual!=expected)return false;
+            }
+        }
+    }
     currentProjectFile = file;
-    rememberRecentLibertyProject(file);
+    if(!strictDuplication)rememberRecentLibertyProject(file);
     tempoControls.refresh();
     refreshLibertyMixConsole(this);
     markProjectClean();
