@@ -41,9 +41,9 @@ bool AudioEngine::validAudioClip(const AudioClipMetadata& c)
                     || c.warp.target[(size_t)i]<=c.warp.target[(size_t)i-1])))return false;
     return true;
 }
-std::shared_ptr<AudioEngine::AudioTrackState> AudioEngine::prepareAudioVoice(const AudioClipMetadata& c)
+std::unique_ptr<AudioEngine::AudioTrackState> AudioEngine::prepareUniqueAudioVoice(const AudioClipMetadata& c)
 {
-    auto v=std::make_shared<AudioTrackState>();
+    auto v=std::make_unique<AudioTrackState>();
     v->buffer=std::const_pointer_cast<juce::AudioBuffer<float>>(c.sourceBuffer);
     v->bufferSampleRate.store(c.sourceSampleRate);v->startSeconds.store(c.startSeconds);v->lengthSeconds.store(c.lengthSeconds);
     v->clipId=c.id;v->fileName=c.sourceName;v->clipGain.store(c.clipGain);v->clipPan.store(c.clipPan);v->clipPitch.store(c.pitchSemitones);
@@ -78,6 +78,91 @@ std::shared_ptr<AudioEngine::AudioTrackState> AudioEngine::prepareAudioVoice(con
     v->loaded.store(c.sourceBuffer!=nullptr && c.sourceBuffer->getNumSamples()>0);
     return v;
 }
+std::shared_ptr<AudioEngine::AudioTrackState> AudioEngine::prepareAudioVoice(const AudioClipMetadata& c)
+{
+    return prepareUniqueAudioVoice(c);
+}
+
+bool AudioEngine::duplicateAudioTracksNative(const std::vector<int>& sources,std::vector<int>& destinations)
+{
+    // No allocation or PCM copying while the device callback is detached.
+    // The existing tracks and their DSP state remain owned by the engine.
+    if(sources.empty()||isPlaying()||getMidiCaptureTrack()>=0)return false;
+    try
+    {
+        const int before=getAudioTrackCount();
+        if(before<0||before>512||sources.size()>(size_t)(512-before))return false;
+        std::set<int> unique;
+        for(int lane:sources)
+            if(lane<0||lane>=before||!unique.insert(lane).second)return false;
+        std::vector<std::unique_ptr<AudioTrackState>> prepared,replacement;
+        std::vector<int> nextDestinations;
+        prepared.reserve(sources.size());replacement.reserve((size_t)before+sources.size());
+        nextDestinations.reserve(sources.size());
+        for(int lane:sources)
+        {
+            auto regions=getArrangementAudioClips(lane);
+            std::set<juce::String> clipIds;
+            for(auto& c:regions)
+            {
+                if(!validAudioClip(c)||!clipIds.insert(c.id).second||!c.sourceBuffer)return false;
+                c.id=juce::Uuid().toString();
+                // Exact float PCM copy, no intermediate WAV or sample-rate conversion.
+                c.sourceBuffer=std::make_shared<juce::AudioBuffer<float>>(*c.sourceBuffer);
+                if(c.spectralCache)c.spectralCache=std::make_shared<juce::AudioBuffer<float>>(*c.spectralCache);
+                if(c.gainAutomation)c.gainAutomation=std::make_shared<ClipAutomationCurve>(*c.gainAutomation);
+                if(c.panAutomation)c.panAutomation=std::make_shared<ClipAutomationCurve>(*c.panAutomation);
+            }
+            // Preserve the primary/secondary distinction and the computed
+            // crossfade geometry instead of re-sorting the original regions.
+            const bool primary=hasAudioFile(lane);
+            if(primary&&regions.empty())return false;
+            auto track=primary?prepareUniqueAudioVoice(regions.front()):std::make_unique<AudioTrackState>();
+            if(primary)regions.erase(regions.begin());
+            auto voices=std::make_shared<std::vector<std::shared_ptr<AudioTrackState>>>();
+            voices->reserve(regions.size());
+            for(const auto& clip:regions)voices->push_back(prepareAudioVoice(clip));
+            track->clipMetadata=regions;
+            track->regionVoices=voices;
+            track->playbackClips=std::make_shared<const std::vector<AudioClipMetadata>>(regions);
+            const auto& original=*tracks[(size_t)lane];
+            track->gain.store(original.gain.load());track->pan.store(original.pan.load());
+            track->muted.store(original.muted.load());track->solo.store(original.solo.load());
+            track->mixerBusRoute.store(original.mixerBusRoute.load());
+            track->inputGainDb.store(original.inputGainDb.load());track->highPassHz.store(original.highPassHz.load());
+            track->compressorEnabled.store(original.compressorEnabled.load());track->gateEnabled.store(original.gateEnabled.load());
+            track->eqEnabled.store(original.eqEnabled.load());track->compressorThresholdDb.store(original.compressorThresholdDb.load());
+            track->compressorRatio.store(original.compressorRatio.load());track->gateThresholdDb.store(original.gateThresholdDb.load());
+            track->eqLowDb.store(original.eqLowDb.load());track->eqMidDb.store(original.eqMidDb.load());track->eqHighDb.store(original.eqHighDb.load());
+            track->channelAB=getChannelABState(lane);
+            track->contentRevision.store(1);
+            track->spectralGeneration.store(1);track->spectralReadyGeneration.store(track->spectralCache?1:0);
+            nextDestinations.push_back(before+(int)prepared.size());
+            prepared.push_back(std::move(track));
+        }
+        if(isPlaying()||getMidiCaptureTrack()>=0)return false;
+        const bool running=initialised.load();
+        if(running)deviceManager.removeAudioCallback(this);
+        bool committed=false;
+        {
+            const juce::ScopedLock lock(stateLock);
+            const juce::ScopedLock spectralGuard(spectralTrackListLock);
+            if((int)tracks.size()==before&&!isPlaying())
+            {
+                for(auto& track:tracks)replacement.push_back(std::move(track));
+                for(auto& track:prepared)replacement.push_back(std::move(track));
+                tracks.swap(replacement);
+                ++spectralTrackListRevision;committed=true;
+            }
+        }
+        if(running)deviceManager.addAudioCallback(this);
+        if(!committed)return false;
+        destinations.swap(nextDestinations);
+        return true;
+    }
+    catch(...){return false;}
+}
+
 std::vector<AudioEngine::AudioClipMetadata> AudioEngine::getArrangementAudioClips(int index) const
 {
     if(!isValidTrackIndex(index))return {};

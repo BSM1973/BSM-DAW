@@ -33,6 +33,61 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                     + std::to_string(comparisonIndex) + ": actual="
                     + std::to_string(actual) + ", expected=" + std::to_string(expected));
         };
+        // Native append transaction: verify exact PCM, independent IDs,
+        // automation and computed crossfades, then compare isolated renders.
+        {
+            AudioEngine native;
+            auto pcm=std::make_shared<juce::AudioBuffer<float>>(2,count);
+            for(int ch=0;ch<2;++ch)for(int n=0;n<count;++n)
+                pcm->setSample(ch,n,.2f*std::sin(n*.019f+ch*.3f));
+            auto left=clip,right=clip;
+            left.id="native-source-a";left.sourceBuffer=pcm;left.fadeInSeconds=.005;
+            right.id="native-source-b";right.sourceBuffer=pcm;right.startSeconds=.075;
+            right.crossfadeDurationSeconds=.02;right.crossfadeCenter=.4;right.fadeOutSeconds=.005;
+            auto gain=std::make_shared<AudioEngine::ClipAutomationCurve>();
+            gain->relative=true;gain->points.push_back({0.,.8f,0});gain->points.push_back({1.,.6f,0});
+            left.gainAutomation=gain;
+            if(!native.replaceArrangementAudioClips(0,{left,right}))throw std::runtime_error("native source setup");
+            native.setTrackGain(0,.72f);native.setTrackPan(0,-.15f);
+            const int before=native.getAudioTrackCount();
+            std::vector<int> copies{99};
+            if(native.duplicateAudioTracksNative({0,0},copies)||copies!=std::vector<int>{99}||
+               native.getAudioTrackCount()!=before)throw std::runtime_error("native failed transaction mutated graph");
+            const auto start=std::chrono::steady_clock::now();
+            if(!native.duplicateAudioTracksNative({0},copies)||copies!=std::vector<int>{before})
+                throw std::runtime_error("native append transaction");
+            const auto original=native.getArrangementAudioClips(0),cloned=native.getArrangementAudioClips(before);
+            if(original.size()!=2||cloned.size()!=2||native.getTrackGain(before)!=native.getTrackGain(0)||
+               native.getTrackPan(before)!=native.getTrackPan(0))throw std::runtime_error("native mixer/region copy");
+            for(size_t i=0;i<original.size();++i)
+            {
+                const auto& a=original[i];const auto& b=cloned[i];
+                if(a.id==b.id||a.sourceBuffer==b.sourceBuffer||a.sourceSampleRate!=b.sourceSampleRate||
+                   a.autoCrossfadeInStart!=b.autoCrossfadeInStart||a.autoCrossfadeOutEnd!=b.autoCrossfadeOutEnd)
+                    throw std::runtime_error("native region identity/overlap");
+                for(int ch=0;ch<2;++ch)for(int n=0;n<count;++n)
+                    if(a.sourceBuffer->getSample(ch,n)!=b.sourceBuffer->getSample(ch,n))
+                        throw std::runtime_error("native PCM exact copy");
+            }
+            if(!cloned.front().gainAutomation||original.front().gainAutomation==cloned.front().gainAutomation)
+                throw std::runtime_error("native automation independence");
+            juce::AudioBuffer<float> a(2,9600),b(2,9600);
+            native.setTrackMuted(before,true);
+            if(!native.renderOfflineForTesting(a,48000,128))throw std::runtime_error("native original render");
+            native.setTrackMuted(before,false);native.setTrackMuted(0,true);
+            if(!native.renderOfflineForTesting(b,48000,128))throw std::runtime_error("native copied render");
+            double energy=0,peakDifference=0;
+            for(int ch=0;ch<2;++ch)for(int n=0;n<9600;++n)
+            {const double x=a.getSample(ch,n),y=b.getSample(ch,n);energy+=x*x;peakDifference=std::max(peakDifference,std::abs(x-y));}
+            if(!std::isfinite(peakDifference)||energy<=0.01||peakDifference>0.0002)
+                throw std::runtime_error("native null comparison");
+            std::fprintf(stderr,"native_duplication,2,%.3f,%zu,%.9f\n",
+                std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count(),
+                (size_t)2*2*count*sizeof(float),peakDifference);
+            if(!native.removeAudioTrack(before)||native.getAudioTrackCount()!=before||
+               native.getArrangementAudioClips(0).front().id!="native-source-a")
+                throw std::runtime_error("native tail removal");
+        }
         // Silence detector: synthetic stereo events, silence, safety margins,
         // quiet breath-like burst and cancellation.
         {

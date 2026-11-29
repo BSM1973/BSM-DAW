@@ -295,6 +295,9 @@ public:
     int getAudioTrackCount() const noexcept;
     int addAudioTrack();
     bool removeAudioTrack(int trackIndex);
+    // Message-thread transaction, stopped transport. No plug-in host or folder
+    // model mutation: callers must stage those separately before UI publication.
+    bool duplicateAudioTracksNative(const std::vector<int>& sources,std::vector<int>& destinations);
     bool ensureInstrumentPlaybackTracks(int trackCount) noexcept;
     bool resetInstrumentPlayback(int trackCount) noexcept;
 
@@ -641,6 +644,7 @@ private:
         std::shared_ptr<const std::vector<AudioClipMetadata>> playbackClips;
     };
 
+    static std::unique_ptr<AudioTrackState> prepareUniqueAudioVoice(const AudioClipMetadata&);
     static std::shared_ptr<AudioTrackState> prepareAudioVoice(const AudioClipMetadata&);
     std::shared_ptr<const GroupAuditionMask> groupAudition;
     std::atomic<std::uint64_t> groupAuditionGeneration{0};
