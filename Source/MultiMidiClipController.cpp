@@ -27,6 +27,22 @@ void setLibertyTrackName(int,const juce::String&);
 int getLibertyTrackColourId(int);juce::String getLibertyTrackName(int);bool isLibertySnapEnabled()noexcept;double getLibertySnapSeconds(double)noexcept;double getLibertyTimelinePixelsPerSecond()noexcept;int getLibertyTrackRowHeight()noexcept;
 namespace{constexpr int rulerHeight=32;constexpr float resizeZone=12;struct Clip{int id=0;int trackLane=0;double startSeconds=0,lengthSeconds=2;bool userLength=false,muted=false;std::vector<MidiEngine::NoteEvent>notes;int transposeSemitones=0;};juce::Colour trackColour(int id){static constexpr std::array<juce::uint32,9>p{0xff31506a,0xff3b82f6,0xff22c55e,0xffeab308,0xfff97316,0xffef4444,0xffa855f7,0xffec4899,0xff14b8a6};return juce::Colour(p[(size_t)juce::jlimit(0,8,id)]);}class MultiMidiClipController;MultiMidiClipController*activeController=nullptr;
 class MultiMidiClipController final:public juce::Component,private juce::Timer{public:explicit MultiMidiClipController(MainComponent&o):owner(o){setInterceptsMouseClicks(true,false);setWantsKeyboardFocus(true);owner.addAndMakeVisible(this);setBounds(owner.getLocalBounds());owner.midiClipOverlay.retireForMultiClipController();juce::Desktop::getInstance().addGlobalMouseListener(this);toFront(false);migrateLegacyClip();activeController=this;startTimerHz(30);}~MultiMidiClipController()override{shutdown();}void shutdown(){if(stopped.exchange(true))return;owner.audioEngine.setGroupMacroPreview({});clearGroupAudition();if(groupManager)groupManager->close();closeSilencePreview();if(smartAnalysisCancel)smartAnalysisCancel->store(true);juce::Desktop::getInstance().removeGlobalMouseListener(this);stopTimer();if(activeController==this)activeController=nullptr;setVisible(false);}bool owns(const MainComponent&c)const noexcept{return &owner==&c;}void prepareExternalGeneration(){syncActiveClip();}
+void selectFolderClips(const juce::String& folder)
+{
+    selectedAudio.clear();selectedClipIds.clear();
+    for(auto key:owner.trackFolders.membersRecursive(folder))
+    {
+        if(!key.valid(owner.getAudioTrackCount(),owner.getMidiTrackCount(),owner.getInstrumentTrackCount()))continue;
+        if(key.kind==0)
+            for(const auto& clip:owner.audioEngine.getArrangementAudioClips(key.lane))selectedAudio.insert({key.lane,clip.id});
+        else
+            for(const auto& clip:key.kind==2?instrumentClips:midiClips)
+                if(clip.trackLane==key.lane)selectedClipIds.insert(clip.id);
+    }
+    expandPermanentSelection();arrangementFocus=true;grabKeyboardFocus();
+    operationMessage=juce::String((int)(selectedAudio.size()+selectedClipIds.size()))+juce::String::fromUTF8(" clips sélectionnés");
+    repaint();owner.repaint();
+}
 void visitFolderRegions(bool instrument,int lane,const std::function<void(double,double)>& visit) const
 {
     const auto& clips=instrument?instrumentClips:midiClips;
@@ -663,6 +679,11 @@ private:
         }
     }
 };LibertyDeferredUi::Deferred<Bootstrap> bootstrap;}
+void selectLibertyFolderClips(MainComponent& o,const juce::String& id)
+{
+    auto it=controllers.find(&o);
+    if(it!=controllers.end()&&it->second)it->second->selectFolderClips(id);
+}
 void visitLibertyFolderMidiRegions(MainComponent& o,bool instrument,int lane,const std::function<void(double,double)>& visit)
 {
     auto it=controllers.find(&o);

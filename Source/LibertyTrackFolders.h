@@ -4,6 +4,8 @@
 #include <vector>
 #include <map>
 #include <utility>
+#include <array>
+#include <set>
 
 namespace LibertyTrackFolders
 {
@@ -40,6 +42,19 @@ struct Folder
     std::vector<TrackKey> members;
 };
 struct VisualRow { int logical = -1; juce::String folder; int depth = 0; };
+struct DuplicationPlan
+{
+    juce::String source,copy;
+    std::array<int,3> before{},after{};
+    std::vector<Folder> copies;
+    std::map<std::pair<int,int>,TrackKey> tracks;
+    std::uint64_t sourceRevision=0;
+    int destination(int kind,int lane) const
+    {
+        const auto it=tracks.find({kind,lane});
+        return it==tracks.end()?-1:it->second.lane;
+    }
+};
 class Model
 {
 public:
@@ -171,6 +186,57 @@ public:
         std::vector<TrackKey> out;
         for(const auto& f:folders)if(isDescendant(f.id,id))out.insert(out.end(),f.members.begin(),f.members.end());
         return out;
+    }
+    // Prepare independently of the audio graph. Every original member has
+    // one new append-only per-type lane; no original identifier is reused.
+    bool planDuplication(const juce::String& id,int audio,int midi,int instrument,DuplicationPlan& output) const
+    {
+        const auto* root=find(id);
+        if(!root||isLocked(id)||audio<0||midi<0||instrument<0)return false;
+        DuplicationPlan p;p.source=id;p.before={audio,midi,instrument};p.after=p.before;p.sourceRevision=revision;
+        std::map<juce::String,juce::String> ids;
+        for(const auto& folder:folders)
+            if(isDescendant(folder.id,id))
+            {
+                if(isLocked(folder.id))return false;
+                ids.emplace(folder.id,juce::Uuid().toString());
+            }
+        if(ids.empty()||folders.size()+ids.size()>maxFolders)return false;
+        p.copy=ids.at(id);
+        for(const auto& folder:folders)
+        {
+            auto it=ids.find(folder.id);if(it==ids.end())continue;
+            Folder copy=folder;copy.id=it->second;
+            if(folder.id==id)copy.name=folder.name.substring(0,56)+" - Copie";
+            else copy.parent=ids.at(folder.parent);
+            copy.members.clear();
+            for(auto key:folder.members)
+            {
+                if(!key.valid(audio,midi,instrument)||p.after[(size_t)key.kind]>=512)return false;
+                TrackKey newKey{key.kind,p.after[(size_t)key.kind]++};
+                if(!p.tracks.emplace(std::make_pair(key.kind,key.lane),newKey).second)return false;
+                copy.members.push_back(newKey);
+            }
+            p.copies.push_back(std::move(copy));
+        }
+        output=std::move(p);return true;
+    }
+    // Only use for a structure-only duplication in a live session. A populated
+    // plan needs a separate track/clip transaction before exposing its rows.
+    juce::String duplicateEmpty(const juce::String& id)
+    {
+        if(!membersRecursive(id).empty())return {};
+        DuplicationPlan p;if(!planDuplication(id,0,0,0,p)||!p.tracks.empty())return {};
+        auto next=folders;
+        next.insert(next.end(),p.copies.begin(),p.copies.end());
+        remember();folders.swap(next);++revision;return p.copy;
+    }
+    // Used by an isolated XML staging model, never by live track undo.
+    bool applyStagedDuplication(const DuplicationPlan& p)
+    {
+        if(revision!=p.sourceRevision||!find(p.source)||p.copies.empty()||folders.size()+p.copies.size()>maxFolders)return false;
+        auto next=folders;next.insert(next.end(),p.copies.begin(),p.copies.end());
+        folders.swap(next);undoStates.clear();redoStates.clear();++revision;return true;
     }
     // Folder rows are not audio/MIDI lane IDs. Children use the existing
     // logical ordering within their folder; roots precede ungrouped tracks.

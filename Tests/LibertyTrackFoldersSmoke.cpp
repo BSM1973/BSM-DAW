@@ -1,4 +1,5 @@
 #include "LibertyTrackFolders.h"
+#include "LibertyTrackFolderDuplication.h"
 #include <iostream>
 using namespace LibertyTrackFolders;
 int main()
@@ -41,6 +42,32 @@ int main()
     if(!copy.undo()||copy.find(b)->parent!=parent||!copy.redo()||copy.find(b)->parent!=sibling)return 21;
     if(!copy.dropFolder(b,parent,-1)||copy.find(b)->parent.isNotEmpty())return 22;
     if(!copy.setParent(b,sibling)||copy.canRedo())return 23;
+    Model empty;const auto rootId=empty.create("Root"),childId=empty.create("Child");
+    if(!empty.setParent(childId,rootId)||!empty.setColour(childId,12))return 24;
+    const auto clone=empty.duplicateEmpty(rootId);
+    if(clone.isEmpty()||clone==rootId||empty.all().size()!=4)return 25;
+    int children=0;for(const auto& f:empty.all())if(f.parent==clone&&f.id!=childId&&f.colour==12)++children;
+    if(children!=1||!empty.undo()||empty.find(clone)||!empty.redo()||!empty.find(clone))return 26;
+    Model mixed;const auto folder=mixed.create("Mixed");
+    if(!mixed.assign(folder,{0,0},1,1,1)||!mixed.assign(folder,{1,0},1,1,1)||!mixed.assign(folder,{2,0},1,1,1))return 27;
+    DuplicationPlan plan;if(!mixed.planDuplication(folder,1,1,1,plan)||plan.tracks.size()!=3||plan.after!=std::array<int,3>{2,2,2}||mixed.duplicateEmpty(folder).isNotEmpty())return 28;
+    juce::XmlElement snapshot("LibertyProject");snapshot.setAttribute("audioTrackCount",1);snapshot.setAttribute("midiTrackCount",1);snapshot.setAttribute("instrumentTrackCount",1);mixed.write(snapshot);
+    auto* audioTrack=snapshot.createNewChildElement("Track");audioTrack->setAttribute("index",0);audioTrack->setAttribute("clipId","orig");
+    auto* primary=audioTrack->createNewChildElement("PrimaryClipProperties");primary->setAttribute("id","orig");primary->setAttribute("gain",.5);
+    auto* notes=snapshot.createNewChildElement("DynamicMidiClips");
+    auto* mc=notes->createNewChildElement("Clip");mc->setAttribute("kind","midi");mc->setAttribute("lane",0);mc->setAttribute("id",4);mc->createNewChildElement("Note")->setAttribute("pitch",60);
+    auto* ic=notes->createNewChildElement("Clip");ic->setAttribute("kind","instrument");ic->setAttribute("lane",0);ic->setAttribute("id",5);
+    auto* insert=snapshot.createNewChildElement("DynamicInserts")->createNewChildElement("Plugin");
+    insert->setAttribute("kind","instrument");insert->setAttribute("lane",0);insert->setAttribute("state","abc");
+    const auto original=snapshot.toString();auto staged=stageProjectDuplication(snapshot,folder);
+    if(!staged||snapshot.toString()!=original||staged->getIntAttribute("instrumentTrackCount")!=2)return 29;
+    auto* copiedNotes=staged->getChildByName("DynamicMidiClips");
+    if(copiedNotes->getNumChildElements()!=4||copiedNotes->getChildElement(2)->getIntAttribute("id")!=6||copiedNotes->getChildElement(2)->getIntAttribute("lane")!=1)return 30;
+    auto* copiedInsert=staged->getChildByName("DynamicInserts")->getChildElement(1);
+    if(!copiedInsert||copiedInsert->getStringAttribute("state")!="abc"||copiedInsert->getIntAttribute("lane")!=1)return 31;
+    auto* groups=snapshot.createNewChildElement("PermanentClipGroups")->createNewChildElement("Group");
+    groups->createNewChildElement("Member")->setAttribute("key","midi:4");
+    if(stageProjectDuplication(snapshot,folder))return 32;
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";

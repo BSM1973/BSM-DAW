@@ -9,6 +9,7 @@ int getLibertyTrackColourId(int);
 juce::Colour libertySharedTrackColour(int);
 void showLibertyMixerColourPalette(juce::Point<int>,int,std::function<void(int)>);
 void visitLibertyFolderMidiRegions(MainComponent&,bool,int,const std::function<void(double,double)>&);
+void selectLibertyFolderClips(MainComponent&,const juce::String&);
 constexpr juce::uint32 libertyTrackPalette[33] = {
     0xff31506a, 0xff3b82f6, 0xff22c55e, 0xffeab308, 0xfff97316,
     0xffef4444, 0xffa855f7, 0xffec4899, 0xff14b8a6,
@@ -3029,6 +3030,8 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
     menu.addSubMenu("Placer dans un dossier",parents,!f->locked);
     menu.addItem(8,"Dissocier (conserver les pistes)",!f->locked);
     menu.addItem(9,juce::String::fromUTF8("Sélectionner les pistes du dossier"));
+    menu.addItem(12,juce::String::fromUTF8("Sélectionner les clips du dossier"));
+    menu.addItem(13,"Dupliquer le dossier vide",!trackFolders.isLocked(id)&&trackFolders.membersRecursive(id).empty());
     menu.addSeparator();menu.addItem(10,"Annuler une action dossier",trackFolders.canUndo());
     menu.addItem(11,juce::String::fromUTF8("Rétablir une action dossier"),trackFolders.canRedo());
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -3045,6 +3048,8 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
         else if(result==9)safe->selectTrackFolder(id);
         else if(result==10)model.undo();
         else if(result==11)model.redo();
+        else if(result==12){safe->selectTrackFolder(id);selectLibertyFolderClips(*safe,id);}
+        else if(result==13){const auto copy=model.duplicateEmpty(id);if(copy.isNotEmpty())safe->selectTrackFolder(copy);}
         else if(result>=20&&result<24)model.setIcon(id,result-20);
         else if(result>=100&&result-100<(int)ids.size())model.setParent(id,ids[(size_t)(result-100)]);
         else if(result==3)
