@@ -93,11 +93,74 @@ inline std::unique_ptr<juce::XmlElement> stageProjectDuplication(const juce::Xml
             copy->setAttribute("id",largest);copy->setAttribute("lane",lane);to->addChildElement(copy.release());++count;
         }
     }
-    // Group duplication needs independent macro routes and group membership.
-    // Reject rather than silently strip or alias a permanent clip group.
+    // Copy complete group trees only. A group crossing the folder boundary
+    // cannot be duplicated without changing its semantics.
     if(const auto* groups=source.getChildByName("PermanentClipGroups"))
-        for(const auto* g:groups->getChildIterator())for(const auto* member:g->getChildIterator())
-            if(member->hasTagName("Member")&&clipIds.count(member->getStringAttribute("key")))return {};
+    {
+        std::map<juce::String,const juce::XmlElement*> index;
+        for(const auto* g:groups->getChildIterator())
+            if(g->hasTagName("Group"))
+            {
+                const auto id=g->getStringAttribute("id");
+                if(id.isEmpty()||!index.emplace(id,g).second||index.size()>4096)return {};
+            }
+        auto rootOf=[&](juce::String id)
+        {
+            std::set<juce::String> seen;
+            while(id.isNotEmpty()&&seen.insert(id).second)
+            {
+                auto it=index.find(id);if(it==index.end())return juce::String();
+                const auto parent=it->second->getStringAttribute("parent");
+                if(parent.isEmpty())return id;
+                id=parent;
+            }
+            return juce::String();
+        };
+        std::set<juce::String> roots;
+        for(const auto& entry:index)
+            for(const auto* member:entry.second->getChildIterator())
+                if(member->hasTagName("Member")&&clipIds.count(member->getStringAttribute("key")))
+                {
+                    const auto root=rootOf(entry.first);if(root.isEmpty())return {};
+                    roots.insert(root);
+                }
+        std::map<juce::String,juce::String> newGroups;
+        size_t originalMembers=0,copiedMembers=0;
+        for(const auto& entry:index)
+        {
+            const bool selected=roots.count(rootOf(entry.first))!=0;
+            int count=0;
+            for(const auto* member:entry.second->getChildIterator())
+                if(member->hasTagName("Member"))
+                {
+                    ++originalMembers;++count;
+                    if(selected){if(!clipIds.count(member->getStringAttribute("key")))return {};++copiedMembers;}
+                }
+            if(selected)
+            {
+                if(!entry.second->getBoolAttribute("container")&&count<2)return {};
+                newGroups.emplace(entry.first,juce::Uuid().toString());
+            }
+        }
+        if(index.size()+newGroups.size()>4096||originalMembers+copiedMembers>32768)return {};
+        auto* target=next->getChildByName("PermanentClipGroups");
+        for(const auto& entry:index)
+        {
+            auto it=newGroups.find(entry.first);if(it==newGroups.end())continue;
+            auto copy=std::make_unique<juce::XmlElement>(*entry.second);
+            copy->setAttribute("id",it->second);
+            const auto parent=copy->getStringAttribute("parent");
+            if(parent.isNotEmpty())copy->setAttribute("parent",newGroups.at(parent));
+            for(auto* member:copy->getChildIterator())
+                if(member->hasTagName("Member"))member->setAttribute("key",clipIds.at(member->getStringAttribute("key")));
+            // Keep parameter values, morph states and ranges. External MIDI
+            // bindings are intentionally unassigned on a new group.
+            if(auto* macros=copy->getChildByName("Macros"))
+                for(auto* macro:macros->getChildIterator())
+                    if(macro->hasTagName("Macro")){macro->removeAttribute("midiChannel");macro->removeAttribute("midiCC");}
+            target->addChildElement(copy.release());
+        }
+    }
     if(!model.applyStagedDuplication(p))return {};
     if(auto* old=next->getChildByName("TrackFolders"))next->removeChildElement(old,true);
     model.write(*next);
@@ -110,6 +173,23 @@ inline std::unique_ptr<juce::XmlElement> stageProjectDuplication(const juce::Xml
             const int logical=toLogical(key,p.after[0],p.after[1],p.after[2]);
             if(logical>=0)row->setAttribute("logical",logical);
         }
+    const auto selected=fromLogical(source.getIntAttribute("selectedTrack",-1),a,m,i);
+    next->setAttribute("selectedTrack",toLogical(selected,p.after[0],p.after[1],p.after[2]));
     return next;
+}
+
+// Publish only a verified new file. No original or existing destination is
+// overwritten. A failed write leaves no partially published project.
+inline bool publishStagedProject(const juce::XmlElement& source,const juce::String& folderId,const juce::File& target)
+{
+    if(target.exists()||!target.getParentDirectory().isDirectory())return false;
+    auto staged=stageProjectDuplication(source,folderId);if(!staged)return false;
+    juce::TemporaryFile temporary(target);
+    if(!temporary.getFile().replaceWithText(staged->toString()))return false;
+    auto verified=juce::parseXML(temporary.getFile());
+    if(!verified||verified->toString()!=staged->toString()||target.exists())return false;
+    // moveFileTo may replace an existing file on some platforms; the caller
+    // creates a private UUID-named directory and never shares its destination.
+    return temporary.overwriteTargetFileWithTemporary();
 }
 }

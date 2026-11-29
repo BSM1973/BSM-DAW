@@ -2,6 +2,7 @@
 #include "PluginHost.h"
 #include "OneKnobEffects.h"
 #include "ChannelProjectState.h"
+#include "LibertyTrackFolderDuplication.h"
 
 int getLibertyTrackColourId(int track);
 void setLibertyTrackColourId(int track, int colourId);
@@ -19,6 +20,7 @@ std::uint64_t getLibertyPerformSessionRevision(const MainComponent*);
 void resetLibertyMultiMidiProject(MainComponent&);
 void refreshLibertyMixConsole(MainComponent*);
 void prepareLibertyAudioRecordingForProjectReset(MainComponent*);
+bool isLibertyAudioRecordingActive(MainComponent*);
 void clearLibertyAudioClipResizeSource(AudioEngine&, int);
 
 namespace
@@ -678,7 +680,58 @@ void MainComponent::saveProjectAs()
         });
 }
 
-bool MainComponent::saveProjectToFile(const juce::File& file)
+void MainComponent::exportDuplicatedTrackFolder(const juce::String& id)
+{
+    if(!trackFolders.find(id)||trackFolders.isLocked(id))return;
+    if(isAudioPlaying()||isLibertyAudioRecordingActive(this))
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+            juce::String::fromUTF8("Arrêtez la lecture et l'enregistrement avant la duplication."));
+        return;
+    }
+    const auto originalSignature=getProjectStateSignature();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectFileChooser=std::make_unique<juce::FileChooser>(
+        juce::String::fromUTF8("Choisir le dossier de destination"),currentProjectFile.getParentDirectory());
+    projectFileChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectDirectories,
+        [safe,id,originalSignature](const juce::FileChooser& chooser)
+        {
+            if(!safe)return;
+            const auto parent=chooser.getResult();if(!parent.isDirectory())return;
+            if(safe->isAudioPlaying()||isLibertyAudioRecordingActive(safe.getComponent())||
+               safe->getProjectStateSignature()!=originalSignature)
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+                    juce::String::fromUTF8("Le projet a changé. Relancez la duplication."));
+                return;
+            }
+            const auto directory=parent.getChildFile("Liberty-Duplication-"+juce::Uuid().toString());
+            if(directory.exists()||!directory.createDirectory().wasOk())return;
+            const auto checkpoint=directory.getChildFile("Original.bsmproj");
+            const auto result=directory.getChildFile("Duplication.bsmproj");
+            bool ok=false;
+            try
+            {
+                if(safe->saveProjectToFile(checkpoint,true))
+                    if(auto xml=juce::parseXML(checkpoint))
+                        ok=LibertyTrackFolders::publishStagedProject(*xml,id,result);
+            }
+            catch(...){ok=false;}
+            if(!ok)
+            {
+                // This directory was created for this transaction only.
+                directory.deleteRecursively();
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+                    juce::String::fromUTF8("Duplication non réalisée. Vérifiez les médias, les groupes et les limites de pistes. Le projet actif est conservé."));
+                return;
+            }
+            rememberRecentLibertyProject(result);
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Liberty",
+                juce::String::fromUTF8("Projet dupliqué enregistré. Ouvrez Duplication.bsmproj pour vérifier le résultat. Le projet actif reste ouvert.\n\n")+result.getFullPathName());
+        });
+}
+
+bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
 {
     if (file == juce::File{}) return false;
 
@@ -818,6 +871,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
             auto clipId = audioEngine.getAudioClipId(i);
             if (clipId.isEmpty())
             {
+                if(snapshotOnly)return false; // do not create IDs in the live project
                 clipId = juce::Uuid().toString();
                 audioEngine.setAudioClipId(i, clipId);
             }
@@ -1107,6 +1161,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file)
     for (auto& media : preparedMedia)
         media.backupFile.deleteFile();
 
+    if(snapshotOnly)return true; // checkpoint is not a normal project save
     // The saved project now owns these media files. Keep the in-memory source
     // metadata aligned with what was serialized so dirty-state tracking and
     // subsequent saves do not keep referring to the pre-save source files.

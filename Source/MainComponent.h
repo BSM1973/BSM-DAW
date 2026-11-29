@@ -52,7 +52,8 @@ public:
     // Controller-facing operations must have consistent access in every translation unit.
     // MSVC encodes access in decorated member function names.
     void rebuildWaveformCache(int);
-    bool saveProjectToFile(const juce::File&);
+    bool saveProjectToFile(const juce::File&, bool snapshotOnly=false);
+    void exportDuplicatedTrackFolder(const juce::String&);
     bool loadProjectFromFile(const juce::File&);
     void openAudioSettings();
     int getAudioTrackAtPosition(juce::Point<int>) const;

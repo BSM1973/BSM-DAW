@@ -68,6 +68,19 @@ int main()
     auto* groups=snapshot.createNewChildElement("PermanentClipGroups")->createNewChildElement("Group");
     groups->createNewChildElement("Member")->setAttribute("key","midi:4");
     if(stageProjectDuplication(snapshot,folder))return 32;
+    groups->setAttribute("id","group-one");
+    groups->createNewChildElement("Member")->setAttribute("key","midi:5");
+    auto* macro=groups->createNewChildElement("Macros")->createNewChildElement("Macro");
+    macro->setAttribute("slot",0);macro->setAttribute("value",.7);macro->setAttribute("midiCC",12);
+    auto grouped=stageProjectDuplication(snapshot,folder);
+    if(!grouped)return 33;
+    auto* groupCopy=grouped->getChildByName("PermanentClipGroups")->getChildElement(1);
+    if(!groupCopy||groupCopy->getStringAttribute("id")=="group-one"||groupCopy->getChildElement(0)->getStringAttribute("key")!="midi:6")return 34;
+    const auto* macroCopy=groupCopy->getChildByName("Macros")->getChildElement(0);
+    if(macroCopy->hasAttribute("midiCC")||macroCopy->getDoubleAttribute("value")!=.7)return 35;
+    // Cross-boundary group must still fail closed.
+    groups->createNewChildElement("Member")->setAttribute("key","midi:999");
+    if(stageProjectDuplication(snapshot,folder))return 36;
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";

@@ -136,6 +136,7 @@ public:
         recButton.toFront(false);
     }
 
+    bool isRecordingActive() const noexcept {return recording;}
     void triggerPunchRecording() { toggleRecording(); }
 
 private:
@@ -934,6 +935,9 @@ public:
         controllers.emplace(owner, std::make_unique<LibertyAudioRecordingController>(*owner));
     }
 
+    bool isRecordingActive(MainComponent* owner) const
+    {auto it=controllers.find(owner);return it!=controllers.end()&&it->second&&it->second->isRecordingActive();}
+
     void prepareForProjectReset(MainComponent* owner)
     {
         auto it = controllers.find(owner);
@@ -975,6 +979,9 @@ void processLibertyRecordingInput(AudioEngine* engine, const float* const* input
 {
     libertyAudioRecordingBootstrap->processInput(engine, inputs, numInputs, numSamples);
 }
+
+bool isLibertyAudioRecordingActive(MainComponent* owner)
+{return owner!=nullptr&&libertyAudioRecordingBootstrap->isRecordingActive(owner);}
 
 void prepareLibertyAudioRecordingForProjectReset(MainComponent* owner)
 {
