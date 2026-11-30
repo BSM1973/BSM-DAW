@@ -189,11 +189,14 @@ void AudioEngine::handleIncomingMidiMessage(juce::MidiInput* source, const juce:
     const juce::String sourceId = source != nullptr ? source->getIdentifier() : juce::String();
     const int monitored = monitoredInstrumentTrack.load(std::memory_order_acquire);
     const int capturing = midiCaptureTrack.load(std::memory_order_acquire);
-    const int drumLane=drumSamplerTrack.load(std::memory_order_acquire);
+    const int primaryDrumLane=drumSamplerTrack.load(std::memory_order_acquire);
+    // Route learned triggers only to the selected monitored drum instance;
+    // preserve the legacy primary fallback when monitoring another instrument.
+    const int drumLane=hasNativeDrumSamplerForTrack(monitored)?monitored:primaryDrumLane;
     bool learnedDrumEvent=false;
     if(drumLane>=0&&(getInstrumentMidiInput(drumLane).isEmpty()
         ||getInstrumentMidiInput(drumLane)==sourceId))
-        if(auto sampler=std::atomic_load(&drumSampler))
+        if(auto sampler=getDrumSamplerForTrack(drumLane))
             learnedDrumEvent=sampler->routeLearnedMidi(message);
     if (monitored >= 0 && (getInstrumentMidiInput(monitored).isEmpty() || getInstrumentMidiInput(monitored) == sourceId)
         && !(learnedDrumEvent&&monitored==drumLane))
@@ -613,6 +616,10 @@ bool AudioEngine::resetInstrumentPlayback(int trackCount) noexcept
             published = true;
         }
     }
+
+    if(published)
+        for(auto& sampler:additionalDrumSamplers)
+            std::atomic_store(&sampler,std::shared_ptr<LibertyDrumSampler>{});
 
     if (wasPlaying && published)
     {
@@ -2338,6 +2345,8 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
     }
     const int frames=device->getCurrentBufferSizeSamples();
     prepareCallbackScratch(frames);
+    // Device restarts must re-prepare independent native drum voices as well.
+    for(auto& slot:additionalDrumSamplers)if(auto sampler=std::atomic_load(&slot))sampler->prepare(newRate);
     liveMidiCollector.reset(newRate);
     pianoPreviewCollector.reset(newRate);
     bufferSize.store(frames);
@@ -3020,8 +3029,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     midi.addEvent(juce::MidiMessage::allNotesOff(channel), 0);
                     midi.addEvent(juce::MidiMessage::allSoundOff(channel), 0);
                 }
-            const auto nativeDrums = previewTrack == drumSamplerTrack.load(std::memory_order_acquire)
-                ? std::atomic_load(&drumSampler) : std::shared_ptr<LibertyDrumSampler>{};
+            const auto nativeDrums = getDrumSamplerForTrack(previewTrack);
             if (snapshot != nullptr && cycle > 0.0 &&
                 (host.hasInstrumentForTrackRealtime(previewTrack) || nativeDrums != nullptr))
             {
@@ -3139,8 +3147,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         {
             LibertyCpu::Scope trackCpu(measureTracks&&instrumentTrack<cpuProfileTrackCapacity?&cpuInstrument[(size_t)instrumentTrack]:nullptr,cpuBudget);
             auto& state=*instrumentPlayback[(size_t)instrumentTrack];
-            const auto nativeDrums=instrumentTrack==drumSamplerTrack.load(std::memory_order_acquire)
-                ?std::atomic_load(&drumSampler):std::shared_ptr<LibertyDrumSampler>{};
+            const auto nativeDrums=getDrumSamplerForTrack(instrumentTrack);
+            if(nativeDrums)nativeDrums->allowPatternPreview(stepPreviewTrack.load(std::memory_order_acquire)<0);
             if(state.muted.load(std::memory_order_relaxed)
                 || (!host.hasInstrumentForTrackRealtime(instrumentTrack) && nativeDrums==nullptr))
                 continue;
@@ -3315,8 +3323,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             auto& state=*instrumentPlayback[(size_t)instrumentTrack];
             const bool trackMuted = midiLaneMuted || state.muted.load(std::memory_order_relaxed);
             const bool trackSolo = midiLaneSolo || state.solo.load(std::memory_order_relaxed);
-            const auto nativeDrums = instrumentTrack == drumSamplerTrack.load(std::memory_order_acquire)
-                ? std::atomic_load(&drumSampler) : std::shared_ptr<LibertyDrumSampler>{};
+            const auto nativeDrums = getDrumSamplerForTrack(instrumentTrack);
+            if(nativeDrums)nativeDrums->allowPatternPreview(false);
             const bool hasInstrument = nativeDrums != nullptr || pluginHost.hasInstrumentForTrackRealtime(instrumentTrack);
             if (panicInstruments && nativeDrums != nullptr)
                 nativeDrums->reset();

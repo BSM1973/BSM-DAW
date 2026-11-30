@@ -52,6 +52,35 @@ public:
         formats.registerBasicFormats();
     }
     void prepare(double rate) noexcept { outputRate = rate > 0 ? rate : 44100.0; reset(); }
+
+    // Message-thread clone. Samples are immutable published PCM: replacement
+    // on either pad changes its own shared pointer, never the other kit.
+    // Voice pools, auditions, choke state and preview clocks start independently.
+    std::shared_ptr<LibertyDrumSampler> cloneForTrack(double rate,bool copyMidiLearn=false) const
+    {
+        auto copy=std::make_shared<LibertyDrumSampler>();
+        copy->prepare(rate);
+        for(size_t i=0;i<padCount;++i)
+        {
+            const auto& src=pads[i];auto& dst=copy->pads[i];
+            dst.name=src.name;dst.sourcePath=src.sourcePath;dst.midiNote=src.midiNote;
+            std::atomic_store(&dst.audio,std::atomic_load(&src.audio));
+            dst.sourceRate.store(src.sourceRate.load());dst.gain.store(src.gain.load());
+            dst.pan.store(src.pan.load());dst.pitchSemitones.store(src.pitchSemitones.load());
+            dst.startFraction.store(src.startFraction.load());dst.endFraction.store(src.endFraction.load());
+            dst.loopEnabled.store(src.loopEnabled.load());dst.colourArgb.store(src.colourArgb.load());
+            dst.factoryTone.store(src.factoryTone.load());dst.chokeGroup.store(src.chokeGroup.load());
+            dst.chokeFadeMs.store(src.chokeFadeMs.load());dst.gateMode.store(src.gateMode.load());
+            dst.attackMs.store(src.attackMs.load());dst.decayMs.store(src.decayMs.load());
+            dst.sustain.store(src.sustain.load());dst.releaseMs.store(src.releaseMs.load());
+            if(copyMidiLearn)copy->midiLearnBindings[i].store(midiLearnBindings[i].load());
+        }
+        for(size_t n=0;n<patternCells.size();++n)copy->patternCells[n].store(patternCells[n].load());
+        copy->patternTempo.store(patternTempo.load());
+        copy->currentFactoryKit.store(currentFactoryKit.load());
+        copy->activePatternPreset.store(activePatternPreset.load());
+        return copy;
+    }
     // UI threads queue auditions; the audio callback owns the voices.
     void auditionPad(int index, float velocity = 1.0f) noexcept
     {

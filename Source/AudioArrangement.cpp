@@ -161,6 +161,8 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
             preparedAudio.push_back(std::move(track));
         }
         std::vector<std::unique_ptr<InstrumentPlaybackState>> preparedInstrument,replacementInstrument;
+        std::vector<std::pair<int,std::shared_ptr<LibertyDrumSampler>>> preparedDrums;
+        preparedDrums.reserve(instrumentSources.size());
         preparedInstrument.reserve(instrumentSources.size());replacementInstrument.reserve((size_t)expectedInstrumentCount+instrumentSources.size());
         {
             const juce::ScopedLock lock(stateLock);
@@ -168,7 +170,16 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
             std::set<int> unique;
             for(int lane:instrumentSources)
             {
-                if(lane<0||lane>=expectedInstrumentCount||!unique.insert(lane).second||lane==getDrumSamplerTrack())return false;
+                if(lane<0||lane>=expectedInstrumentCount||!unique.insert(lane).second)return false;
+                const int destination=expectedInstrumentCount+(int)preparedInstrument.size();
+                if(getDrumSamplerForTrack(destination))return false;
+                if(auto drums=getDrumSamplerForTrack(lane))
+                {
+                    const double rate=getSampleRate();
+                    auto copy=drums->cloneForTrack(rate>0.?rate:44100.);
+                    if(!copy)return false;
+                    preparedDrums.emplace_back(destination,std::move(copy));
+                }
                 const auto& original=*instrumentPlayback[(size_t)lane];
                 auto next=std::make_unique<InstrumentPlaybackState>();
                 auto copyNotes=[&](const std::shared_ptr<InstrumentNoteSnapshot>& snapshot,
@@ -219,6 +230,8 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
                     for(auto& state:instrumentPlayback)replacementInstrument.push_back(std::move(state));
                     for(auto& state:preparedInstrument)replacementInstrument.push_back(std::move(state));
                     instrumentPlayback.swap(replacementInstrument);
+                    for(auto& entry:preparedDrums)
+                        std::atomic_store(&additionalDrumSamplers[(size_t)entry.first],std::move(entry.second));
                 }
                 committed=true;
             }

@@ -182,11 +182,17 @@ public:
         const auto rate = sampleRate.load(std::memory_order_relaxed);
         return rate > 0.0 ? (double)stepPreviewSamples.load(std::memory_order_relaxed) / rate : 0.0;
     }
-    bool hasNativeDrumSamplerForTrack(int track) const noexcept
+    // Primary instance remains compatible with the existing dock. Additional
+    // instances belong to fixed per-lane slots published by the graph transaction.
+    std::shared_ptr<LibertyDrumSampler> getDrumSamplerForTrack(int track) const noexcept
     {
-        return track >= 0 && track == drumSamplerTrack.load(std::memory_order_acquire)
-            && std::atomic_load(&drumSampler) != nullptr;
+        if(track<0||track>=512)return {};
+        if(track==drumSamplerTrack.load(std::memory_order_acquire))
+            return std::atomic_load(&drumSampler);
+        return std::atomic_load(&additionalDrumSamplers[(size_t)track]);
     }
+    bool hasNativeDrumSamplerForTrack(int track) const noexcept
+    { return getDrumSamplerForTrack(track)!=nullptr; }
 
     void notifyInstrumentChanged() noexcept
     {
@@ -740,6 +746,7 @@ private:
     std::int64_t getProjectLengthSamples() const noexcept;
 
     std::shared_ptr<LibertyDrumSampler> drumSampler;
+    std::array<std::shared_ptr<LibertyDrumSampler>,512> additionalDrumSamplers{};
     std::atomic<int> drumSamplerTrack { -1 };
     juce::AudioDeviceManager deviceManager;
     std::vector<std::unique_ptr<AudioTrackState>> tracks;

@@ -98,6 +98,38 @@ int main()
     sounding.renderMidi(audible, hit);
     if (!near(audible.getSample(0, 100), 0.5f, 0.003f)) { fixture.deleteFile(); return fail(12); }
 
+    // Independent native kits share immutable PCM without sharing pad
+    // parameters, MIDI mappings, pattern cells or voice state.
+    {
+        LibertyDrumSampler original;original.prepare(48000.);
+        for(int pad=0;pad<LibertyDrumSampler::padCount;++pad)
+        {
+            if(!original.loadPad(pad,fixture))return fail(201);
+            original.setPatternVelocity(pad,pad,80+pad);
+            original.setPadMidiLearn(pad,1,1,60+pad);
+        }
+        original.setPatternTempo(113.);
+        original.setPadEnvelope(0,2.f,4.f,.7f,20.f);
+        auto copy=original.cloneForTrack(48000.);
+        if(!copy||copy.get()==&original||copy->getPatternTempo()!=113.)return fail(202);
+        for(int pad=0;pad<LibertyDrumSampler::padCount;++pad)
+        {
+            const auto& a=original.getPad(pad);const auto& b=copy->getPad(pad);
+            if(std::atomic_load(&a.audio)!=std::atomic_load(&b.audio)||a.name!=b.name||
+                copy->getPatternVelocity(pad,pad)!=80+pad||copy->getPadMidiLearn(pad)!=0)return fail(203);
+        }
+        juce::AudioBuffer<float> a(2,512),b(2,512);a.clear();b.clear();
+        original.renderMidi(a,hit);copy->renderMidi(b,hit);
+        double peak=0,energy=0;
+        for(int ch=0;ch<2;++ch)for(int n=0;n<512;++n)
+        {const double x=a.getSample(ch,n),y=b.getSample(ch,n);energy+=x*x;peak=std::max(peak,std::abs(x-y));}
+        if(peak>1.e-7||energy<=.01)return fail(204);
+        copy->setPadEnvelope(0,50.f,4.f,.1f,20.f);copy->setPatternVelocity(0,0,12);
+        if(original.getPad(0).attackMs.load()!=2.f||original.getPatternVelocity(0,0)!=80)return fail(205);
+        if(!copy->loadPad(0,fixture)||std::atomic_load(&copy->getPad(0).audio)==std::atomic_load(&original.getPad(0).audio))return fail(206);
+        std::cout<<"drum_native_clone_null,"<<peak<<",pads,16,shared_pcm,1"<<std::endl;
+    }
+
     // Pattern Studio: sample-accurate preview, deterministic MIDI export and
     // persistence (this shares the real audio rendering path with the DAW).
     LibertyDrumSampler groove;

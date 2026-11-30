@@ -125,6 +125,25 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                 native.getArrangementAudioClips(0).front().id!="mixed-source")
                 throw std::runtime_error("mixed atomic append");
         }
+        // Graph-owned drum copies are independent native instruments. They
+        // remain inaccessible from the production UI until multi-kit project I/O.
+        {
+            AudioEngine native;
+            if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("drum native setup");
+            auto drums=std::make_shared<LibertyDrumSampler>();
+            drums->setPatternVelocity(0,0,110);native.setDrumSampler(drums);native.setDrumSamplerTrack(0);
+            std::vector<int> dest;
+            if(!native.duplicateTracksNative(native.getAudioTrackCount(),1,{},{0},{},{},dest))
+                throw std::runtime_error("drum native graph append");
+            const auto copy=native.getDrumSamplerForTrack(1);
+            if(!copy||copy==drums||copy->getPatternVelocity(0,0)!=110||
+                !native.hasNativeDrumSamplerForTrack(0)||!native.hasNativeDrumSamplerForTrack(1))
+                throw std::runtime_error("drum independent lanes");
+            copy->setPatternVelocity(0,0,12);
+            if(drums->getPatternVelocity(0,0)!=110)throw std::runtime_error("drum pattern alias");
+            if(!native.resetInstrumentPlayback(1)||native.getDrumSamplerForTrack(1))
+                throw std::runtime_error("drum reset leaked copy");
+        }
         // Measure append time for empty-track stress fixtures. These are graph
         // allocation diagnostics, not claims about real-world plugin DSP load.
         for(int target:{32,64,128,256})
