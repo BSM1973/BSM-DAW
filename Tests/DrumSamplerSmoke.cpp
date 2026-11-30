@@ -3,6 +3,8 @@
 #include <cmath>
 #include <iostream>
 #include <set>
+#include <chrono>
+#include <vector>
 
 static bool near(float actual, float expected, float tolerance = 0.002f)
 {
@@ -128,6 +130,93 @@ int main()
         if(original.getPad(0).attackMs.load()!=2.f||original.getPatternVelocity(0,0)!=80)return fail(205);
         if(!copy->loadPad(0,fixture)||std::atomic_load(&copy->getPad(0).audio)==std::atomic_load(&original.getPad(0).audio))return fail(206);
         std::cout<<"drum_native_clone_null,"<<peak<<",pads,16,shared_pcm,1"<<std::endl;
+    }
+
+    // Phase 2.6.4.9: exercise real DSP, not just empty graph allocation.
+    // 32 voices per instance, shared immutable PCM and independent stop,
+    // gain and pattern state across 2/4/8/16/32 native samplers.
+    {
+        LibertyDrumSampler seed;seed.prepare(48000.);
+        if(!seed.loadPad(0,fixture))return fail(301);
+        seed.setPadEnvelope(0,0.f,0.f,1.f,8.f);
+        seed.setPadGain(0,.25f);
+        const auto pcm=std::atomic_load(&seed.getPad(0).audio);
+        if(!pcm)return fail(302);
+        juce::MidiBuffer chord;
+        for(int v=0;v<32;++v)
+            chord.addEvent(juce::MidiMessage::noteOn(1,36,(juce::uint8)127),0);
+        const juce::MidiBuffer empty;
+        for(int count:{2,4,8,16,32})
+        {
+            std::vector<std::shared_ptr<LibertyDrumSampler>> instances;
+            for(int lane=0;lane<count;++lane)
+            {
+                auto kit=seed.cloneForTrack(48000.);
+                if(!kit||std::atomic_load(&kit->getPad(0).audio)!=pcm)return fail(303);
+                kit->setPadGain(0,.25f+lane*.015625f);
+                kit->setPatternVelocity(0,0,60+lane);
+                instances.push_back(std::move(kit));
+            }
+            juce::AudioBuffer<float> block(2,256);
+            const auto start=std::chrono::steady_clock::now();
+            for(int lane=0;lane<count;++lane)
+            {
+                block.clear();instances[(size_t)lane]->renderMidi(block,chord);
+                const float expected=16.f*(.25f+lane*.015625f);
+                for(int ch=0;ch<2;++ch)
+                    for(int n=0;n<block.getNumSamples();++n)
+                        if(!near(block.getSample(ch,n),expected,.015f))return fail(304);
+            }
+            const double ms=std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-start).count();
+            instances.front()->stopPad(0);
+            for(int lane=0;lane<count;++lane)
+            {
+                block.clear();instances[(size_t)lane]->renderMidi(block,empty);
+                const float expected=lane==0?0.f:16.f*(.25f+lane*.015625f);
+                if(!near(block.getSample(0,100),expected,.015f)||
+                   !near(block.getSample(1,100),expected,.015f)||
+                   instances[(size_t)lane]->getPatternVelocity(0,0)!=60+lane)return fail(305);
+            }
+            if(seed.getPad(0).gain.load()!=.25f||seed.getPatternVelocity(0,0)!=0)return fail(306);
+            std::cout<<"drum_multi_dsp,"<<count<<","<<count*32<<","<<ms<<","
+                <<(size_t)pcm->getNumSamples()*pcm->getNumChannels()*sizeof(float)<<std::endl;
+        }
+        // A portable bundle containing two different kits must survive a
+        // directory move without cross-contamination of gain or patterns.
+        const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("liberty-multi-kit","");
+        struct Cleanup {juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{root};
+        const auto original=root.getChildFile("original"),moved=root.getChildFile("moved");
+        if(!original.createDirectory().wasOk())return fail(307);
+        for(int lane=0;lane<2;++lane)
+        {
+            auto kit=seed.cloneForTrack(48000.);
+            kit->setPadGain(0,lane==0?.25f:.75f);
+            kit->setPatternTempo(100.+lane*20.);
+            kit->setPatternVelocity(0,0,80+lane);
+            const auto manifest=original.getChildFile("Kit_"+juce::String(lane)+".xml");
+            if(!kit->exportPortableKit(manifest))return fail(308);
+            const auto xml=juce::XmlDocument::parse(manifest);
+            if(!xml)return fail(309);
+            const auto* pad=xml->getChildByName("Pad");
+            if(!pad||pad->getStringAttribute("file").isEmpty()||
+               juce::File::isAbsolutePath(pad->getStringAttribute("file")))return fail(310);
+        }
+        if(!original.moveFileTo(moved)||original.exists())return fail(311);
+        for(int lane=0;lane<2;++lane)
+        {
+            LibertyDrumSampler kit;kit.prepare(48000.);
+            if(!kit.importPortableKit(moved.getChildFile("Kit_"+juce::String(lane)+".xml"))||
+                !kit.hasSample(0)||kit.getPatternTempo()!=100.+lane*20.||
+                kit.getPatternVelocity(0,0)!=80+lane||
+                !near(kit.getPad(0).gain.load(),lane==0?.25f:.75f)||
+                !juce::File(kit.getPad(0).sourcePath).isAChildOf(moved))return fail(312);
+            juce::AudioBuffer<float> block(2,256);block.clear();
+            kit.renderMidi(block,hit);
+            if(!near(block.getSample(0,100),lane==0?.125f:.375f,.003f))return fail(313);
+        }
+        std::cout<<"drum_multi_portable,2,pass"<<std::endl;
     }
 
     // Pattern Studio: sample-accurate preview, deterministic MIDI export and
