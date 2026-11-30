@@ -107,6 +107,42 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             native.setInstrumentTrackGain(1,.91f);
             if(native.getInstrumentTrackGain(0)!=.37f)throw std::runtime_error("instrument mixer alias");
         }
+        // A mixed transaction must not publish the audio half if an instrument
+        // ID cannot be remapped. Then publish both halves with the same plan.
+        {
+            AudioEngine native;
+            if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("mixed setup");
+            auto c=clip;c.id="mixed-source";if(!native.replaceArrangementAudioClips(0,{c}))throw std::runtime_error("mixed source");
+            AudioEngine::InstrumentArrangementClip m;m.startSeconds=0;m.lengthSeconds=1;m.arrangementClipId=21;
+            MidiEngine::NoteEvent n;n.pitch=65;m.notes.push_back(n);native.setInstrumentArrangementClips(0,{m},120.);
+            const int a=native.getAudioTrackCount();std::vector<int> destinations{99};
+            if(native.duplicateTracksNative(a,1,{0},{0},{{"mixed-source","mixed-copy"}},{},destinations)||
+                native.getAudioTrackCount()!=a||destinations!=std::vector<int>{99})
+                throw std::runtime_error("mixed rollback");
+            if(!native.duplicateTracksNative(a,1,{0},{0},{{"mixed-source","mixed-copy"}},{{21,22}},destinations)||
+                native.getAudioTrackCount()!=a+1||destinations!=std::vector<int>{a}||
+                native.getArrangementAudioClips(a).front().id!="mixed-copy"||
+                native.getArrangementAudioClips(0).front().id!="mixed-source")
+                throw std::runtime_error("mixed atomic append");
+        }
+        // Measure append time for empty-track stress fixtures. These are graph
+        // allocation diagnostics, not claims about real-world plugin DSP load.
+        for(int target:{32,64,128,256})
+        {
+            AudioEngine native;
+            if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("stress setup");
+            const auto start=std::chrono::steady_clock::now();
+            while(native.getAudioTrackCount()<target)
+            {
+                const int a=native.getAudioTrackCount();
+                std::vector<int> sources,destinations;
+                for(int n=0;n<std::min(a,target-a);++n)sources.push_back(n);
+                if(!native.duplicateTracksNative(a,1,sources,{},{},{},destinations))
+                    throw std::runtime_error("mixed stress append");
+            }
+            std::fprintf(stderr,"native_folder_graph_stress,%d,%.3f\n",target,
+                std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+        }
         // Silence detector: synthetic stereo events, silence, safety margins,
         // quiet breath-like burst and cancellation.
         {

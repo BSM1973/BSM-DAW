@@ -3033,8 +3033,7 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
     menu.addItem(12,juce::String::fromUTF8("Sélectionner les clips du dossier"));
     menu.addItem(13,"Dupliquer le dossier vide",!trackFolders.isLocked(id)&&trackFolders.membersRecursive(id).empty());
     menu.addItem(14,juce::String::fromUTF8("Exporter un projet avec ce dossier dupliqué..."),!trackFolders.isLocked(id)&&!trackFolders.membersRecursive(id).empty());
-    menu.addItem(18,juce::String::fromUTF8("Dupliquer le dossier audio dans le projet"),canDuplicateTrackFolderNative(id));
-    menu.addItem(19,"Dupliquer le dossier MIDI / instruments",canDuplicateMidiFolderNative(id));
+    menu.addItem(19,juce::String::fromUTF8("Dupliquer le dossier dans le projet"),canDuplicateMidiFolderNative(id));
     menu.addItem(15,juce::String::fromUTF8("Dupliquer dans le projet (rechargement contrôlé)..."),!trackFolders.isLocked(id)&&!trackFolders.membersRecursive(id).empty()&&canStartFolderLiveReload());
     menu.addItem(16,"Annuler la duplication du projet",canRestoreTrackFolderDuplication(false));
     menu.addItem(17,juce::String::fromUTF8("Rétablir la duplication du projet"),canRestoreTrackFolderDuplication(true));

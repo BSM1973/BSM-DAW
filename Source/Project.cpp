@@ -27,7 +27,7 @@ void publishLibertyNativeTrackMetadata(std::vector<int>&,std::vector<juce::Strin
 bool libertyNativeFolderSourcesHaveGroups(const MainComponent&,const std::vector<int>&);
 bool libertyNativeDuplicationPerformConflict(const MainComponent&);
 bool prepareLibertyNativeMidiFolder(MainComponent&,const LibertyTrackFolders::DuplicationPlan&,
-                                    std::map<int,int>&,std::function<void()>&);
+                                    std::map<int,int>&,const std::map<juce::String,juce::String>&,std::function<void()>&);
 
 namespace
 {
@@ -872,7 +872,7 @@ bool MainComponent::canDuplicateMidiFolderNative(const juce::String& id) const
        libertyNativeDuplicationPerformConflict(*this)||floatingStepSequencerTrack>=0)return false;
     const auto members=trackFolders.membersRecursive(id);
     return !trackFolders.isLocked(id)&&!members.empty()&&std::all_of(members.begin(),members.end(),[&](const auto& key){
-        return key.kind!=0&&key.valid(getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount())&&
+        return key.valid(getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount())&&
             (key.kind!=2||key.lane!=audioEngine.getDrumSamplerTrack());});
 }
 
@@ -882,30 +882,62 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
     auto warn=[](const juce::String& reason)
     {juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",reason);};
     auto& host=LibertyPluginHost::instance();auto& one=LibertyOneKnobManager::instance();
-    struct Insert {int lane,slot;juce::PluginDescription description;juce::MemoryBlock state;};
+    struct Insert {int lane,slot;juce::PluginDescription description;juce::MemoryBlock state;bool audio=false;};
     std::vector<Insert> inserts;
-    std::vector<std::pair<int,int>> created,createdOne;
+    std::vector<std::pair<int,int>> created,createdAudio,createdOne;
     bool committed=false;
     auto rollback=[&]()
     {
         for(auto x:created)if(x.second<0)host.unloadInstrumentForTrack(x.first);else host.unloadEffectForInstrumentTrackSlot(x.first,x.second);
-        for(auto x:createdOne)one.clearEffect(100000+x.first*8+x.second);
+        for(auto x:createdAudio)host.unloadEffectForTrackSlot(x.first,x.second);
+        for(auto x:createdOne)one.clearEffect(x.first);
     };
     try
     {
         const int a=getAudioTrackCount(),m=getMidiTrackCount(),i=getInstrumentTrackCount();
         LibertyTrackFolders::DuplicationPlan p;
-        if(!trackFolders.planDuplication(id,a,m,i,p)||p.after[0]!=a)return;
-        const int newM=p.after[1],newI=p.after[2],total=a+newM+newI;
-        std::vector<int> midiSources((size_t)(newM-m),-1),instrumentSources((size_t)(newI-i),-1);
+        if(!trackFolders.planDuplication(id,a,m,i,p))return;
+        const int newA=p.after[0],newM=p.after[1],newI=p.after[2],total=newA+newM+newI;
+        std::vector<int> audioSources((size_t)(newA-a),-1),midiSources((size_t)(newM-m),-1),instrumentSources((size_t)(newI-i),-1);
         for(const auto& entry:p.tracks)
         {
-            if(entry.first.first==1)midiSources.at((size_t)(entry.second.lane-m))=entry.first.second;
+            if(entry.first.first==0)audioSources.at((size_t)(entry.second.lane-a))=entry.first.second;
+            else if(entry.first.first==1)midiSources.at((size_t)(entry.second.lane-m))=entry.first.second;
             else if(entry.first.first==2)instrumentSources.at((size_t)(entry.second.lane-i))=entry.first.second;
             else return;
         }
+        std::map<juce::String,juce::String> audioIds;
+        auto mins=waveformMin,maxs=waveformMax;auto files=trackSourceFiles;
+        auto pendingNames=pendingAudioFileNames;auto pendingLengths=pendingAudioLengths,pendingStarts=pendingAudioStartSeconds;
+        auto warps=pendingAudioWarpStates;
+        mins.resize((size_t)newA);maxs.resize((size_t)newA);files.resize((size_t)newA);
+        pendingNames.resize((size_t)newA);pendingLengths.resize((size_t)newA);pendingStarts.resize((size_t)newA);warps.resize((size_t)newA);
+        for(size_t n=0;n<audioSources.size();++n)
+        {
+            const int src=audioSources[n],dst=a+(int)n;
+            if(src<0||src>=a)return;
+            if(!audioEngine.hasAudioFile(src)&&files[(size_t)src]!=juce::File{})
+            {warn(juce::String::fromUTF8("Média audio manquant."));return;}
+            mins[(size_t)dst]=mins[(size_t)src];maxs[(size_t)dst]=maxs[(size_t)src];files[(size_t)dst]=files[(size_t)src];
+            pendingNames[(size_t)dst]=pendingNames[(size_t)src];pendingLengths[(size_t)dst]=pendingLengths[(size_t)src];
+            pendingStarts[(size_t)dst]=pendingStarts[(size_t)src];warps[(size_t)dst]=warps[(size_t)src];
+            for(const auto& clip:audioEngine.getArrangementAudioClips(src))
+                if(clip.id.isEmpty()||!clip.sourceBuffer||!audioIds.emplace(clip.id,juce::Uuid().toString()).second)return;
+            for(int slot=0;slot<LibertyPluginHost::effectSlotsPerTrack;++slot)
+            {
+                if(host.hasEffectForTrackSlot(dst,slot)||one.hasEffect(dst*8+slot))return;
+                juce::PluginDescription d;
+                if(host.getEffectDescriptionForTrackSlot(src,slot,d))
+                {
+                    Insert item{dst,slot,d,{},true};
+                    if(!host.getEffectStateForTrackSlot(src,slot,item.state)||item.state.getSize()==0||
+                       item.state.getSize()>64u*1024u*1024u)return;
+                    inserts.push_back(std::move(item));
+                }
+            }
+        }
         std::map<int,int> clipIds;std::function<void()> publishClips;
-        if(!prepareLibertyNativeMidiFolder(*this,p,clipIds,publishClips))
+        if(!prepareLibertyNativeMidiFolder(*this,p,clipIds,audioIds,publishClips))
         {warn(juce::String::fromUTF8("Duplication annulée : groupe traversant le dossier, édition en cours ou contrôleurs MIDI actifs non attribués à un clip."));return;}
         auto folders=trackFolders;if(!folders.applyStagedDuplication(p))return;
         auto midiBanks=midiStepSequencers;auto instrumentBanks=instrumentStepSequencers;
@@ -957,7 +989,7 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         }
         std::vector<int> colours((size_t)total),heights((size_t)total),order;
         std::vector<juce::String> names((size_t)total);std::map<int,juce::String> customNames;
-        auto remap=[&](int logical){return logical<a+m?logical:logical+newM-m;};
+        auto remap=[&](int logical){return logical<a?logical:logical<a+m?logical+newA-a:logical+newA-a+newM-m;};
         auto metadata=[&](int src,int dst)
         {
             colours[(size_t)dst]=getLibertyTrackColourId(src);names[(size_t)dst]=getLibertyTrackName(src);
@@ -967,33 +999,46 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         order.reserve((size_t)total);
         for(int logical=0;logical<a+m+i;++logical)metadata(logical,remap(logical));
         for(int row=0;row<a+m+i;++row)order.push_back(remap(getLogicalTrackAtDisplayRow(row)));
-        for(size_t n=0;n<midiSources.size();++n){metadata(a+midiSources[n],a+m+(int)n);order.push_back(a+m+(int)n);}
-        for(size_t n=0;n<instrumentSources.size();++n){metadata(a+m+instrumentSources[n],a+newM+i+(int)n);order.push_back(a+newM+i+(int)n);}
+        for(size_t n=0;n<audioSources.size();++n){metadata(audioSources[n],a+(int)n);order.push_back(a+(int)n);}
+        for(size_t n=0;n<midiSources.size();++n){metadata(a+midiSources[n],newA+m+(int)n);order.push_back(newA+m+(int)n);}
+        for(size_t n=0;n<instrumentSources.size();++n){metadata(a+m+instrumentSources[n],newA+newM+i+(int)n);order.push_back(newA+newM+i+(int)n);}
         if(additionalMidiEngines.size()<(size_t)(m-1)||additionalMidiClipStartSeconds.size()<(size_t)(m-1)||
            additionalMidiClipLengthSeconds.size()<(size_t)(m-1)||additionalMidiClipLengthUserDefined.size()<(size_t)(m-1))return;
         additionalMidiEngines.reserve((size_t)(newM-1));additionalMidiClipStartSeconds.reserve((size_t)(newM-1));
         additionalMidiClipLengthSeconds.reserve((size_t)(newM-1));additionalMidiClipLengthUserDefined.reserve((size_t)(newM-1));
-        created.reserve(inserts.size());createdOne.reserve(instrumentSources.size()*8);
+        created.reserve(inserts.size());createdAudio.reserve(inserts.size());createdOne.reserve((audioSources.size()+instrumentSources.size())*8);
         for(const auto& insert:inserts)
         {
-            created.emplace_back(insert.lane,insert.slot);juce::String error;juce::MemoryBlock actual;
-            const bool loaded=insert.slot<0?host.loadInstrumentForTrack(insert.lane,insert.description,error,&insert.state):
+            (insert.audio?createdAudio:created).emplace_back(insert.lane,insert.slot);juce::String error;juce::MemoryBlock actual;
+            const bool loaded=insert.audio?host.loadEffectForTrackSlot(insert.lane,insert.slot,insert.description,error,&insert.state):
+                insert.slot<0?host.loadInstrumentForTrack(insert.lane,insert.description,error,&insert.state):
                 host.loadEffectForInstrumentTrackSlot(insert.lane,insert.slot,insert.description,error,&insert.state);
-            const bool read=loaded&&(insert.slot<0?host.getInstrumentStateForTrack(insert.lane,actual):host.getEffectStateForInstrumentTrackSlot(insert.lane,insert.slot,actual));
+            const bool read=loaded&&(insert.audio?host.getEffectStateForTrackSlot(insert.lane,insert.slot,actual):
+                insert.slot<0?host.getInstrumentStateForTrack(insert.lane,actual):host.getEffectStateForInstrumentTrackSlot(insert.lane,insert.slot,actual));
             if(!read||actual!=insert.state)
             {rollback();warn(juce::String::fromUTF8("Échec de la copie du plug-in : ")+insert.description.name);return;}
+        }
+        for(size_t n=0;n<audioSources.size();++n)for(int slot=0;slot<8;++slot)
+        {
+            const int src=audioSources[n]*8+slot,dst=(a+(int)n)*8+slot;
+            if(one.hasEffect(src))
+            {
+                createdOne.emplace_back(dst,0);one.setEffect(dst,one.getEffect(src));one.setAmount(dst,one.getAmount(src));
+                if(!one.hasEffect(dst)||one.getEffect(dst)!=one.getEffect(src)||one.getAmount(dst)!=one.getAmount(src)){rollback();return;}
+            }
         }
         for(size_t n=0;n<instrumentSources.size();++n)for(int slot=0;slot<8;++slot)
         {
             const int src=100000+instrumentSources[n]*8+slot,dst=100000+(i+(int)n)*8+slot;
             if(one.hasEffect(src))
             {
-                createdOne.emplace_back(i+(int)n,slot);one.setEffect(dst,one.getEffect(src));one.setAmount(dst,one.getAmount(src));
+                createdOne.emplace_back(dst,0);one.setEffect(dst,one.getEffect(src));one.setAmount(dst,one.getAmount(src));
                 if(!one.hasEffect(dst)||one.getEffect(dst)!=one.getEffect(src)||one.getAmount(dst)!=one.getAmount(src)){rollback();return;}
             }
         }
-        if(!audioEngine.duplicateInstrumentPlaybackNative(i,instrumentSources,clipIds))
-        {rollback();warn(juce::String::fromUTF8("Duplication instrument annulée avant publication."));return;}
+        std::vector<int> destinations;
+        if(!audioEngine.duplicateTracksNative(a,i,audioSources,instrumentSources,audioIds,clipIds,destinations))
+        {rollback();warn(juce::String::fromUTF8("Duplication audio / instruments annulée avant publication."));return;}
         committed=true;
         additionalMidiEngines.resize((size_t)(m-1));additionalMidiClipStartSeconds.resize((size_t)(m-1));
         additionalMidiClipLengthSeconds.resize((size_t)(m-1));additionalMidiClipLengthUserDefined.resize((size_t)(m-1));
@@ -1002,6 +1047,9 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
             additionalMidiEngines.push_back(std::move(engines[n]));additionalMidiClipStartSeconds.push_back(starts[n]);
             additionalMidiClipLengthSeconds.push_back(lengths[n]);additionalMidiClipLengthUserDefined.push_back(defined[n]);
         }
+        waveformMin.swap(mins);waveformMax.swap(maxs);trackSourceFiles.swap(files);
+        pendingAudioFileNames.swap(pendingNames);pendingAudioLengths.swap(pendingLengths);
+        pendingAudioStartSeconds.swap(pendingStarts);pendingAudioWarpStates.swap(warps);
         midiStepSequencers.swap(midiBanks);instrumentStepSequencers.swap(instrumentBanks);
         dynamicMidiTrackCount=newM;dynamicInstrumentTrackCount=newI;
         individualTrackHeights.swap(heights);customTrackNames.swap(customNames);arrangeTrackOrder.swap(order);
@@ -1012,7 +1060,7 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
     }
     catch(...)
     {
-        if(!committed){rollback();warn(juce::String::fromUTF8("Duplication MIDI / instruments annulée avant publication."));}
+        if(!committed){rollback();warn(juce::String::fromUTF8("Duplication du dossier annulée avant publication."));}
         else warn(juce::String::fromUTF8("Pistes créées. Vérifiez l'affichage avant d'enregistrer."));
     }
 }

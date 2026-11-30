@@ -28,16 +28,30 @@ int getLibertyTrackColourId(int);juce::String getLibertyTrackName(int);bool isLi
 namespace{constexpr int rulerHeight=32;constexpr float resizeZone=12;struct Clip{int id=0;int trackLane=0;double startSeconds=0,lengthSeconds=2;bool userLength=false,muted=false;std::vector<MidiEngine::NoteEvent>notes;int transposeSemitones=0;};juce::Colour trackColour(int id){static constexpr std::array<juce::uint32,9>p{0xff31506a,0xff3b82f6,0xff22c55e,0xffeab308,0xfff97316,0xffef4444,0xffa855f7,0xffec4899,0xff14b8a6};return juce::Colour(p[(size_t)juce::jlimit(0,8,id)]);}class MultiMidiClipController;MultiMidiClipController*activeController=nullptr;
 class MultiMidiClipController final:public juce::Component,private juce::Timer{public:explicit MultiMidiClipController(MainComponent&o):owner(o){setInterceptsMouseClicks(true,false);setWantsKeyboardFocus(true);owner.addAndMakeVisible(this);setBounds(owner.getLocalBounds());owner.midiClipOverlay.retireForMultiClipController();juce::Desktop::getInstance().addGlobalMouseListener(this);toFront(false);migrateLegacyClip();activeController=this;startTimerHz(30);}~MultiMidiClipController()override{shutdown();}void shutdown(){if(stopped.exchange(true))return;owner.audioEngine.setGroupMacroPreview({});clearGroupAudition();if(groupManager)groupManager->close();closeSilencePreview();if(smartAnalysisCancel)smartAnalysisCancel->store(true);juce::Desktop::getInstance().removeGlobalMouseListener(this);stopTimer();if(activeController==this)activeController=nullptr;setVisible(false);}bool owns(const MainComponent&c)const noexcept{return &owner==&c;}void prepareExternalGeneration(){syncActiveClip();}
 bool prepareNativeMidiFolder(const LibertyTrackFolders::DuplicationPlan& plan,std::map<int,int>& idMap,
+                             const std::map<juce::String,juce::String>& audioIds,
                              std::function<void()>& commit)
 {
     if(pendingEdit||smartAnalysisCancel||asyncStretchCancel||!auditionGroups.empty()||
-       owner.getMidiEngine().getControllerEventsCopy().size()>0)return false;
+       ((plan.after[1]!=plan.before[1]||plan.after[2]!=plan.before[2])&&!owner.getMidiEngine().getControllerEventsCopy().empty()))return false;
     syncActiveClip();
     auto nextMidi=midiClips,nextInstrument=instrumentClips;
     auto nextNames=clipNames;auto groups=permanentGroups;auto members=memberGroups;
     int nextId=nextClipId;
     std::map<int,int> ids;
     std::map<juce::String,juce::String> keys;
+    for(const auto& entry:plan.tracks)
+    {
+        if(entry.first.first!=0)continue;
+        for(const auto& clip:owner.audioEngine.getArrangementAudioClips(entry.first.second))
+        {
+            auto it=audioIds.find(clip.id);if(it==audioIds.end())return false;
+            const auto oldKey=audioGroupKey(clip.id),newKey=audioGroupKey(it->second);
+            if(!keys.emplace(oldKey,newKey).second)return false;
+            nextNames.ensure(newKey,"audio:"+juce::String(entry.second.lane));
+            if(auto name=clipNames.entries.find(oldKey);name!=clipNames.entries.end()&&name->second.manual.isNotEmpty())
+                nextNames.rename(newKey,name->second.manual);
+        }
+    }
     auto append=[&](const std::vector<Clip>& source,std::vector<Clip>& target,int kind)
     {
         for(const auto& clip:source)
@@ -754,10 +768,11 @@ private:
     }
 };LibertyDeferredUi::Deferred<Bootstrap> bootstrap;}
 bool prepareLibertyNativeMidiFolder(MainComponent& o,const LibertyTrackFolders::DuplicationPlan& p,
-                                    std::map<int,int>& ids,std::function<void()>& commit)
+                                    std::map<int,int>& ids,const std::map<juce::String,juce::String>& audioIds,
+                                    std::function<void()>& commit)
 {
     auto it=controllers.find(&o);
-    return it!=controllers.end()&&it->second&&it->second->prepareNativeMidiFolder(p,ids,commit);
+    return it!=controllers.end()&&it->second&&it->second->prepareNativeMidiFolder(p,ids,audioIds,commit);
 }
 bool libertyNativeFolderSourcesHaveGroups(const MainComponent& o,const std::vector<int>& lanes)
 {

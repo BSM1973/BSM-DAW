@@ -85,28 +85,48 @@ std::shared_ptr<AudioEngine::AudioTrackState> AudioEngine::prepareAudioVoice(con
 
 bool AudioEngine::duplicateAudioTracksNative(const std::vector<int>& sources,std::vector<int>& destinations)
 {
-    // No allocation or PCM copying while the device callback is detached.
-    // The existing tracks and their DSP state remain owned by the engine.
-    if(sources.empty()||isPlaying()||getMidiCaptureTrack()>=0)return false;
+    if(sources.empty())return false;
+    int instrumentCount=0;
+    {const juce::ScopedLock lock(stateLock);instrumentCount=(int)instrumentPlayback.size();}
+    return duplicateTracksNative(getAudioTrackCount(),instrumentCount,sources,{},{},{},destinations);
+}
+
+bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
+        const std::vector<int>& audioSources,const std::vector<int>& instrumentSources,
+        const std::map<juce::String,juce::String>& audioClipIds,const std::map<int,int>& midiClipIds,
+        std::vector<int>& destinations)
+{
+    // Stage both graphs before publication; no original track is moved until
+    // every region, controller snapshot and destination allocation succeeds.
+    if(isPlaying()||getMidiCaptureTrack()>=0||before!=getAudioTrackCount()||
+       before<0||before>512||expectedInstrumentCount<0||expectedInstrumentCount>512||
+       audioSources.size()>(size_t)(512-before)||
+       instrumentSources.size()>(size_t)(512-expectedInstrumentCount))return false;
     try
     {
-        const int before=getAudioTrackCount();
-        if(before<0||before>512||sources.size()>(size_t)(512-before))return false;
         std::set<int> unique;
-        for(int lane:sources)
+        std::set<juce::String> mappedAudioIds;
+        for(int lane:audioSources)
             if(lane<0||lane>=before||!unique.insert(lane).second)return false;
-        std::vector<std::unique_ptr<AudioTrackState>> prepared,replacement;
+        std::vector<std::unique_ptr<AudioTrackState>> preparedAudio,replacementAudio;
         std::vector<int> nextDestinations;
-        prepared.reserve(sources.size());replacement.reserve((size_t)before+sources.size());
-        nextDestinations.reserve(sources.size());
-        for(int lane:sources)
+        preparedAudio.reserve(audioSources.size());replacementAudio.reserve((size_t)before+audioSources.size());
+        nextDestinations.reserve(audioSources.size());
+        for(int lane:audioSources)
         {
             auto regions=getArrangementAudioClips(lane);
             std::set<juce::String> clipIds;
             for(auto& c:regions)
             {
                 if(!validAudioClip(c)||!clipIds.insert(c.id).second||!c.sourceBuffer)return false;
-                c.id=juce::Uuid().toString();
+                if(!audioClipIds.empty())
+                {
+                    const auto found=audioClipIds.find(c.id);
+                    if(found==audioClipIds.end()||found->second.isEmpty()||found->second==c.id||
+                       !mappedAudioIds.insert(found->second).second)return false;
+                    c.id=found->second;
+                }
+                else c.id=juce::Uuid().toString();
                 // Exact float PCM copy, no intermediate WAV or sample-rate conversion.
                 c.sourceBuffer=std::make_shared<juce::AudioBuffer<float>>(*c.sourceBuffer);
                 if(c.spectralCache)c.spectralCache=std::make_shared<juce::AudioBuffer<float>>(*c.spectralCache);
@@ -137,22 +157,70 @@ bool AudioEngine::duplicateAudioTracksNative(const std::vector<int>& sources,std
             track->channelAB=getChannelABState(lane);
             track->contentRevision.store(1);
             track->spectralGeneration.store(1);track->spectralReadyGeneration.store(track->spectralCache?1:0);
-            nextDestinations.push_back(before+(int)prepared.size());
-            prepared.push_back(std::move(track));
+            nextDestinations.push_back(before+(int)preparedAudio.size());
+            preparedAudio.push_back(std::move(track));
         }
+        std::vector<std::unique_ptr<InstrumentPlaybackState>> preparedInstrument,replacementInstrument;
+        preparedInstrument.reserve(instrumentSources.size());replacementInstrument.reserve((size_t)expectedInstrumentCount+instrumentSources.size());
+        {
+            const juce::ScopedLock lock(stateLock);
+            if((int)instrumentPlayback.size()!=expectedInstrumentCount)return false;
+            std::set<int> unique;
+            for(int lane:instrumentSources)
+            {
+                if(lane<0||lane>=expectedInstrumentCount||!unique.insert(lane).second||lane==getDrumSamplerTrack())return false;
+                const auto& original=*instrumentPlayback[(size_t)lane];
+                auto next=std::make_unique<InstrumentPlaybackState>();
+                auto copyNotes=[&](const std::shared_ptr<InstrumentNoteSnapshot>& snapshot,
+                                   std::shared_ptr<InstrumentNoteSnapshot>& output)
+                {
+                    auto source=std::atomic_load(&snapshot);
+                    if(!source)return true;
+                    output=std::make_shared<InstrumentNoteSnapshot>(*source);
+                    for(auto& note:output->notes)if(note.arrangementClipId>0)
+                    {
+                        auto it=midiClipIds.find(note.arrangementClipId);if(it==midiClipIds.end())return false;
+                        note.arrangementClipId=it->second;
+                    }
+                    return true;
+                };
+                if(!copyNotes(original.noteSnapshot,next->noteSnapshot)||
+                   !copyNotes(original.arrangementSnapshot,next->arrangementSnapshot))return false;
+                if(auto cc=std::atomic_load(&original.controllerSnapshot))
+                    next->controllerSnapshot=std::make_shared<std::vector<InstrumentControllerPlayback>>(*cc);
+                next->clipStartSeconds.store(original.clipStartSeconds.load());
+                next->clipLengthSeconds.store(original.clipLengthSeconds.load());
+                next->repeatStepPattern.store(original.repeatStepPattern.load());
+                next->tempoBpm.store(original.tempoBpm.load());
+                next->gain.store(original.gain.load());next->pan.store(original.pan.load());
+                next->muted.store(original.muted.load());next->solo.store(original.solo.load());
+                next->mixerBusRoute.store(original.mixerBusRoute.load());
+                preparedInstrument.push_back(std::move(next));
+            }
+        }
+        if(!audioClipIds.empty()&&mappedAudioIds.size()!=audioClipIds.size())return false;
         if(isPlaying()||getMidiCaptureTrack()>=0)return false;
-        const bool running=initialised.load();
-        if(running)deviceManager.removeAudioCallback(this);
+        const bool running=initialised.load();if(running)deviceManager.removeAudioCallback(this);
         bool committed=false;
         {
             const juce::ScopedLock lock(stateLock);
             const juce::ScopedLock spectralGuard(spectralTrackListLock);
-            if((int)tracks.size()==before&&!isPlaying())
+            if((int)tracks.size()==before&&(int)instrumentPlayback.size()==expectedInstrumentCount&&
+               !isPlaying()&&getMidiCaptureTrack()<0)
             {
-                for(auto& track:tracks)replacement.push_back(std::move(track));
-                for(auto& track:prepared)replacement.push_back(std::move(track));
-                tracks.swap(replacement);
-                ++spectralTrackListRevision;committed=true;
+                if(!preparedAudio.empty())
+                {
+                    for(auto& track:tracks)replacementAudio.push_back(std::move(track));
+                    for(auto& track:preparedAudio)replacementAudio.push_back(std::move(track));
+                    tracks.swap(replacementAudio);++spectralTrackListRevision;
+                }
+                if(!preparedInstrument.empty())
+                {
+                    for(auto& state:instrumentPlayback)replacementInstrument.push_back(std::move(state));
+                    for(auto& state:preparedInstrument)replacementInstrument.push_back(std::move(state));
+                    instrumentPlayback.swap(replacementInstrument);
+                }
+                committed=true;
             }
         }
         if(running)deviceManager.addAudioCallback(this);
