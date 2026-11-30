@@ -4754,6 +4754,32 @@ bool runArrangementTests(){
         require(project.copyFileTo(moved.getChildFile(project.getFileName())),"portable project copy");
         const auto media=directory.getChildFile("Régions_Media");
         require(media.copyDirectoryTo(moved.getChildFile(media.getFileName()))&&media.moveFileTo(directory.getChildFile("Médias originaux")),"portable media copy");
+        // Project v18 stores all native drum kits in a separate immutable
+        // directory. Relocate the referenced kits and their samples as well
+        // as the arrangement media; the source assets must not mask a
+        // broken relative-path restore.
+        const auto portableXml=juce::XmlDocument::parse(project);
+        require(portableXml!=nullptr,"portable project XML");
+        std::set<juce::String> relocatedKitDirs;
+        for(const auto* node:portableXml->getChildIterator())
+        {
+            if(!node->hasTagName("DrumSampler"))continue;
+            const auto relative=node->getStringAttribute("kitFile");
+            const auto kit=directory.getChildFile(relative);
+            const auto kitDir=kit.getParentDirectory();
+            require(relative.isNotEmpty()&&!juce::File::isAbsolutePath(relative)&&
+                kitDir.getParentDirectory()==directory&&kitDir!=directory,
+                "portable drum kit relative path");
+            if(relocatedKitDirs.insert(kitDir.getFileName()).second)
+            {
+                const auto relocatedDir=moved.getChildFile(kitDir.getFileName());
+                require(kit.existsAsFile()&&kitDir.copyDirectoryTo(relocatedDir)&&
+                    kitDir.moveFileTo(directory.getChildFile("Original_"+kitDir.getFileName())),
+                    "portable drum kit and sample directory copy");
+            }
+            require(moved.getChildFile(relative).existsAsFile(),"portable relocated drum kit");
+        }
+        require(!relocatedKitDirs.empty(),"portable drum kit fixture");
         require(owner.loadProjectFromFile(moved.getChildFile(project.getFileName())),"load relocated project");
         const auto loaded=owner.audioEngine.getArrangementAudioClips(0);
         require(loaded.size()==saved.size()&&loaded[0].id==saved[0].id&&loaded[0].muted==saved[0].muted
