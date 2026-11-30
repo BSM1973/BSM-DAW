@@ -88,6 +88,25 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                native.getArrangementAudioClips(0).front().id!="native-source-a")
                 throw std::runtime_error("native tail removal");
         }
+        // Instrument playback append preserves mix state and remaps clip IDs.
+        {
+            AudioEngine native;
+            if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("instrument setup");
+            native.setInstrumentTrackGain(0,.37f);native.setInstrumentTrackPan(0,-.2f);
+            AudioEngine::InstrumentArrangementClip c;c.startSeconds=0;c.lengthSeconds=1;c.arrangementClipId=51;
+            MidiEngine::NoteEvent note;note.pitch=64;note.velocity=73;c.notes.push_back(note);
+            native.setInstrumentArrangementClips(0,{c},120.);
+            native.setInstrumentTrackControllers(0,{{0,1,74,90}},120.);
+            if(native.duplicateInstrumentPlaybackNative(1,{0},{})||
+               native.duplicateInstrumentPlaybackNative(1,{0,0},{{51,52}}))
+                throw std::runtime_error("instrument invalid append");
+            if(!native.duplicateInstrumentPlaybackNative(1,{0},{{51,52}})||
+               native.getInstrumentTrackGain(1)!=.37f||native.getInstrumentTrackPan(1)!=-.2f||
+               native.getInstrumentTrackGain(0)!=.37f)
+                throw std::runtime_error("instrument independent mixer");
+            native.setInstrumentTrackGain(1,.91f);
+            if(native.getInstrumentTrackGain(0)!=.37f)throw std::runtime_error("instrument mixer alias");
+        }
         // Silence detector: synthetic stereo events, silence, safety margins,
         // quiet breath-like burst and cancellation.
         {

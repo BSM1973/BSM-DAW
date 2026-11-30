@@ -27,6 +27,74 @@ void setLibertyTrackName(int,const juce::String&);
 int getLibertyTrackColourId(int);juce::String getLibertyTrackName(int);bool isLibertySnapEnabled()noexcept;double getLibertySnapSeconds(double)noexcept;double getLibertyTimelinePixelsPerSecond()noexcept;int getLibertyTrackRowHeight()noexcept;
 namespace{constexpr int rulerHeight=32;constexpr float resizeZone=12;struct Clip{int id=0;int trackLane=0;double startSeconds=0,lengthSeconds=2;bool userLength=false,muted=false;std::vector<MidiEngine::NoteEvent>notes;int transposeSemitones=0;};juce::Colour trackColour(int id){static constexpr std::array<juce::uint32,9>p{0xff31506a,0xff3b82f6,0xff22c55e,0xffeab308,0xfff97316,0xffef4444,0xffa855f7,0xffec4899,0xff14b8a6};return juce::Colour(p[(size_t)juce::jlimit(0,8,id)]);}class MultiMidiClipController;MultiMidiClipController*activeController=nullptr;
 class MultiMidiClipController final:public juce::Component,private juce::Timer{public:explicit MultiMidiClipController(MainComponent&o):owner(o){setInterceptsMouseClicks(true,false);setWantsKeyboardFocus(true);owner.addAndMakeVisible(this);setBounds(owner.getLocalBounds());owner.midiClipOverlay.retireForMultiClipController();juce::Desktop::getInstance().addGlobalMouseListener(this);toFront(false);migrateLegacyClip();activeController=this;startTimerHz(30);}~MultiMidiClipController()override{shutdown();}void shutdown(){if(stopped.exchange(true))return;owner.audioEngine.setGroupMacroPreview({});clearGroupAudition();if(groupManager)groupManager->close();closeSilencePreview();if(smartAnalysisCancel)smartAnalysisCancel->store(true);juce::Desktop::getInstance().removeGlobalMouseListener(this);stopTimer();if(activeController==this)activeController=nullptr;setVisible(false);}bool owns(const MainComponent&c)const noexcept{return &owner==&c;}void prepareExternalGeneration(){syncActiveClip();}
+bool prepareNativeMidiFolder(const LibertyTrackFolders::DuplicationPlan& plan,std::map<int,int>& idMap,
+                             std::function<void()>& commit)
+{
+    if(pendingEdit||smartAnalysisCancel||asyncStretchCancel||!auditionGroups.empty()||
+       owner.getMidiEngine().getControllerEventsCopy().size()>0)return false;
+    syncActiveClip();
+    auto nextMidi=midiClips,nextInstrument=instrumentClips;
+    auto nextNames=clipNames;auto groups=permanentGroups;auto members=memberGroups;
+    int nextId=nextClipId;
+    std::map<int,int> ids;
+    std::map<juce::String,juce::String> keys;
+    auto append=[&](const std::vector<Clip>& source,std::vector<Clip>& target,int kind)
+    {
+        for(const auto& clip:source)
+        {
+            const int lane=plan.destination(kind,clip.trackLane);if(lane<0)continue;
+            if(nextId<=0||nextId>=std::numeric_limits<int>::max()-1||
+               nextMidi.size()+nextInstrument.size()>=16384)return false;
+            auto copy=clip;copy.id=nextId++;copy.trackLane=lane;
+            if(!ids.emplace(clip.id,copy.id).second)return false;
+            const auto oldKey=midiGroupKey(clip.id),newKey=midiGroupKey(copy.id);
+            keys.emplace(oldKey,newKey);
+            nextNames.ensure(newKey,(kind==2?"instrument:":"midi:")+juce::String(lane));
+            if(auto it=clipNames.entries.find(oldKey);it!=clipNames.entries.end()&&it->second.manual.isNotEmpty())
+                nextNames.rename(newKey,it->second.manual);
+            target.push_back(std::move(copy));
+        }
+        return true;
+    };
+    if(!append(midiClips,nextMidi,1)||!append(instrumentClips,nextInstrument,2))return false;
+    std::set<juce::String> roots;
+    for(const auto& entry:keys)
+    {
+        const auto group=groupFor(entry.first);if(group.isEmpty())continue;
+        const auto root=groupRoot(group);if(root.isEmpty())return false;roots.insert(root);
+    }
+    std::map<juce::String,juce::String> groupIds;
+    size_t totalMembers=members.size();
+    for(const auto& entry:permanentGroups)
+    {
+        if(!roots.count(groupRoot(entry.first)))continue;
+        for(const auto& key:entry.second.members)if(!keys.count(key))return false;
+        totalMembers+=entry.second.members.size();
+        groupIds.emplace(entry.first,juce::Uuid().toString());
+    }
+    if(groups.size()+groupIds.size()>4096||totalMembers>32768)return false;
+    for(const auto& entry:groupIds)
+    {
+        auto copy=permanentGroups.at(entry.first);
+        if(copy.parent.isNotEmpty())copy.parent=groupIds.at(copy.parent);
+        std::set<juce::String> nextMembers;
+        for(const auto& key:copy.members){const auto& fresh=keys.at(key);nextMembers.insert(fresh);members.emplace(fresh,entry.second);}
+        copy.members.swap(nextMembers);
+        for(auto& macro:copy.macros){macro.midiCC=-1;macro.midiChannel=0;}
+        groups.emplace(entry.second,std::move(copy));
+    }
+    // No mutation until every plug-in and engine append has succeeded.
+    commit=[this,nextMidi=std::move(nextMidi),nextInstrument=std::move(nextInstrument),
+        nextNames=std::move(nextNames),groups=std::move(groups),members=std::move(members),nextId]() mutable
+    {
+        midiClips.swap(nextMidi);instrumentClips.swap(nextInstrument);
+        clipNames.entries.swap(nextNames.entries);clipNames.counters.swap(nextNames.counters);
+        permanentGroups.swap(groups);memberGroups.swap(members);nextClipId=nextId;
+        // Copied macros have no external MIDI binding; original routes stay valid.
+        selectedAudio.clear();selectedClipIds.clear();
+    };
+    idMap.swap(ids);return true;
+}
 bool nativeFolderSourcesHaveGroups(const std::vector<int>& lanes) const
 {
     for(int lane:lanes)for(const auto& c:owner.audioEngine.getArrangementAudioClips(lane))
@@ -685,6 +753,12 @@ private:
         }
     }
 };LibertyDeferredUi::Deferred<Bootstrap> bootstrap;}
+bool prepareLibertyNativeMidiFolder(MainComponent& o,const LibertyTrackFolders::DuplicationPlan& p,
+                                    std::map<int,int>& ids,std::function<void()>& commit)
+{
+    auto it=controllers.find(&o);
+    return it!=controllers.end()&&it->second&&it->second->prepareNativeMidiFolder(p,ids,commit);
+}
 bool libertyNativeFolderSourcesHaveGroups(const MainComponent& o,const std::vector<int>& lanes)
 {
     auto it=controllers.find(const_cast<MainComponent*>(&o));

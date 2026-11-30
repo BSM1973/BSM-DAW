@@ -299,6 +299,8 @@ public:
     // model mutation: callers must stage those separately before UI publication.
     bool duplicateAudioTracksNative(const std::vector<int>& sources,std::vector<int>& destinations);
     bool ensureInstrumentPlaybackTracks(int trackCount) noexcept;
+    bool duplicateInstrumentPlaybackNative(int expectedCount,const std::vector<int>& sources,
+                                          const std::map<int,int>& clipIds);
     bool resetInstrumentPlayback(int trackCount) noexcept;
 
     void setTrackGain(int trackIndex, float gain) noexcept;

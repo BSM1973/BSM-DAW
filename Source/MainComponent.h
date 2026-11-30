@@ -58,6 +58,8 @@ public:
     void duplicateTrackFolderLive(const juce::String&);
     bool canDuplicateTrackFolderNative(const juce::String&) const;
     void duplicateTrackFolderNative(const juce::String&);
+    bool canDuplicateMidiFolderNative(const juce::String&) const;
+    void duplicateMidiFolderNative(const juce::String&);
     void restoreTrackFolderDuplication(bool redo);
     bool canRestoreTrackFolderDuplication(bool redo) const;
     struct FolderLiveHistory
