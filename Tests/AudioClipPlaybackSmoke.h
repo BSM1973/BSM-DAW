@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <fstream>
 #include <cstdio>
+#include <set>
 inline bool runLibertyAudioClipPlaybackSmoke()
 {
     try {
@@ -126,7 +127,7 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                 throw std::runtime_error("mixed atomic append");
         }
         // Graph-owned drum copies are independent native instruments. They
-        // remain inaccessible from the production UI until multi-kit project I/O.
+        // use separate native lanes and multi-kit project I/O.
         {
             AudioEngine native;
             if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("drum native setup");
@@ -169,6 +170,79 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                 std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
             if(!native.resetInstrumentPlayback(1)||native.getDrumSamplerForTrack(target-1))
                 throw std::runtime_error("drum scale reset");
+        }
+        // 2.6.4.10: native drum routing state and shared PCM ownership.
+        // Clone the graph from a loaded factory kit rather than empty pads.
+        // Verify that failed transactions and independent edits cannot leak
+        // routing, mixer state or kit state back to the original.
+        {
+            AudioEngine native;
+            if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("drum routing setup");
+            const int busA=native.addMixerBus(),busB=native.addMixerBus();
+            if(busA<0||busB<0||busA==busB)throw std::runtime_error("drum routing buses");
+            auto primary=std::make_shared<LibertyDrumSampler>();
+            primary->prepare(48000.);
+            if(!primary->loadFactoryKit(0))throw std::runtime_error("drum routing factory kit");
+            primary->setPatternVelocity(0,0,100);
+            native.setDrumSampler(primary);native.setDrumSamplerTrack(0);
+            native.setInstrumentMidiInput(0,"drum-source-midi");
+            native.setInstrumentMixerBus(0,busA);
+            native.setInstrumentTrackGain(0,.625f);native.setInstrumentTrackPan(0,-.25f);
+            native.setInstrumentTrackMuted(0,true);native.setInstrumentTrackSolo(0,true);
+            std::size_t uniquePcmBytes=0;
+            std::set<const void*> uniquePcm;
+            for(int pad=0;pad<LibertyDrumSampler::padCount;++pad)
+            {
+                auto pcm=std::atomic_load(&primary->getPad(pad).audio);
+                if(!pcm)throw std::runtime_error("drum routing empty factory pad");
+                if(uniquePcm.insert(pcm.get()).second)
+                    uniquePcmBytes+=(std::size_t)pcm->getNumSamples()*pcm->getNumChannels()*sizeof(float);
+            }
+            std::vector<int> dest{99};
+            const int audioCount=native.getAudioTrackCount();
+            if(native.duplicateTracksNative(audioCount,1,{},{0,0},{},{},dest)||
+                dest!=std::vector<int>{99}||native.getDrumSamplerForTrack(1)||
+                native.getInstrumentMixerBus(0)!=busA||
+                native.getInstrumentMidiInput(0)!="drum-source-midi")
+                throw std::runtime_error("drum routing failed transaction");
+            for(int lane=1;lane<32;++lane)
+            {
+                if(!native.duplicateTracksNative(audioCount,lane,{},{0},{},{},dest))
+                    throw std::runtime_error("drum routing duplicate");
+                const auto copy=native.getDrumSamplerForTrack(lane);
+                if(!copy||copy==primary||native.getInstrumentMixerBus(lane)!=busA||
+                    native.getInstrumentMidiInput(lane)!="drum-source-midi"||
+                    native.getInstrumentTrackGain(lane)!=.625f||native.getInstrumentTrackPan(lane)!=-.25f||
+                    !native.isInstrumentTrackMuted(lane)||!native.isInstrumentTrackSolo(lane))
+                    throw std::runtime_error("drum routing copied state");
+                for(int pad=0;pad<LibertyDrumSampler::padCount;++pad)
+                    if(std::atomic_load(&copy->getPad(pad).audio)!=std::atomic_load(&primary->getPad(pad).audio))
+                        throw std::runtime_error("drum routing PCM not shared");
+                native.setInstrumentMixerBus(lane,busB);
+                native.setInstrumentMidiInput(lane,"drum-copy-"+juce::String(lane));
+                native.setInstrumentTrackGain(lane,.25f);native.setInstrumentTrackPan(lane,.5f);
+                native.setInstrumentTrackMuted(lane,false);native.setInstrumentTrackSolo(lane,false);
+                copy->setPatternVelocity(0,0,lane);
+            }
+            for(int lane=0;lane<32;++lane)
+            {
+                const bool main=lane==0;
+                const auto kit=native.getDrumSamplerForTrack(lane);
+                if(!kit||kit->getPatternVelocity(0,0)!=(main?100:lane)||
+                    native.getInstrumentMixerBus(lane)!=(main?busA:busB)||
+                    native.getInstrumentMidiInput(lane)!=(main?juce::String("drum-source-midi"):("drum-copy-"+juce::String(lane)))||
+                    native.getInstrumentTrackGain(lane)!=(main?.625f:.25f)||
+                    native.getInstrumentTrackPan(lane)!=(main?-.25f:.5f)||
+                    native.isInstrumentTrackMuted(lane)!=main||native.isInstrumentTrackSolo(lane)!=main)
+                    throw std::runtime_error("drum routing independent state");
+            }
+            // Count actual distinct float PCM buffers, not process RSS.
+            std::fprintf(stderr,"native_drum_pcm_ownership,32,%zu,%zu,%zu\n",
+                uniquePcm.size(),uniquePcmBytes,uniquePcmBytes*32);
+            std::weak_ptr<LibertyDrumSampler> released=native.getDrumSamplerForTrack(31);
+            if(!native.resetInstrumentPlayback(1)||!released.expired()||
+                native.getDrumSamplerForTrack(31)||native.getInstrumentMidiInput(31).isNotEmpty())
+                throw std::runtime_error("drum routing reset ownership");
         }
         // Measure append time for empty-track stress fixtures. These are graph
         // allocation diagnostics, not claims about real-world plugin DSP load.
