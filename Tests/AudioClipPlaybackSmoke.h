@@ -244,6 +244,64 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                 native.getDrumSamplerForTrack(31)||native.getInstrumentMidiInput(31).isNotEmpty())
                 throw std::runtime_error("drum routing reset ownership");
         }
+        // 2.6.4.11: acoustic qualification through the real arrangement
+        // callback and mixer buses, using fresh graphs to avoid voice tails.
+        {
+            auto renderDrums=[](int scenario,int blockSize)
+            {
+                AudioEngine graph;
+                if(!graph.ensureInstrumentPlaybackTracks(2))throw std::runtime_error("drum audio graph setup");
+                auto first=std::make_shared<LibertyDrumSampler>();
+                first->prepare(48000.);
+                if(!first->loadFactoryKit(0))throw std::runtime_error("drum audio kit");
+                auto second=first->cloneForTrack(48000.);
+                graph.setDrumSampler(first);graph.setDrumSamplerTrack(0);
+                if(!graph.installAdditionalDrumSampler(1,second))throw std::runtime_error("drum audio second lane");
+                const int a=graph.addMixerBus(),b=graph.addMixerBus();
+                if(a<0||b<0)throw std::runtime_error("drum audio buses");
+                AudioEngine::InstrumentArrangementClip clip;
+                clip.startSeconds=0.;clip.lengthSeconds=1.;clip.arrangementClipId=701;
+                MidiEngine::NoteEvent note;note.pitch=36;note.velocity=127;
+                clip.notes.push_back(note);
+                graph.setInstrumentArrangementClips(0,{clip},120.);
+                clip.arrangementClipId=702;graph.setInstrumentArrangementClips(1,{clip},120.);
+                graph.setInstrumentTrackGain(0,.25f);graph.setInstrumentTrackGain(1,.25f);
+                graph.setInstrumentMixerBus(0,a);graph.setInstrumentMixerBus(1,b);
+                if(scenario==1)graph.setInstrumentTrackMuted(1,true);
+                if(scenario==2)graph.setMixerBusMuted(b,true);
+                if(scenario==3)graph.setInstrumentTrackSolo(0,true);
+                if(scenario==4)graph.setMixerBusSolo(a,true);
+                if(scenario==5){graph.setMixerBusMuted(a,true);graph.setMixerBusMuted(b,true);}
+                if(scenario==6){graph.setMixerBusGain(a,.5f);graph.setInstrumentTrackMuted(1,true);}
+                juce::AudioBuffer<float> out(2,4096);out.clear();
+                if(!graph.renderOfflineForTesting(out,48000.,blockSize))
+                    throw std::runtime_error("drum audio render");
+                return out;
+            };
+            const auto one=renderDrums(1,128);
+            double energy=0.;
+            for(int ch=0;ch<2;++ch)for(int n=0;n<4096;++n)
+            {
+                const double x=one.getSample(ch,n);
+                if(!std::isfinite(x))throw std::runtime_error("drum audio nonfinite");
+                energy+=x*x;
+            }
+            if(energy<=1.e-6)throw std::runtime_error("drum audio silent reference");
+            for(int scenario:{0,2,3,4,5,6})
+            {
+                const auto actual=renderDrums(scenario,128);
+                const float factor=scenario==0?2.f:scenario==5?0.f:scenario==6?.5f:1.f;
+                double maxError=0.;
+                for(int ch=0;ch<2;++ch)for(int n=0;n<4096;++n)
+                {
+                    const float x=actual.getSample(ch,n);
+                    if(!std::isfinite(x))throw std::runtime_error("drum audio nonfinite scenario");
+                    maxError=std::max(maxError,(double)std::abs(x-factor*one.getSample(ch,n)));
+                }
+                std::fprintf(stderr,"native_drum_bus_audio,%d,%.9f,%.9f\n",scenario,energy,maxError);
+                if(maxError>.0005)throw std::runtime_error("drum audio routing parity "+std::to_string(scenario));
+            }
+        }
         // Measure append time for empty-track stress fixtures. These are graph
         // allocation diagnostics, not claims about real-world plugin DSP load.
         for(int target:{32,64,128,256})
