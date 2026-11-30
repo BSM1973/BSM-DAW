@@ -17,8 +17,8 @@ inline std::unique_ptr<juce::XmlElement> stageProjectDuplication(const juce::Xml
     if(a<0||m<0||i<0||a>512||m>512||i>512)return {};
     Model model;model.read(source.getChildByName("TrackFolders"),a,m,i);
     DuplicationPlan p;if(!model.planDuplication(folderId,a,m,i,p))return {};
-    if(const auto* drum=source.getChildByName("DrumSampler"))
-        if(p.destination(2,drum->getIntAttribute("instrumentTrack",-1))>=0)return {};
+    for(const auto* drum:source.getChildIterator())
+        if(drum->hasTagName("DrumSampler")&&p.destination(2,drum->getIntAttribute("instrumentTrack",-1))>=0)return {};
     auto next=std::make_unique<juce::XmlElement>(source);
     std::map<juce::String,juce::String> clipIds;
     auto rememberClip=[&](const juce::String& prefix,const juce::String& oldId,const juce::String& newId)

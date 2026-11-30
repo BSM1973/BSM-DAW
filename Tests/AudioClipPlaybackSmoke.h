@@ -144,6 +144,32 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             if(!native.resetInstrumentPlayback(1)||native.getDrumSamplerForTrack(1))
                 throw std::runtime_error("drum reset leaked copy");
         }
+        // Scale native drum graph with independent voice/pattern state and
+        // no duplicate sample allocation. This is a graph timing diagnostic.
+        for(int target:{2,4,8,16,32})
+        {
+            AudioEngine native;
+            if(!native.ensureInstrumentPlaybackTracks(1))throw std::runtime_error("drum scale setup");
+            auto primary=std::make_shared<LibertyDrumSampler>();
+            primary->setPatternVelocity(0,0,100);native.setDrumSampler(primary);native.setDrumSamplerTrack(0);
+            native.setInstrumentMidiInput(0,"test-midi-input");
+            const auto start=std::chrono::steady_clock::now();
+            std::vector<int> sources,destinations;
+            for(int n=1;n<target;++n)
+            {
+                if(!native.duplicateTracksNative(native.getAudioTrackCount(),n,{},{0},{},{},destinations))
+                    throw std::runtime_error("drum scale append");
+                auto copy=native.getDrumSamplerForTrack(n);
+                if(!copy||copy==primary||copy->getPatternVelocity(0,0)!=100||
+                   native.getInstrumentMidiInput(n)!="test-midi-input")throw std::runtime_error("drum scale state");
+                copy->setPatternVelocity(0,0,n);
+            }
+            if(primary->getPatternVelocity(0,0)!=100)throw std::runtime_error("drum scale alias");
+            std::fprintf(stderr,"native_drum_graph_stress,%d,%.3f\n",target,
+                std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+            if(!native.resetInstrumentPlayback(1)||native.getDrumSamplerForTrack(target-1))
+                throw std::runtime_error("drum scale reset");
+        }
         // Measure append time for empty-track stress fixtures. These are graph
         // allocation diagnostics, not claims about real-world plugin DSP load.
         for(int target:{32,64,128,256})

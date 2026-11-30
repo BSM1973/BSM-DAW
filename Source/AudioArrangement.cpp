@@ -163,6 +163,18 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
         std::vector<std::unique_ptr<InstrumentPlaybackState>> preparedInstrument,replacementInstrument;
         std::vector<std::pair<int,std::shared_ptr<LibertyDrumSampler>>> preparedDrums;
         preparedDrums.reserve(instrumentSources.size());
+        std::map<int,juce::String> nextMidiInputs;
+        {
+            const juce::ScopedLock midiLock(instrumentMidiInputLock);
+            nextMidiInputs=instrumentMidiInputs;
+            for(size_t n=0;n<instrumentSources.size();++n)
+            {
+                const auto it=instrumentMidiInputs.find(instrumentSources[n]);
+                const int destination=expectedInstrumentCount+(int)n;
+                nextMidiInputs.erase(destination);
+                if(it!=instrumentMidiInputs.end())nextMidiInputs.emplace(destination,it->second);
+            }
+        }
         preparedInstrument.reserve(instrumentSources.size());replacementInstrument.reserve((size_t)expectedInstrumentCount+instrumentSources.size());
         {
             const juce::ScopedLock lock(stateLock);
@@ -230,6 +242,7 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
                     for(auto& state:instrumentPlayback)replacementInstrument.push_back(std::move(state));
                     for(auto& state:preparedInstrument)replacementInstrument.push_back(std::move(state));
                     instrumentPlayback.swap(replacementInstrument);
+                    {const juce::ScopedLock midiLock(instrumentMidiInputLock);instrumentMidiInputs.swap(nextMidiInputs);}
                     for(auto& entry:preparedDrums)
                         std::atomic_store(&additionalDrumSamplers[(size_t)entry.first],std::move(entry.second));
                 }

@@ -191,6 +191,13 @@ public:
             return std::atomic_load(&drumSampler);
         return std::atomic_load(&additionalDrumSamplers[(size_t)track]);
     }
+    bool installAdditionalDrumSampler(int track,std::shared_ptr<LibertyDrumSampler> sampler) noexcept
+    {
+        if(track<0||track>=512||track==getDrumSamplerTrack()||!sampler||isPlaying())return false;
+        const juce::ScopedLock lock(stateLock);
+        if(track>=(int)instrumentPlayback.size()||std::atomic_load(&additionalDrumSamplers[(size_t)track]))return false;
+        std::atomic_store(&additionalDrumSamplers[(size_t)track],std::move(sampler));return true;
+    }
     bool hasNativeDrumSamplerForTrack(int track) const noexcept
     { return getDrumSamplerForTrack(track)!=nullptr; }
 

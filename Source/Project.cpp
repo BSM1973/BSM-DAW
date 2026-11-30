@@ -10,6 +10,7 @@ void resetLibertyTrackColours();
 juce::String getLibertyTrackName(int track);
 void setLibertyTrackName(int track, const juce::String& name);
 void resetLibertyTrackNames();
+void closeFloatingDrumSamplerWindow();
 void saveLibertyMultiMidiClips(MainComponent&, juce::XmlElement&);
 juce::String getLibertyMultiMidiStateSignature(const MainComponent&);
 void loadLibertyMultiMidiClips(MainComponent&, const juce::XmlElement&);
@@ -318,7 +319,15 @@ juce::String MainComponent::getProjectStateSignature() const
     for(int i=0;i<getAudioTrackCount();++i)
         signature << "|Aroute" << i << "=" << audioEngine.getTrackMixerBus(i);
     for(int i=0;i<getInstrumentTrackCount();++i)
-        signature << "|Iroute" << i << "=" << audioEngine.getInstrumentMixerBus(i);
+    {
+        signature << "|Iroute" << i << "=" << audioEngine.getInstrumentMixerBus(i)
+                  << "|Iinput" << i << "=" << audioEngine.getInstrumentMidiInput(i);
+        if(auto sampler=audioEngine.getDrumSamplerForTrack(i))
+            signature << "|Drum" << i << "=" << sampler->createKitXml()->toString().hashCode64();
+    }
+    if(audioEngine.getDrumSamplerTrack()<0)
+        if(auto sampler=audioEngine.getDrumSampler())
+            signature << "|DrumUnassigned=" << sampler->createKitXml()->toString().hashCode64();
     signature << "|arrangement=" << getLibertyMultiMidiStateSignature(*this);
     return signature;
 }
@@ -459,9 +468,15 @@ void MainComponent::showProjectMenu()
 bool MainComponent::resetProjectState()
 {
     if(!folderLiveReload)folderLiveHistory={};
+    closeFloatingDrumSamplerWindow();drumSamplerDockSelected=false;
     if (!audioEngine.resetInstrumentPlayback(1))
         return false;
 
+    audioEngine.setDrumSamplerTrack(-1);
+    auto defaultDrums=std::make_shared<LibertyDrumSampler>();
+    defaultDrums->prepare(audioEngine.getSampleRate()>0.?audioEngine.getSampleRate():44100.);
+    defaultDrums->loadFactoryKit(0);defaultDrums->loadStarterPattern();
+    audioEngine.setDrumSampler(std::move(defaultDrums));
     clearLibertyPerformSession(this);
     prepareLibertyAudioRecordingForProjectReset(this);
     resetLibertyMultiMidiProject(*this);
@@ -872,8 +887,7 @@ bool MainComponent::canDuplicateMidiFolderNative(const juce::String& id) const
        libertyNativeDuplicationPerformConflict(*this)||floatingStepSequencerTrack>=0)return false;
     const auto members=trackFolders.membersRecursive(id);
     return !trackFolders.isLocked(id)&&!members.empty()&&std::all_of(members.begin(),members.end(),[&](const auto& key){
-        return key.valid(getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount())&&
-            (key.kind!=2||key.lane!=audioEngine.getDrumSamplerTrack());});
+        return key.valid(getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());});
 }
 
 void MainComponent::duplicateMidiFolderNative(const juce::String& id)
@@ -965,7 +979,7 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         for(size_t n=0;n<instrumentSources.size();++n)
         {
             const int src=instrumentSources[n],dst=i+(int)n;
-            if(src<0||src>=(int)instrumentStepSequencers.size()||src==audioEngine.getDrumSamplerTrack())return;
+            if(src<0||src>=(int)instrumentStepSequencers.size())return;
             instrumentBanks[(size_t)dst]=instrumentStepSequencers[(size_t)src];
             for(auto& clip:instrumentBanks[(size_t)dst].timelineClips)clip.namingId=juce::Uuid().toString();
             if(host.hasInstrumentForTrack(dst))return;
@@ -1171,7 +1185,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
     std::vector<PreparedProjectMedia> preparedMedia;
 
     juce::XmlElement project("LibertyProject");
-    project.setAttribute("version", 17);
+    project.setAttribute("version", 18);
     project.setAttribute("audioTrackCount", getAudioTrackCount());
     project.setAttribute("midiTrackCount", getMidiTrackCount());
     project.setAttribute("instrumentTrackCount", getInstrumentTrackCount());
@@ -1235,19 +1249,34 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
     project.setAttribute("instrumentMuted", audioEngine.isInstrumentTrackMuted());
     project.setAttribute("instrumentSolo", audioEngine.isInstrumentTrackSolo());
 
-    // Keep the native drum kit alongside the project, with portable sample copies.
-    if (auto drumSampler = audioEngine.getDrumSampler())
+    // Each save gets immutable, distinct kit assets; a failed save cannot
+    // overwrite the kits referenced by the previous project file.
+    if(auto primary=audioEngine.getDrumSampler())
     {
-        const auto kitFile = file.getSiblingFile(file.getFileNameWithoutExtension() + "_DrumKit.xml");
-        if (!drumSampler->exportPortableKit(kitFile))
+        const auto directory=file.getSiblingFile(file.getFileNameWithoutExtension()+"_Drums_"+juce::Uuid().toString());
+        if(!directory.createDirectory().wasOk())return false;
+        auto exportKit=[&](const std::shared_ptr<LibertyDrumSampler>& sampler,int lane,bool main)
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
-                "Liberty - Project Save", "Could not export the Drum Sampler kit and samples.", "OK");
+            const auto kitFile=directory.getChildFile(main?"Primary.xml":"Track_"+juce::String(lane+1)+".xml");
+            if(!sampler->exportPortableKit(kitFile))return false;
+            auto* drum=project.createNewChildElement("DrumSampler");
+            drum->setAttribute("kitFile",kitFile.getRelativePathFrom(file.getParentDirectory()));
+            drum->setAttribute("instrumentTrack",lane);drum->setAttribute("primary",main);
+            return true;
+        };
+        bool exported=exportKit(primary,audioEngine.getDrumSamplerTrack(),true);
+        for(int lane=0;exported&&lane<getInstrumentTrackCount();++lane)
+        {
+            if(lane==audioEngine.getDrumSamplerTrack())continue;
+            if(auto sampler=audioEngine.getDrumSamplerForTrack(lane))exported=exportKit(sampler,lane,false);
+        }
+        if(!exported)
+        {
+            directory.deleteRecursively();
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+                juce::String::fromUTF8("Impossible de sauvegarder tous les kits Drum Sampler. Le projet précédent est conservé."));
             return false;
         }
-        auto* drum = project.createNewChildElement("DrumSampler");
-        drum->setAttribute("kitFile", kitFile.getFileName());
-        drum->setAttribute("instrumentTrack", audioEngine.getDrumSamplerTrack());
     }
 
     // Persist the currently loaded audio content's dock markers in the project.
@@ -1442,6 +1471,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
             track->setAttribute("pan", (double) audioEngine.getInstrumentTrackPan(i));
             track->setAttribute("muted", audioEngine.isInstrumentTrackMuted(i));
             track->setAttribute("solo", audioEngine.isInstrumentTrackSolo(i));
+            track->setAttribute("midiInput",audioEngine.getInstrumentMidiInput(i));
         }
     }
 
@@ -1621,7 +1651,7 @@ bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplic
         return false;
     }
 
-    constexpr int currentProjectVersion = 17;
+    constexpr int currentProjectVersion = 18;
     const int projectVersion = project->getIntAttribute("version", 1);
     if (projectVersion < 1 || projectVersion > currentProjectVersion)
     {
@@ -1635,6 +1665,37 @@ bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplic
     }
 
     if(strictDuplication&&!LibertyTrackFolders::supportsLiveCheckpoint(*project))return false;
+    // Decode and validate ALL kits before destroying the current project.
+    struct RestoredDrum {int lane;bool primary;std::shared_ptr<LibertyDrumSampler> sampler;};
+    std::vector<RestoredDrum> drums;
+    {
+        const int lanes=juce::jlimit(1,512,project->getIntAttribute("instrumentTrackCount",1));
+        std::set<int> used;bool primarySeen=false;
+        for(const auto* node:project->getChildIterator())
+        {
+            if(!node->hasTagName("DrumSampler"))continue;
+            const int lane=node->getIntAttribute("instrumentTrack",-1);
+            const bool primary=node->getBoolAttribute("primary",projectVersion<18);
+            const auto path=node->getStringAttribute("kitFile");
+            const auto kitFile=file.getParentDirectory().getChildFile(path);
+            if(drums.size()>=513||lane < -1||lane>=lanes||(!primary&&lane<0)||
+               (primary&&primarySeen)||(lane>=0&&!used.insert(lane).second)||
+               path.isEmpty()||juce::File::isAbsolutePath(path)||!kitFile.isAChildOf(file.getParentDirectory()))
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+                    juce::String::fromUTF8("Configuration Drum Sampler invalide. Projet actif conservé."));return false;
+            }
+            auto sampler=std::make_shared<LibertyDrumSampler>();
+            sampler->prepare(audioEngine.getSampleRate()>0.?audioEngine.getSampleRate():44100.);
+            if(!sampler->importPortableKit(kitFile))
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+                    juce::String::fromUTF8("Kit Drum Sampler manquant ou invalide : ")+path);return false;
+            }
+            primarySeen|=primary;drums.push_back({lane,primary,std::move(sampler)});
+        }
+        if(!drums.empty()&&!primarySeen)return false;
+    }
     if (!resetProjectState())
     {
         juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
@@ -1658,23 +1719,6 @@ bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplic
                 mixerStripOrder.addIfNotAlreadyThere(key);
         }
     }
-    // Restore the sampler only after project reset, so a previous project's kit
-    // cannot leak into the newly opened session.
-    if (auto* drum = project->getChildByName("DrumSampler"))
-    {
-        const auto kitFile = file.getSiblingFile(drum->getStringAttribute("kitFile"));
-        auto sampler = std::make_shared<LibertyDrumSampler>();
-        sampler->prepare(juce::jmax(1.0, audioEngine.getSampleRate()));
-        if (sampler->importPortableKit(kitFile))
-        {
-            audioEngine.setDrumSampler(sampler);
-            audioEngine.setDrumSamplerTrack(drum->getIntAttribute("instrumentTrack", -1));
-        }
-        else
-            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
-                "Liberty - Project Open", "The Drum Sampler kit could not be restored.", "OK");
-    }
-
     constexpr int maxRestoredTracksPerType = 512;
     const int savedAudioTracks = juce::jlimit(AudioEngine::initialAudioTracks, maxRestoredTracksPerType,
                                               project->getIntAttribute("audioTrackCount", AudioEngine::initialAudioTracks));
@@ -1719,6 +1763,10 @@ bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplic
                                                "OK");
         return false;
     }
+    for(auto& drum:drums)if(drum.primary)
+    {audioEngine.setDrumSampler(drum.sampler);audioEngine.setDrumSamplerTrack(drum.lane);}
+    for(auto& drum:drums)if(!drum.primary)
+        if(!audioEngine.installAdditionalDrumSampler(drum.lane,drum.sampler))return false;
     trackScrollRows = 0;
 
     const auto finiteOr = [](double value, double fallback) noexcept
@@ -2079,6 +2127,7 @@ bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplic
             audioEngine.setInstrumentTrackPan(index, juce::jlimit(-1.0f, 1.0f, (float) finiteOr(track->getDoubleAttribute("pan", 0.0), 0.0)));
             audioEngine.setInstrumentTrackMuted(index, track->getBoolAttribute("muted", false));
             audioEngine.setInstrumentTrackSolo(index, track->getBoolAttribute("solo", false));
+            audioEngine.setInstrumentMidiInput(index,track->getStringAttribute("midiInput"));
         }
     }
 

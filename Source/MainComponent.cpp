@@ -1195,14 +1195,15 @@ void closeFloatingStepSequencerWindow() { floatingStepSequencerWindow.reset(); }
 class FloatingDrumSamplerWindow final : public juce::DocumentWindow
 {
 public:
-    FloatingDrumSamplerWindow(LibertyDrumSampler& sampler,MainComponent& owner,int lane)
+    FloatingDrumSamplerWindow(std::shared_ptr<LibertyDrumSampler> instance,MainComponent& owner,int lane)
         : juce::DocumentWindow("Liberty - Drum Studio",LibertyUI::Colour::canvasDeep,
-                               juce::DocumentWindow::closeButton)
+                               juce::DocumentWindow::closeButton), heldSampler(std::move(instance))
     {
+        auto& sampler=*heldSampler;
         setUsingNativeTitleBar(true);
         setContentOwned(new LibertyDrumSamplerPanel(sampler,
-            [&owner,&sampler](int destination){
-                return owner.insertDrumPatternClip(sampler.patternMidiNotes(),destination);},
+            [&owner,instance=heldSampler](int destination){
+                return owner.insertDrumPatternClip(instance->patternMidiNotes(),destination);},
             [&owner]{return owner.isAudioPlaying();},
             [&owner]{return owner.getProjectTempoBpm();},lane,
             [&owner]{return owner.getDrumMidiLearnEvent();},
@@ -1210,6 +1211,8 @@ public:
         setResizable(false,false);
         centreWithSize(960,700);
     }
+    ~FloatingDrumSamplerWindow() override {clearContentComponent();}
+    std::shared_ptr<LibertyDrumSampler> heldSampler;
     void setTargetInstrumentLane(int lane)
     {
         if(auto* panel=dynamic_cast<LibertyDrumSamplerPanel*>(getContentComponent()))
@@ -1230,17 +1233,33 @@ bool isLibertyFloatingDrumSamplerVisible() noexcept
 }
 
 
-void closeFloatingDrumSamplerWindow() { floatingDrumSamplerWindow.reset(); }
+void closeFloatingDrumSamplerWindow() { floatingDrumSamplerWindow.reset();floatingDrumSamplerSourceTrack=-1; }
 void showFloatingDrumSamplerWindow(AudioEngine& engine,MainComponent& owner,int lane)
 {
-    auto sampler=engine.getDrumSampler();
-    if(!sampler||lane<0||lane>=owner.getInstrumentTrackCount())return;
-    // Selecting Drum Studio explicitly assigns the native instrument to
-    // this track, so inserted MIDI notes generate audio during song playback.
-    engine.setDrumSamplerTrack(lane);
-    floatingDrumSamplerSourceTrack=owner.getAudioTrackCount()+owner.getMidiTrackCount()+lane;
+    if(lane<0||lane>=owner.getInstrumentTrackCount())return;
+    const int logical=owner.getAudioTrackCount()+owner.getMidiTrackCount()+lane;
+    if(owner.isFolderTrackLocked(logical))return;
+    auto sampler=engine.getDrumSamplerForTrack(lane);
+    if(!sampler)
+    {
+        if(engine.isPlaying()||engine.getMidiCaptureTrack()>=0||
+           LibertyPluginHost::instance().hasInstrumentForTrack(lane))return;
+        auto primary=engine.getDrumSampler();if(!primary)return;
+        if(engine.getDrumSamplerTrack()<0){engine.setDrumSamplerTrack(lane);sampler=primary;}
+        else
+        {
+            sampler=primary->cloneForTrack(engine.getSampleRate()>0.?engine.getSampleRate():44100.);
+            if(!engine.installAdditionalDrumSampler(lane,sampler))return;
+        }
+    }
+    if(floatingDrumSamplerWindow&&floatingDrumSamplerWindow->heldSampler!=sampler)
+    {
+        floatingDrumSamplerWindow->closeButtonPressed();
+        closeFloatingDrumSamplerWindow();
+    }
+    floatingDrumSamplerSourceTrack=logical;
     if(!floatingDrumSamplerWindow)
-        floatingDrumSamplerWindow=std::make_unique<FloatingDrumSamplerWindow>(*sampler,owner,lane);
+        floatingDrumSamplerWindow=std::make_unique<FloatingDrumSamplerWindow>(sampler,owner,lane);
     floatingDrumSamplerWindow->setTargetInstrumentLane(lane);
     floatingDrumSamplerWindow->setVisible(true);
     floatingDrumSamplerWindow->toFront(true);
@@ -2861,6 +2880,15 @@ void MainComponent::resized() { resizeLibertyMixConsole(this); resizeLibertyDyna
 
 void MainComponent::timerCallback()
 {
+    if(isLibertyFloatingDrumSamplerVisible())
+    {
+        const int lane=getSelectedPianoInstrumentLane();
+        if(lane>=0&&lane<getInstrumentTrackCount()&&audioEngine.hasNativeDrumSamplerForTrack(lane)&&
+           !isFolderTrackLocked(selectedTrack)&&floatingDrumSamplerSourceTrack!=selectedTrack)
+            showFloatingDrumSamplerWindow(audioEngine,*this,lane);
+        else if(floatingDrumSamplerSourceTrack>=0&&isFolderTrackLocked(floatingDrumSamplerSourceTrack))
+            closeFloatingDrumSamplerWindow();
+    }
     if (polyPreviewLogicalTrack >= 0 && !audioEngine.isStepPreviewPlaying())
         stopPolyGridPreview();
     // Repaint the selected preview cursor while the independent sample clock

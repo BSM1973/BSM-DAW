@@ -618,8 +618,12 @@ bool AudioEngine::resetInstrumentPlayback(int trackCount) noexcept
     }
 
     if(published)
+    {
         for(auto& sampler:additionalDrumSamplers)
             std::atomic_store(&sampler,std::shared_ptr<LibertyDrumSampler>{});
+        const juce::ScopedLock midiLock(instrumentMidiInputLock);
+        instrumentMidiInputs.clear();
+    }
 
     if (wasPlaying && published)
     {

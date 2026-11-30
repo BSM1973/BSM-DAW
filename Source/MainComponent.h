@@ -376,7 +376,7 @@ public:
     bool insertDrumPatternClip(const std::vector<MidiEngine::NoteEvent>& notes,int lane)
     {
         if(lane<0||lane>=getInstrumentTrackCount()
-           ||audioEngine.getDrumSamplerTrack()!=lane||notes.empty()||notes.size()>256)
+           ||!audioEngine.hasNativeDrumSamplerForTrack(lane)||isFolderTrackLocked(getAudioTrackCount()+getMidiTrackCount()+lane)||notes.empty()||notes.size()>256)
             return false;
         constexpr auto snapTicks=MidiEngine::ticksPerQuarterNote/4;
         const auto current=juce::jmax<std::int64_t>(0,
