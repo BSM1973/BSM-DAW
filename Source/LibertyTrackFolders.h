@@ -221,6 +221,22 @@ public:
         }
         output=std::move(p);return true;
     }
+    // A deterministic ordered source list for the append-only native engine.
+    // Reject mixed plans before any track or plug-in has been created.
+    static bool nativeAudioSources(const DuplicationPlan& p,std::vector<int>& output)
+    {
+        if(p.tracks.empty()||p.before[1]!=p.after[1]||p.before[2]!=p.after[2]||
+           p.after[0]-p.before[0]!=(int)p.tracks.size())return false;
+        std::vector<int> sources(p.tracks.size(),-1);
+        for(const auto& item:p.tracks)
+        {
+            const int index=item.second.lane-p.before[0];
+            if(item.first.first!=0||item.second.kind!=0||item.first.second<0||item.first.second>=p.before[0]||
+               index<0||index>=(int)sources.size()||sources[(size_t)index]>=0)return false;
+            sources[(size_t)index]=item.first.second;
+        }
+        output.swap(sources);return true;
+    }
     // Only use for a structure-only duplication in a live session. A populated
     // plan needs a separate track/clip transaction before exposing its rows.
     juce::String duplicateEmpty(const juce::String& id)

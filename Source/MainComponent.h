@@ -56,6 +56,8 @@ public:
     void exportDuplicatedTrackFolder(const juce::String&);
     bool loadProjectFromFile(const juce::File&,bool strictDuplication=false);
     void duplicateTrackFolderLive(const juce::String&);
+    bool canDuplicateTrackFolderNative(const juce::String&) const;
+    void duplicateTrackFolderNative(const juce::String&);
     void restoreTrackFolderDuplication(bool redo);
     bool canRestoreTrackFolderDuplication(bool redo) const;
     struct FolderLiveHistory

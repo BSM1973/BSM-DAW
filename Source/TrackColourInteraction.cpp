@@ -489,6 +489,11 @@ void showLibertyTrackHeaderColourMenu(MainComponent& owner, juce::Point<int> scr
         });
 }
 
+// Prepare capacity before the audio graph changes. Final publication uses
+// non-allocating swaps; MIDI/instrument metadata is shifted by stable lane.
+void reserveLibertyNativeTrackMetadata(int total){ensureTrackMetadata(total);}
+void publishLibertyNativeTrackMetadata(std::vector<int>& colours,std::vector<juce::String>& names) noexcept
+{colourIds.swap(colours);trackNames.swap(names);}
 void resetLibertyTrackColours() { std::fill(colourIds.begin(),colourIds.end(),0); }
 
 juce::String getLibertyTrackName(int track) { if(track<0)return {};ensureTrackMetadata(track+1);return trackNames[(size_t)track]; }

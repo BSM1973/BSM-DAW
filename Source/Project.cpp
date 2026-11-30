@@ -23,6 +23,9 @@ void prepareLibertyAudioRecordingForProjectReset(MainComponent*);
 bool isLibertyAudioRecordingActive(MainComponent*);
 bool isLibertyPerformVisible(MainComponent*);
 void clearLibertyAudioClipResizeSource(AudioEngine&, int);
+void publishLibertyNativeTrackMetadata(std::vector<int>&,std::vector<juce::String>&) noexcept;
+bool libertyNativeFolderSourcesHaveGroups(const MainComponent&,const std::vector<int>&);
+bool libertyNativeDuplicationPerformConflict(const MainComponent&);
 
 namespace
 {
@@ -731,6 +734,132 @@ void MainComponent::exportDuplicatedTrackFolder(const juce::String& id)
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"Liberty",
                 juce::String::fromUTF8("Projet dupliqué enregistré. Ouvrez Duplication.bsmproj pour vérifier le résultat. Le projet actif reste ouvert.\n\n")+result.getFullPathName());
         });
+}
+
+bool MainComponent::canDuplicateTrackFolderNative(const juce::String& id) const
+{
+    if(folderLiveReload||isAudioPlaying()||audioEngine.getMidiCaptureTrack()>=0||
+       isLibertyAudioRecordingActive(const_cast<MainComponent*>(this))||
+       isLibertyPerformVisible(const_cast<MainComponent*>(this))||
+       libertyNativeDuplicationPerformConflict(*this)||floatingStepSequencerTrack>=0)return false;
+    // Cheap menu eligibility. The complete plan and group validation happen
+    // once on invocation, rather than allocating UUIDs during menu painting.
+    const auto members=trackFolders.membersRecursive(id);
+    return !trackFolders.isLocked(id)&&!members.empty()&&
+        std::all_of(members.begin(),members.end(),[&](const auto& key){return key.kind==0&&key.valid(getAudioTrackCount(),getMidiTrackCount(),getInstrumentTrackCount());});
+}
+
+void MainComponent::duplicateTrackFolderNative(const juce::String& id)
+{
+    auto warn=[](const juce::String& reason)
+    {juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",reason);};
+    if(!canDuplicateTrackFolderNative(id))return;
+    LibertyTrackFolders::DuplicationPlan plan;
+    std::vector<int> sources;
+    const int a=getAudioTrackCount(),m=getMidiTrackCount(),i=getInstrumentTrackCount();
+    auto& host=LibertyPluginHost::instance();auto& one=LibertyOneKnobManager::instance();
+    struct InsertCopy {int destination,slot;juce::PluginDescription description;juce::MemoryBlock state;};
+    std::vector<InsertCopy> inserts;
+    std::vector<std::pair<int,int>> stagedPlugins,stagedOneKnob;
+    bool committed=false;
+    auto rollback=[&]()
+    {
+        for(auto slot:stagedPlugins)host.unloadEffectForTrackSlot(slot.first,slot.second);
+        for(auto slot:stagedOneKnob)one.clearEffect(slot.first*8+slot.second);
+    };
+    try
+    {
+        if(!trackFolders.planDuplication(id,a,m,i,plan)||!LibertyTrackFolders::Model::nativeAudioSources(plan,sources))
+        {warn(juce::String::fromUTF8("Dossier non compatible avec la duplication audio native."));return;}
+        if(libertyNativeFolderSourcesHaveGroups(*this,sources))
+        {warn(juce::String::fromUTF8("Ce dossier contient des groupes de clips. Utilisez l'export du projet pour préserver leurs liens."));return;}
+        auto folders=trackFolders;
+        if(!folders.applyStagedDuplication(plan))return;
+        const int newA=plan.after[0],total=newA+m+i,delta=newA-a;
+        std::vector<int> colours((size_t)total),heights((size_t)total,0),order;
+        std::vector<juce::String> names((size_t)total);
+        std::map<int,juce::String> customNames;
+        auto remap=[&](int logical){return logical<0||logical<a?logical:logical+delta;};
+        auto copyMeta=[&](int from,int to)
+        {
+            colours[(size_t)to]=getLibertyTrackColourId(from);
+            names[(size_t)to]=getLibertyTrackName(from);
+            if((size_t)from<individualTrackHeights.size())heights[(size_t)to]=individualTrackHeights[(size_t)from];
+            if(auto it=customTrackNames.find(from);it!=customTrackNames.end())customNames[to]=it->second;
+        };
+        order.reserve((size_t)total);
+        for(int logical=0;logical<a+m+i;++logical)copyMeta(logical,remap(logical));
+        for(int row=0;row<a+m+i;++row)order.push_back(remap(getLogicalTrackAtDisplayRow(row)));
+        for(size_t n=0;n<sources.size();++n){copyMeta(sources[n],a+(int)n);order.push_back(a+(int)n);}
+        auto mins=waveformMin,maxs=waveformMax;auto files=trackSourceFiles;
+        auto pendingNames=pendingAudioFileNames;auto lengths=pendingAudioLengths,starts=pendingAudioStartSeconds;
+        auto warps=pendingAudioWarpStates;
+        mins.resize((size_t)newA);maxs.resize((size_t)newA);files.resize((size_t)newA);
+        pendingNames.resize((size_t)newA);lengths.resize((size_t)newA);starts.resize((size_t)newA);warps.resize((size_t)newA);
+        for(size_t n=0;n<sources.size();++n)
+        {
+            const auto src=(size_t)sources[n],dst=(size_t)a+n;
+            if(!audioEngine.hasAudioFile((int)src)&&files[src]!=juce::File{})
+            {warn(juce::String::fromUTF8("Un média audio est manquant. Rechargez-le avant de dupliquer."));return;}
+            mins[dst]=mins[src];maxs[dst]=maxs[src];files[dst]=files[src];
+            pendingNames[dst]=pendingNames[src];lengths[dst]=lengths[src];starts[dst]=starts[src];warps[dst]=warps[src];
+            for(int slot=0;slot<LibertyPluginHost::effectSlotsPerTrack;++slot)
+            {
+                // Refuse stale destination slots, rather than overwrite them.
+                if(host.hasEffectForTrackSlot((int)dst,slot)||one.hasEffect((int)dst*8+slot))
+                {warn(juce::String::fromUTF8("Un emplacement d'effet de destination est déjà occupé."));return;}
+                juce::PluginDescription description;
+                if(host.getEffectDescriptionForTrackSlot((int)src,slot,description))
+                {
+                    InsertCopy entry{(int)dst,slot,description,{}};
+                    if(!host.getEffectStateForTrackSlot((int)src,slot,entry.state)||entry.state.getSize()==0||
+                       entry.state.getSize()>64u*1024u*1024u)
+                    {warn(juce::String::fromUTF8("Impossible de capturer l'état d'un effet. Aucune piste créée."));return;}
+                    inserts.push_back(std::move(entry));
+                }
+            }
+        }
+        // Instantiate only append-only destinations; no source processor is
+        // unloaded or reset. Verification precedes publication of audio lanes.
+        stagedPlugins.reserve(inserts.size());stagedOneKnob.reserve(sources.size()*8);
+        for(const auto& entry:inserts)
+        {
+            stagedPlugins.emplace_back(entry.destination,entry.slot);
+            juce::String error;juce::MemoryBlock actual;
+            if(!host.loadEffectForTrackSlot(entry.destination,entry.slot,entry.description,error,&entry.state)||
+               !host.getEffectStateForTrackSlot(entry.destination,entry.slot,actual)||actual!=entry.state)
+            {rollback();warn(juce::String::fromUTF8("Échec de la duplication ou de la vérification d'un effet : ")+entry.description.name);return;}
+        }
+        for(size_t n=0;n<sources.size();++n)for(int slot=0;slot<8;++slot)
+        {
+            const int src=sources[n]*8+slot,dst=(a+(int)n)*8+slot;
+            if(one.hasEffect(src))
+            {
+                stagedOneKnob.emplace_back(a+(int)n,slot);
+                one.setEffect(dst,one.getEffect(src));one.setAmount(dst,one.getAmount(src));
+                if(!one.hasEffect(dst)||one.getEffect(dst)!=one.getEffect(src)||one.getAmount(dst)!=one.getAmount(src))
+                {rollback();warn(juce::String::fromUTF8("Échec de la duplication d'un effet natif."));return;}
+            }
+        }
+        std::vector<int> destinations;
+        if(!audioEngine.duplicateAudioTracksNative(sources,destinations))
+        {rollback();warn(juce::String::fromUTF8("Duplication audio annulée. Les pistes originales sont conservées."));return;}
+        committed=true;
+        // All containers have been allocated before the engine append.
+        waveformMin.swap(mins);waveformMax.swap(maxs);trackSourceFiles.swap(files);
+        pendingAudioFileNames.swap(pendingNames);pendingAudioLengths.swap(lengths);
+        pendingAudioStartSeconds.swap(starts);pendingAudioWarpStates.swap(warps);
+        individualTrackHeights.swap(heights);customTrackNames.swap(customNames);arrangeTrackOrder.swap(order);
+        publishLibertyNativeTrackMetadata(colours,names);
+        trackFolders=std::move(folders);folderLiveHistory={};
+        selectedTrackFolder=plan.copy;selectedTrack=a;selectedExtraAudioClipTrack=-1;selectedExtraAudioClipId.clear();
+        refreshLibertyMixConsole(this);refreshTrackFolderLayout();resized();
+    }
+    catch(...)
+    {
+        if(!committed){rollback();warn(juce::String::fromUTF8("Duplication annulée avant publication."));}
+        else warn(juce::String::fromUTF8("Pistes créées. Vérifiez l'affichage et enregistrez le projet sous un nouveau nom."));
+    }
 }
 
 bool MainComponent::canStartFolderLiveReload() const

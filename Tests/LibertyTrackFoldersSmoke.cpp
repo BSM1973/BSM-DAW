@@ -94,6 +94,13 @@ int main()
     if(!supportsLiveCheckpoint(live))return 40;
     live.createNewChildElement("DrumSampler");
     if(supportsLiveCheckpoint(live))return 41;
+    Model nativeModel;const auto nr=nativeModel.create("Native"),nc=nativeModel.create("Sub");
+    if(!nativeModel.setParent(nc,nr)||!nativeModel.assign(nr,{0,3},4,1,1)||!nativeModel.assign(nc,{0,0},4,1,1))return 42;
+    DuplicationPlan nativePlan;std::vector<int> nativeSources;
+    if(!nativeModel.planDuplication(nr,4,1,1,nativePlan)||!Model::nativeAudioSources(nativePlan,nativeSources)||
+       nativeSources!=std::vector<int>{3,0})return 43;
+    if(!nativeModel.assign(nc,{1,0},4,1,1)||!nativeModel.planDuplication(nr,4,1,1,nativePlan)||
+       Model::nativeAudioSources(nativePlan,nativeSources)||nativeSources!=std::vector<int>{3,0})return 44;
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";

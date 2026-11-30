@@ -3033,6 +3033,7 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
     menu.addItem(12,juce::String::fromUTF8("Sélectionner les clips du dossier"));
     menu.addItem(13,"Dupliquer le dossier vide",!trackFolders.isLocked(id)&&trackFolders.membersRecursive(id).empty());
     menu.addItem(14,juce::String::fromUTF8("Exporter un projet avec ce dossier dupliqué..."),!trackFolders.isLocked(id)&&!trackFolders.membersRecursive(id).empty());
+    menu.addItem(18,juce::String::fromUTF8("Dupliquer le dossier audio dans le projet"),canDuplicateTrackFolderNative(id));
     menu.addItem(15,juce::String::fromUTF8("Dupliquer dans le projet (rechargement contrôlé)..."),!trackFolders.isLocked(id)&&!trackFolders.membersRecursive(id).empty()&&canStartFolderLiveReload());
     menu.addItem(16,"Annuler la duplication du projet",canRestoreTrackFolderDuplication(false));
     menu.addItem(17,juce::String::fromUTF8("Rétablir la duplication du projet"),canRestoreTrackFolderDuplication(true));
@@ -3056,6 +3057,7 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
         else if(result==13){const auto copy=model.duplicateEmpty(id);if(copy.isNotEmpty())safe->selectTrackFolder(copy);}
         else if(result==14)safe->exportDuplicatedTrackFolder(id);
         else if(result==15){safe->duplicateTrackFolderLive(id);return;}
+        else if(result==18){safe->duplicateTrackFolderNative(id);return;}
         else if(result==16||result==17){safe->restoreTrackFolderDuplication(result==17);return;}
         else if(result>=20&&result<24)model.setIcon(id,result-20);
         else if(result>=100&&result-100<(int)ids.size())model.setParent(id,ids[(size_t)(result-100)]);

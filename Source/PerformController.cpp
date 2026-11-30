@@ -872,6 +872,13 @@ public:
     void finalMix(float* const* data,int channels,int count)
     {if(performVisible)player.captureFinalMix(data,channels,count);}
     std::uint64_t getSessionRevision() const noexcept{return sessionRevision;}
+    bool hasNativeDuplicationConflict() const
+    {
+        if(player.isCapturing())return true;
+        for(const auto& bank:performAudioFiles)for(const auto& file:bank)if(file!=juce::File{})return true;
+        for(const auto& bank:performMidiClips)for(const auto& clip:bank)if(clip.valid)return true;
+        return false;
+    }
 
     void clearSession()
     {
@@ -3418,6 +3425,7 @@ public:
     void loadSession(const juce::XmlElement& xml,const juce::File& file)
     {view.loadSession(xml,file);}
     std::uint64_t getSessionRevision() const noexcept {return view.getSessionRevision();}
+    bool hasNativeDuplicationConflict() const {return view.hasNativeDuplicationConflict();}
 
     bool isVisible() const noexcept { return performVisible; }
 
@@ -3545,6 +3553,11 @@ void ensureLibertyPerformController(MainComponent* owner)
         controllers.emplace(owner, std::make_unique<PerformController>(*owner));
 }
 
+bool libertyNativeDuplicationPerformConflict(const MainComponent& owner)
+{
+    auto it=controllers.find(const_cast<MainComponent*>(&owner));
+    return it!=controllers.end()&&it->second&&it->second->hasNativeDuplicationConflict();
+}
 bool isLibertyPerformVisible(MainComponent* owner)
 {
     if (owner == nullptr) return false;
