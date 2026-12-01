@@ -1272,6 +1272,15 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
         {
             const auto kitFile=directory.getChildFile(main?"Primary.xml":"Track_"+juce::String(lane+1)+".xml");
             if(!sampler->exportPortableKit(kitFile))return false;
+            // A transaction checkpoint must reproduce the decoded kit, not
+            // merely contain an XML manifest. Verify before publishing it.
+            if(snapshotOnly)
+            {
+                LibertyDrumSampler verified;
+                verified.prepare(audioEngine.getSampleRate()>0.?audioEngine.getSampleRate():44100.);
+                if(!verified.importPortableKit(kitFile)||!sampler->hasEquivalentPortableState(verified))
+                    return false;
+            }
             auto* drum=project.createNewChildElement("DrumSampler");
             drum->setAttribute("kitFile",kitFile.getRelativePathFrom(file.getParentDirectory()));
             drum->setAttribute("instrumentTrack",lane);drum->setAttribute("primary",main);
@@ -2283,6 +2292,14 @@ bool MainComponent::loadProjectFromFile(const juce::File& file,bool strictDuplic
                 if(!found||!read||description.fileOrIdentifier!=e->getStringAttribute("identifier")||actual!=expected)return false;
             }
         }
+    }
+    // Verify that the graph contains the exact preflighted kit on each lane.
+    // The portable comparator also catches unexpected control/PCM changes.
+    for(const auto& drum:drums)
+    {
+        const auto actual=drum.primary?audioEngine.getDrumSampler():audioEngine.getDrumSamplerForTrack(drum.lane);
+        if(!actual||(drum.primary&&audioEngine.getDrumSamplerTrack()!=drum.lane)||
+           !drum.sampler->hasEquivalentPortableState(*actual))return false;
     }
     currentProjectFile = file;
     if(!strictDuplication)rememberRecentLibertyProject(file);
