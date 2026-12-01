@@ -467,7 +467,7 @@ void MainComponent::showProjectMenu()
 
 bool MainComponent::resetProjectState()
 {
-    if(!folderLiveReload)folderLiveHistory={};
+    if(!folderLiveReload)folderLiveHistory.clear();
     closeFloatingDrumSamplerWindow();drumSamplerDockSelected=false;
     if (!audioEngine.resetInstrumentPlayback(1))
         return false;
@@ -868,7 +868,7 @@ void MainComponent::duplicateTrackFolderNative(const juce::String& id)
         pendingAudioStartSeconds.swap(starts);pendingAudioWarpStates.swap(warps);
         individualTrackHeights.swap(heights);customTrackNames.swap(customNames);arrangeTrackOrder.swap(order);
         publishLibertyNativeTrackMetadata(colours,names);
-        trackFolders=std::move(folders);folderLiveHistory={};
+        trackFolders=std::move(folders);folderLiveHistory.clear();
         selectedTrackFolder=plan.copy;selectedTrack=a;selectedExtraAudioClipTrack=-1;selectedExtraAudioClipId.clear();
         refreshLibertyMixConsole(this);refreshTrackFolderLayout();resized();
     }
@@ -1068,7 +1068,7 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         dynamicMidiTrackCount=newM;dynamicInstrumentTrackCount=newI;
         individualTrackHeights.swap(heights);customTrackNames.swap(customNames);arrangeTrackOrder.swap(order);
         publishLibertyNativeTrackMetadata(colours,names);publishClips();
-        trackFolders=std::move(folders);folderLiveHistory={};
+        trackFolders=std::move(folders);folderLiveHistory.clear();
         selectTrackFolder(p.copy);selectedExtraAudioClipTrack=-1;selectedExtraAudioClipId.clear();
         refreshTrackFolderLayout();resized();refreshLibertyMixConsole(this);
     }
@@ -1123,7 +1123,7 @@ bool MainComponent::applyFolderLiveCheckpoint(const juce::File& target,const juc
 
 void MainComponent::duplicateTrackFolderLive(const juce::String& id)
 {
-    if(!canStartFolderLiveReload()||!currentProjectFile.existsAsFile()||hasUnsavedChanges())
+    if(!canStartFolderLiveReload()||!currentProjectFile.existsAsFile()||(hasUnsavedChanges()&&!folderLiveHistory.candidate(false,currentProjectFile,getProjectStateSignature())))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
             juce::String::fromUTF8("Enregistrez le projet et arrêtez la lecture avant la duplication. Les médias audio et le Drum Sampler ne sont pas encore pris en charge par ce mode."));
@@ -1132,6 +1132,7 @@ void MainComponent::duplicateTrackFolderLive(const juce::String& id)
     if(!trackFolders.find(id)||trackFolders.isLocked(id))return;
     const auto project=currentProjectFile;
     const auto saved=savedProjectStateSignature;
+    const auto beforeSignature=getProjectStateSignature();
     const auto directory=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
         .getChildFile("Liberty").getChildFile("DuplicationRecovery").getChildFile(juce::Uuid().toString());
     if(directory.exists()||!directory.createDirectory().wasOk())return;
@@ -1153,29 +1154,41 @@ void MainComponent::duplicateTrackFolderLive(const juce::String& id)
             juce::String::fromUTF8("Duplication non préparée : état de plug-in, groupe, média ou limite non compatible. Le projet actif est conservé."));
         return;
     }
-    folderLiveHistory={};
-    if(!applyFolderLiveCheckpoint(after,before,project,saved))return;
-    folderLiveHistory={before,after,project,getProjectStateSignature(),saved,true};
+    if(!applyFolderLiveCheckpoint(after,before,project,saved)){folderLiveHistory.clear();return;}
+    try
+    {
+        if(!folderLiveHistory.append({before,after,project,beforeSignature,getProjectStateSignature()}))
+            folderLiveHistory.clear();
+    }
+    catch(...){folderLiveHistory.clear();}
 }
 
 bool MainComponent::canRestoreTrackFolderDuplication(bool redo) const
 {
-    return canStartFolderLiveReload()&&folderLiveHistory.before.existsAsFile()&&folderLiveHistory.after.existsAsFile()&&
-        folderLiveHistory.applied!=redo&&currentProjectFile==folderLiveHistory.project&&
-        getProjectStateSignature()==folderLiveHistory.expectedSignature;
+    return canStartFolderLiveReload()&&
+        folderLiveHistory.candidate(redo,currentProjectFile,getProjectStateSignature())!=nullptr;
 }
 
 void MainComponent::restoreTrackFolderDuplication(bool redo)
 {
     if(!canRestoreTrackFolderDuplication(redo))return;
-    const auto history=folderLiveHistory;
-    if(!applyFolderLiveCheckpoint(redo?history.after:history.before,redo?history.before:history.after,
-                                 history.project,history.savedSignature))
-    {folderLiveHistory={};return;}
-    folderLiveHistory=history;folderLiveHistory.applied=redo;
-    folderLiveHistory.expectedSignature=getProjectStateSignature();
-    if(!redo)markProjectClean();
-    else savedProjectStateSignature=history.savedSignature;
+    const auto previous=getProjectStateSignature();
+    const auto* entry=folderLiveHistory.candidate(redo,currentProjectFile,previous);
+    if(!entry)return;
+    const auto history=*entry;
+    const auto saved=savedProjectStateSignature;
+    const auto target=redo?history.after:history.before;
+    const auto fallback=redo?history.before:history.after;
+    if(!applyFolderLiveCheckpoint(target,fallback,history.project,saved))
+    {folderLiveHistory.clear();return;}
+    if(!folderLiveHistory.acknowledge(redo,history.project,previous,getProjectStateSignature()))
+    {
+        // A successful parser return alone is not proof of an exact restore.
+        applyFolderLiveCheckpoint(fallback,target,history.project,saved);
+        folderLiveHistory.clear();
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"Liberty",
+            juce::String::fromUTF8("Historique annulé : état restauré différent du point de contrôle."));
+    }
 }
 
 bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
@@ -1625,7 +1638,7 @@ bool MainComponent::saveProjectToFile(const juce::File& file,bool snapshotOnly)
         media.backupFile.deleteFile();
 
     if(snapshotOnly)return true; // checkpoint is not a normal project save
-    folderLiveHistory={};
+    folderLiveHistory.clear();
     // The saved project now owns these media files. Keep the in-memory source
     // metadata aligned with what was serialized so dirty-state tracking and
     // subsequent saves do not keep referring to the pre-save source files.

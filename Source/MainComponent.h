@@ -11,6 +11,7 @@ void refreshLibertyMixConsole(MainComponent*);
 #include "StepSequencer.h"
 #include "PolyphonicStepGridEditing.h"
 #include "LibertyTrackFolders.h"
+#include "LibertyTrackFolderDuplication.h"
 #include <array>
 #include <vector>
 #include <functional>
@@ -62,13 +63,7 @@ public:
     void duplicateMidiFolderNative(const juce::String&);
     void restoreTrackFolderDuplication(bool redo);
     bool canRestoreTrackFolderDuplication(bool redo) const;
-    struct FolderLiveHistory
-    {
-        juce::File before,after,project;
-        juce::String expectedSignature,savedSignature;
-        bool applied=false;
-    };
-    FolderLiveHistory folderLiveHistory;
+    LibertyTrackFolders::TransactionHistory folderLiveHistory;
     bool folderLiveReload=false;
     bool canStartFolderLiveReload() const;
     bool applyFolderLiveCheckpoint(const juce::File& target,const juce::File& fallback,
