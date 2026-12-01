@@ -900,6 +900,15 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
     std::vector<Insert> inserts;
     std::vector<std::pair<int,int>> created,createdAudio,createdOne;
     bool committed=false;
+    // Private, immutable recovery pair for native drum duplication.
+    // Keep recovery files after publication even if the second export fails.
+    struct RecoveryPair
+    {
+        juce::File directory,before,after;
+        bool published=false;
+        ~RecoveryPair(){if(!published&&directory.isDirectory())directory.deleteRecursively();}
+    } recovery;
+    juce::String beforeSignature;
     auto rollback=[&]()
     {
         for(auto x:created)if(x.second<0)host.unloadInstrumentForTrack(x.first);else host.unloadEffectForInstrumentTrackSlot(x.first,x.second);
@@ -1021,6 +1030,18 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         additionalMidiEngines.reserve((size_t)(newM-1));additionalMidiClipStartSeconds.reserve((size_t)(newM-1));
         additionalMidiClipLengthSeconds.reserve((size_t)(newM-1));additionalMidiClipLengthUserDefined.reserve((size_t)(newM-1));
         created.reserve(inserts.size());createdAudio.reserve(inserts.size());createdOne.reserve((audioSources.size()+instrumentSources.size())*8);
+        if(audioEngine.getDrumSampler())
+        {
+            recovery.directory=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                .getChildFile("Liberty").getChildFile("DuplicationRecovery").getChildFile(juce::Uuid().toString());
+            if(recovery.directory.exists()||!recovery.directory.createDirectory().wasOk())
+            {warn(juce::String::fromUTF8("Impossible de créer le point de restauration."));return;}
+            recovery.before=recovery.directory.getChildFile("Original.bsmproj");
+            recovery.after=recovery.directory.getChildFile("Duplication.bsmproj");
+            beforeSignature=getProjectStateSignature();
+            if(!saveProjectToFile(recovery.before,true)||getProjectStateSignature()!=beforeSignature)
+            {warn(juce::String::fromUTF8("Duplication annulée : point de restauration initial non vérifié."));return;}
+        }
         for(const auto& insert:inserts)
         {
             (insert.audio?createdAudio:created).emplace_back(insert.lane,insert.slot);juce::String error;juce::MemoryBlock actual;
@@ -1050,10 +1071,13 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
                 if(!one.hasEffect(dst)||one.getEffect(dst)!=one.getEffect(src)||one.getAmount(dst)!=one.getAmount(src)){rollback();return;}
             }
         }
+        // Capture the original before any native graph publication. Destination
+        // plugin slots must not be present during snapshot serialization:
+        // the checkpoint is therefore prepared earlier, before staging inserts.
         std::vector<int> destinations;
         if(!audioEngine.duplicateTracksNative(a,i,audioSources,instrumentSources,audioIds,clipIds,destinations))
         {rollback();warn(juce::String::fromUTF8("Duplication audio / instruments annulée avant publication."));return;}
-        committed=true;
+        committed=true;recovery.published=true;
         additionalMidiEngines.resize((size_t)(m-1));additionalMidiClipStartSeconds.resize((size_t)(m-1));
         additionalMidiClipLengthSeconds.resize((size_t)(m-1));additionalMidiClipLengthUserDefined.resize((size_t)(m-1));
         for(size_t n=0;n<engines.size();++n)
@@ -1071,6 +1095,15 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         trackFolders=std::move(folders);folderLiveHistory.clear();
         selectTrackFolder(p.copy);selectedExtraAudioClipTrack=-1;selectedExtraAudioClipId.clear();
         refreshTrackFolderLayout();resized();refreshLibertyMixConsole(this);
+        if(recovery.before.existsAsFile())
+        {
+            // Do not expose Undo/Redo until the strict drum restore path is
+            // qualified. Both checkpoints remain available for recovery.
+            if(!saveProjectToFile(recovery.after,true))
+                warn(juce::String::fromUTF8("Duplication effectuée. Point de restauration final incomplet. Sauvegarde initiale : ")+recovery.before.getFullPathName());
+            else
+                juce::Logger::writeToLog("Liberty native drum recovery pair: "+recovery.directory.getFullPathName());
+        }
     }
     catch(...)
     {
