@@ -302,6 +302,69 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                 if(maxError>.0005)throw std::runtime_error("drum audio routing parity "+std::to_string(scenario));
             }
         }
+        // 2.6.4.12.1: sustained 32-lane real callback workload.
+        // Six seconds of audio per buffer size, unpaced to keep CI bounded.
+        // CPU figures are callback-budget ratios, not hardware certification.
+        {
+            constexpr int lanes=32,rate=48000,seconds=6;
+            for(int blockSize:{128,512})
+            {
+                AudioEngine graph;
+                if(!graph.ensureInstrumentPlaybackTracks(lanes))
+                    throw std::runtime_error("drum sustained graph");
+                auto first=std::make_shared<LibertyDrumSampler>();
+                first->prepare(rate);
+                if(!first->loadFactoryKit(0))throw std::runtime_error("drum sustained kit");
+                graph.setDrumSampler(first);graph.setDrumSamplerTrack(0);
+                const int busA=graph.addMixerBus(),busB=graph.addMixerBus();
+                if(busA<0||busB<0)throw std::runtime_error("drum sustained buses");
+                for(int lane=0;lane<lanes;++lane)
+                {
+                    if(lane>0&&!graph.installAdditionalDrumSampler(lane,first->cloneForTrack(rate)))
+                        throw std::runtime_error("drum sustained install");
+                    AudioEngine::InstrumentArrangementClip part;
+                    part.startSeconds=0.;part.lengthSeconds=seconds+1.;part.arrangementClipId=800+lane;
+                    for(int step=0;step<seconds*8;++step)
+                    {
+                        MidiEngine::NoteEvent n;
+                        n.startTick=(std::int64_t)step*MidiEngine::ticksPerQuarterNote/4;
+                        n.lengthTicks=MidiEngine::ticksPerQuarterNote/8;
+                        n.pitch=(std::uint8_t)(36+(step+lane)%4);n.velocity=100;
+                        part.notes.push_back(n);
+                    }
+                    graph.setInstrumentArrangementClips(lane,{part},120.);
+                    graph.setInstrumentTrackGain(lane,.015625f);
+                    graph.setInstrumentMixerBus(lane,lane%2?busA:busB);
+                }
+                graph.setCpuProfiling(true,true);graph.resetCpuPerformanceWhileStopped();
+                juce::AudioBuffer<float> out(2,rate*seconds);out.clear();
+                if(!graph.renderOfflineForTesting(out,rate,blockSize))
+                    throw std::runtime_error("drum sustained render");
+                for(int second=0;second<seconds;++second)
+                {
+                    double energy=0.;
+                    for(int ch=0;ch<2;++ch)for(int n=second*rate;n<(second+1)*rate;++n)
+                    {
+                        const double x=out.getSample(ch,n);
+                        if(!std::isfinite(x))throw std::runtime_error("drum sustained nonfinite");
+                        energy+=x*x;
+                    }
+                    if(energy<=1.e-6)throw std::runtime_error("drum sustained silent interval");
+                }
+                const auto cpu=graph.getCpuPerformance();
+                if(cpu.blocks==0||cpu.budgetNs==0||!std::isfinite(cpu.averagePercent()))
+                    throw std::runtime_error("drum sustained missing CPU metrics");
+                std::fprintf(stderr,"native_drum_sustained_cpu,%d,%d,%d,%llu,%.6f,%.6f,%llu\n",
+                    lanes,blockSize,seconds,(unsigned long long)cpu.blocks,cpu.averagePercent(),
+                    cpu.peakPercent(),(unsigned long long)cpu.overruns);
+                for(int lane=0;lane<lanes;++lane)
+                {
+                    const auto track=graph.getTrackCpuPerformance(lane,true);
+                    if(track.blocks==0||!std::isfinite(track.averagePercent()))
+                        throw std::runtime_error("drum sustained lane CPU metrics");
+                }
+            }
+        }
         // Measure append time for empty-track stress fixtures. These are graph
         // allocation diagnostics, not claims about real-world plugin DSP load.
         for(int target:{32,64,128,256})
