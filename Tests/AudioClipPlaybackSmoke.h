@@ -430,7 +430,7 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             using namespace LibertySmartSilence;
             Settings settings;settings.threshold=-50.;settings.minimumMs=100.;settings.marginMs=25.;
             constexpr int n=48000;
-            std::vector<Range> cuts;
+            std::vector<LibertySmartSilence::Range> cuts;
             auto sample=[](int ch,int i){return (i<4800||i>=43200||(i>=21600&&i<24000))?(ch==0?.2f:-.2f):0.f;};
             if(!detect(n,48000.,2,settings,sample,cuts)||cuts.size()!=2||
                cuts[0].start!=6000||cuts[0].end!=20400||cuts[1].start!=25200||cuts[1].end!=42000)
@@ -449,7 +449,7 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             auto weakDetail=[](int,int i){if(i<4800||i>=43200)return .2f;if(i>=21600&&i<24000)return (i%2==0?.001f:-.001f);return 0.f;};
             if(!detect(n,48000.,1,settings,weakDetail,cuts)||cuts.size()!=2||cuts[0].end>21600||cuts[1].start<24000)
                 throw std::runtime_error("smart silence weak high frequency protection");
-            const auto aligned=alignInward(Range{10,90},100,2,10,20,[](int,int i){return i>=13&&i<=86?0.f:.02f;});
+            const auto aligned=alignInward(LibertySmartSilence::Range{10,90},100,2,10,20,[](int,int i){return i>=13&&i<=86?0.f:.02f;});
             if(aligned.start!=14||aligned.end!=86)
                 throw std::runtime_error("smart silence inward alignment");
             std::atomic<bool> cancel{true};
@@ -462,7 +462,7 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             for(int mode=2;mode<=9;++mode){
                 Settings s=factoryProfile(Settings{},mode);
                 if(!s.detailProtection||!s.protectQuiet||s.threshold> -55.)throw std::runtime_error("silence factory profile");
-                std::vector<Range> cuts;
+                std::vector<LibertySmartSilence::Range> cuts;
                 auto signal=[](int ch,int i){return i<4800||i>=91200?(ch==0?.1f:-.1f):0.f;};
                 if(!detect(96000,48000.,2,s,signal,cuts)||cuts.size()!=1||cuts[0].start<4800||cuts[0].end>91200)
                     throw std::runtime_error("silence factory fixture");
@@ -472,7 +472,7 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             {
                 Settings adaptive;adaptive.threshold=-50.;adaptive.minimumMs=100.;
                 adaptive.marginMs=0.;adaptive.adaptiveNoise=true;adaptive.protectQuiet=true;
-                std::vector<Range> cuts;
+                std::vector<LibertySmartSilence::Range> cuts;
                 auto varying=[](int,int i){return i<800||i>=19200?.1f:i>=9600&&i<14400?.001f:0.f;};
                 if(!detect(20000,8000.,1,adaptive,varying,cuts)||cuts.size()!=2||
                    cuts[0].end>9600||cuts[1].start<14400)
@@ -481,14 +481,14 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             // Bounded detector benchmark, no arrangement publication or UI.
             Settings s; s.minimumMs=50.;s.marginMs=10.;s.detailProtection=true;s.adaptiveNoise=true;
             const auto sample=[](int ch,int i){return i<800||i>=3200?(ch==0?.1f:-.1f):0.f;};
-            std::vector<Range> cuts;
+            std::vector<LibertySmartSilence::Range> cuts;
             for(int countClips:{100,500,1000}){
                 const auto started=std::chrono::steady_clock::now();
                 for(int i=0;i<countClips;++i)
                     if(!detect(4000,8000.,2,s,sample,cuts)||cuts.size()!=1)
                         throw std::runtime_error("silence batch");
                 const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
-                std::printf("smart_silence_batch,%d,%.3f,%zu\n",countClips,ms,cuts.capacity()*sizeof(Range));
+                std::printf("smart_silence_batch,%d,%.3f,%zu\n",countClips,ms,cuts.capacity()*sizeof(LibertySmartSilence::Range));
             }
         }
         // Compare A and B through the native playback path. Removed samples
