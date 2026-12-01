@@ -410,6 +410,35 @@ public:
                 }
         return kit;
     }
+    // Message-thread verification only. Compare the complete serialized
+    // controls and decoded PCM, deliberately excluding relocated file paths.
+    // Tolerance covers the existing portable 24-bit WAV quantization.
+    bool hasEquivalentPortableState(const LibertyDrumSampler& other) const
+    {
+        auto a=createKitXml(),b=other.createKitXml();
+        for(auto* xml:{a.get(),b.get()})
+            for(auto* node:xml->getChildIterator())
+                if(node->hasTagName("Pad"))node->removeAttribute("file");
+        if(a->toString()!=b->toString())return false;
+        for(int i=0;i<padCount;++i)
+        {
+            const auto& x=pads[(size_t)i];const auto& y=other.pads[(size_t)i];
+            const auto lhs=std::atomic_load(&x.audio),rhs=std::atomic_load(&y.audio);
+            if(bool(lhs)!=bool(rhs))return false;
+            if(!lhs)continue;
+            if(x.sourceRate.load()!=y.sourceRate.load()||
+               lhs->getNumChannels()!=rhs->getNumChannels()||
+               lhs->getNumSamples()!=rhs->getNumSamples())return false;
+            for(int ch=0;ch<lhs->getNumChannels();++ch)
+                for(int n=0;n<lhs->getNumSamples();++n)
+                {
+                    const float u=lhs->getSample(ch,n),v=rhs->getSample(ch,n);
+                    if(!std::isfinite(u)||!std::isfinite(v)||std::abs(u-v)>2.e-6f)return false;
+                }
+        }
+        return true;
+    }
+
     bool restoreKitXml(const juce::XmlElement& kit)
     {
         if (!kit.hasTagName("LibertyDrumKit")) return false;

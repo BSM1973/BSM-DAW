@@ -216,6 +216,31 @@ int main()
             kit.renderMidi(block,hit);
             if(!near(block.getSample(0,100),lane==0?.125f:.375f,.003f))return fail(313);
         }
+        // Verify relocated decoded audio and all persistent controls.
+        for(int lane=0;lane<2;++lane)
+        {
+            auto expected=seed.cloneForTrack(48000.);
+            expected->setPadGain(0,lane==0?.25f:.75f);
+            expected->setPatternTempo(100.+lane*20.);
+            expected->setPatternVelocity(0,0,80+lane);
+            LibertyDrumSampler restored;restored.prepare(48000.);
+            if(!restored.importPortableKit(moved.getChildFile("Kit_"+juce::String(lane)+".xml"))||
+               !expected->hasEquivalentPortableState(restored))return fail(314);
+            restored.setPatternVelocity(0,0,1);
+            if(expected->hasEquivalentPortableState(restored))return fail(315);
+            restored.setPatternVelocity(0,0,80+lane);
+            restored.setPadGain(0,.1f);
+            if(expected->hasEquivalentPortableState(restored))return fail(316);
+            restored.setPadGain(0,lane==0?.25f:.75f);
+            if(!expected->hasEquivalentPortableState(restored))return fail(317);
+            // Same metadata but different decoded content must not compare equal.
+            auto changed=std::make_shared<juce::AudioBuffer<float>>(*std::atomic_load(&expected->getPad(0).audio));
+            changed->setSample(0,0,changed->getSample(0,0)*.5f);
+            auto& pad=const_cast<LibertyDrumSampler::Pad&>(restored.getPad(0));
+            std::shared_ptr<const juce::AudioBuffer<float>> immutable=changed;
+            std::atomic_store(&pad.audio,immutable);
+            if(expected->hasEquivalentPortableState(restored))return fail(318);
+        }
         std::cout<<"drum_multi_portable,2,pass"<<std::endl;
     }
 
