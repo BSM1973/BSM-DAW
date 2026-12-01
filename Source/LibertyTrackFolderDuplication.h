@@ -5,6 +5,56 @@
 
 namespace LibertyTrackFolders
 {
+// Bounded transaction journal. The caller owns durable checkpoint files and
+// must validate and restore them before acknowledging a cursor transition.
+// No project data or DSP state is mutated by this container.
+class TransactionHistory
+{
+public:
+    struct Entry { juce::File before,after,project; juce::String beforeSignature,afterSignature; };
+    static constexpr size_t capacity=32;
+    void clear() noexcept { entries.clear(); cursor=0; }
+    size_t size() const noexcept { return entries.size(); }
+    size_t position() const noexcept { return cursor; }
+    bool append(const Entry& e)
+    {
+        if(e.before==e.after||!e.before.existsAsFile()||!e.after.existsAsFile()||
+           e.beforeSignature.isEmpty()||e.afterSignature.isEmpty()||
+           e.beforeSignature==e.afterSignature)return false;
+        // A divergent project or edit starts a new independent chain.
+        auto next=entries;
+        if(!next.empty())
+        {
+            const auto& edge=cursor?next[cursor-1]:next.front();
+            if(edge.project!=e.project||(cursor?edge.afterSignature:edge.beforeSignature)!=e.beforeSignature)
+                next.clear();
+            else next.resize(cursor);
+        }
+        next.push_back(e);
+        if(next.size()>capacity)next.erase(next.begin());
+        entries.swap(next);cursor=entries.size();return true;
+    }
+    const Entry* candidate(bool redo,const juce::File& project,const juce::String& signature) const
+    {
+        if((redo&&cursor==entries.size())||(!redo&&cursor==0))return nullptr;
+        const auto& e=entries[redo?cursor:cursor-1];
+        if(e.project!=project||signature!=(redo?e.beforeSignature:e.afterSignature)||
+           !e.before.existsAsFile()||!e.after.existsAsFile())return nullptr;
+        return &e;
+    }
+    bool acknowledge(bool redo,const juce::File& project,const juce::String& previous,
+                     const juce::String& restored)
+    {
+        const auto* e=candidate(redo,project,previous);
+        if(!e||restored!=(redo?e->afterSignature:e->beforeSignature))return false;
+        if(redo)++cursor;else --cursor;
+        return true;
+    }
+private:
+    std::vector<Entry> entries;
+    size_t cursor=0;
+};
+
 // Staging only: takes a complete project snapshot, never writes files or
 // mutates live audio, plugins, routing, or the original project XML.
 // Refuses dependencies which require a separate clone policy.

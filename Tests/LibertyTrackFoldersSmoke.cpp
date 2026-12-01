@@ -101,6 +101,33 @@ int main()
        nativeSources!=std::vector<int>{3,0})return 43;
     if(!nativeModel.assign(nc,{1,0},4,1,1)||!nativeModel.planDuplication(nr,4,1,1,nativePlan)||
        Model::nativeAudioSources(nativePlan,nativeSources)||nativeSources!=std::vector<int>{3,0})return 44;
+    // Transaction cursor moves only after verified restoration. Divergent
+    // edits discard redo, and missing checkpoints block both directions.
+    {
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getNonexistentChildFile("liberty-transaction-history","");
+        struct Cleanup {juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        if(!dir.createDirectory().wasOk())return 45;
+        const auto p=dir.getChildFile("project.bsmproj");
+        auto a=dir.getChildFile("a"),b=dir.getChildFile("b"),c=dir.getChildFile("c"),d=dir.getChildFile("d");
+        for(const auto& f:{a,b,c,d})if(!f.replaceWithText("checkpoint"))return 46;
+        TransactionHistory h;
+        if(!h.append({a,b,p,"A","B"})||!h.append({b,c,p,"B","C"})||h.position()!=2)return 47;
+        if(h.candidate(false,p,"wrong")||h.candidate(true,p,"C")||
+           h.acknowledge(false,p,"C","wrong")||h.position()!=2)return 48;
+        if(!h.acknowledge(false,p,"C","B")||!h.acknowledge(false,p,"B","A")||
+           h.position()!=0||h.candidate(false,p,"A"))return 49;
+        if(!h.acknowledge(true,p,"A","B")||h.position()!=1)return 50;
+        if(!h.append({b,d,p,"B","D"})||h.size()!=2||h.candidate(true,p,"D"))return 51;
+        if(!h.acknowledge(false,p,"D","B")||!h.acknowledge(true,p,"B","D"))return 52;
+        if(!d.deleteFile()||h.candidate(false,p,"D")||h.position()!=2)return 53;
+        if(h.append({b,d,p,"B","D"})||h.position()!=2)return 54;
+        h.clear();
+        for(int n=0;n<40;++n)
+            if(!h.append({a,b,p,juce::String(n),juce::String(n+1)}))return 55;
+        if(h.size()!=TransactionHistory::capacity||h.position()!=h.size())return 56;
+        if(!h.append({a,c,p,"external","new"})||h.size()!=1)return 57;
+    }
     restored.read(nullptr,2,1,2);
     if(!restored.all().empty()) return 9;
     std::cout<<"Track folder metadata and XML regression passed\n";
