@@ -1,5 +1,6 @@
 #pragma once
 #include "AudioEngine.h"
+#include "OneKnobEffects.h"
 #include "AudioCrossfadeCurve.h"
 #include "LibertySmartSilence.h"
 #include <cmath>
@@ -364,6 +365,46 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                         throw std::runtime_error("drum sustained lane CPU metrics");
                 }
             }
+        }
+        // 2.6.4.12.2: independent native insert rack DSP and state.
+        {
+            using Type=LibertyOneKnobRack::Type;
+            LibertyOneKnobRack original,copy,reference;
+            for(auto* rack:{&original,&copy,&reference})
+            {
+                rack->prepare(48000.,256);
+                rack->setType(Type::drive);
+                rack->setAmount(.25f);
+                rack->reset();
+            }
+            auto signal=[]()
+            {
+                juce::AudioBuffer<float> buffer(2,256);
+                for(int ch=0;ch<2;++ch)for(int n=0;n<256;++n)
+                    buffer.setSample(ch,n,.15f*std::sin(n*.07f+ch*.2f));
+                return buffer;
+            };
+            auto a=signal(),b=signal(),c=signal();
+            original.process(a);copy.process(b);reference.process(c);
+            for(int ch=0;ch<2;++ch)for(int n=0;n<256;++n)
+                if(!std::isfinite(a.getSample(ch,n))||std::abs(a.getSample(ch,n)-b.getSample(ch,n))>1.e-6f)
+                    throw std::runtime_error("drum FX initial parity");
+            copy.setAmount(.85f);
+            a=signal();b=signal();c=signal();
+            original.process(a);copy.process(b);reference.process(c);
+            double difference=0.;
+            for(int ch=0;ch<2;++ch)for(int n=0;n<256;++n)
+            {
+                if(!std::isfinite(b.getSample(ch,n))||std::abs(a.getSample(ch,n)-c.getSample(ch,n))>1.e-6f)
+                    throw std::runtime_error("drum FX source isolation");
+                difference+=std::abs(a.getSample(ch,n)-b.getSample(ch,n));
+            }
+            if(difference<.01||original.getAmount()!=.25f||copy.getAmount()!=.85f)
+                throw std::runtime_error("drum FX independent edit");
+            copy.setType(Type::none);
+            if(original.getType()!=Type::drive||copy.getType()!=Type::none)
+                throw std::runtime_error("drum FX independent removal");
+            std::fprintf(stderr,"native_drum_fx_independence,%.9f\n",difference);
         }
         // Measure append time for empty-track stress fixtures. These are graph
         // allocation diagnostics, not claims about real-world plugin DSP load.
