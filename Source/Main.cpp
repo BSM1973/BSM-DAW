@@ -16,6 +16,7 @@
 #include "MainComponent.h"
 #include "LibertyDesignSystem.h"
 #include "LibertyMotionAnimator.h"
+#include "LibertyMusesWindow.h"
 bool runLibertyPolyGridProjectRoundTripSmoke();
 #include "MidiEditor.h"
 #include "PluginHost.h"
@@ -205,6 +206,8 @@ public:
                 menu.addItem(6502, "Composition IA");
                 menu.addItem(6503, "Arrangement IA");
                 menu.addItem(6504, "Analyse musicale IA");
+                menu.addSeparator();
+                menu.addItem(6510, "LIBERTY MUSES");
                 break;
             case 7:
                 menu.addItem(7002, "Animations graphiques", true, LibertyMotion::animationsEnabled());
@@ -220,6 +223,27 @@ public:
     }
     void menuItemSelected(int commandId, int) override
     {
+        if(commandId==6510)
+        {
+            if(!musesWindow)
+            {
+                juce::Component::SafePointer<MainComponent> host(&owner);
+                musesWindow=std::make_unique<liberty::muses::Window>([host]
+                {
+                    liberty::muses::TransportSnapshot snapshot;
+                    if(auto* editor=host.getComponent())
+                    {
+                        snapshot.bpm=editor->getProjectTempoBpm();
+                        snapshot.ppq=editor->getAudioCurrentTimeSeconds()*snapshot.bpm/60.0;
+                        snapshot.playing=editor->isAudioPlaying();
+                    }
+                    return snapshot;
+                },[]{return LibertyMotion::animationsEnabled();});
+            }
+            musesWindow->setVisible(true);
+            musesWindow->toFront(true);
+            return;
+        }
         if(commandId==7002)
         {
             const bool next=!LibertyMotion::animationsEnabled();
@@ -239,6 +263,7 @@ public:
     }
 private:
     MainComponent& owner;
+    std::unique_ptr<liberty::muses::Window> musesWindow;
 };
 // Liberty Obsidian: a scoped, reusable menu skin based on the welcome screen.
 class LibertyMenuLookAndFeel final : public LibertyUI::ObsidianMenuStyle

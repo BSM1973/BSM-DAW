@@ -1,0 +1,114 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "LibertyMusesSession.h"
+#include <array>
+#include <functional>
+#include <limits>
+
+namespace liberty::muses {
+// Standalone native JUCE component. Host must supply transport snapshots on UI thread.
+// This panel does not touch the audio engine, project or transport; no fake playback.
+class Panel final : public juce::Component, private juce::Timer {
+public:
+    Panel() {
+        setOpaque(true);
+        for (size_t i=0;i<tabs.size();++i) {
+            auto& tab=tabs[i]; const auto id=identities[i];
+            tab.setButtonText(from(id.name)); tab.setClickingTogglesState(false);
+            tab.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff22303d));
+            tab.setColour(juce::TextButton::textColourOffId,colour(id.id));
+            tab.onClick=[this,id]{session.select(id.id);refresh();}; addAndMakeVisible(tab);
+        }
+        const std::array<const char*,8> names={"Funk","Rock","Metal","Jazz","Hip-hop","House","Techno","Afro"};
+        for(size_t i=0;i<names.size();++i)style.addItem(names[i],int(i+1));
+        style.setSelectedId(1,juce::dontSendNotification);
+        variant.addItem(juce::String::fromUTF8("A — Essentiel"),1);variant.addItem(juce::String::fromUTF8("B — Expressif"),2);variant.addItem(juce::String::fromUTF8("C — Alternatif"),3);variant.setSelectedId(1,juce::dontSendNotification);
+        for(auto* c:{&style,&variant}) {c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff22303d));c->setColour(juce::ComboBox::textColourId,juce::Colours::white);c->onChange=[this]{configure();};addAndMakeVisible(*c);}
+        energyLabel.setText(juce::String::fromUTF8("Énergie"),juce::dontSendNotification);humanLabel.setText("Humanisation",juce::dontSendNotification);
+        for(auto* l:{&energyLabel,&humanLabel}){l->setColour(juce::Label::textColourId,juce::Colour(0xffcbdbe4));addAndMakeVisible(*l);}
+        for(auto* slider:{&energy,&human}){slider->setRange(0,100,1);slider->setSliderStyle(juce::Slider::LinearHorizontal);slider->setTextBoxStyle(juce::Slider::TextBoxRight,false,46,22);slider->setTextValueSuffix(" %");slider->setColour(juce::Slider::trackColourId,colour(Muse::Pulse));slider->onValueChange=[this]{configure();};addAndMakeVisible(*slider);}
+        energy.setValue(65,juce::dontSendNotification);human.setValue(20,juce::dontSendNotification);
+        generate.setButtonText(juce::String::fromUTF8("Générer le groove MIDI"));generate.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff82531c));generate.onClick=[this]{try{session.generate(++seed);error.clear();}catch(...){error=juce::String::fromUTF8("Génération impossible.");}repaint();};addAndMakeVisible(generate);
+        reduced.setButtonText(juce::String::fromUTF8("Animations réduites"));reduced.onClick=[this]{repaint();};addAndMakeVisible(reduced);
+        refresh();
+    }
+    ~Panel() override {stopTimer();}
+    void setTransportSnapshot(TransportSnapshot snapshot) noexcept {transport=snapshot;}
+    void setTransportProvider(std::function<TransportSnapshot()> provider) { transportProvider=std::move(provider); }
+    void setAnimationPreference(std::function<bool()> provider) { animationPreference=std::move(provider); repaint(); }
+    void setWindowActive(bool active) { if(active) { startTimerHz(30); repaint(); } else stopTimer(); }
+    void visibilityChanged() override { setWindowActive(isShowing()); }
+    // Host sets only genuine activity events (e.g. actual playback or voice).
+    void setActivity(Activity activity) noexcept {session.setActivity(activity);repaint();}
+    const Groove* getCurrentProposal() const noexcept {return session.proposal();}
+    void paint(juce::Graphics& g) override {
+        g.fillAll(juce::Colour(0xff101821));
+        if(getWidth()<300||getHeight()<520){g.setColour(juce::Colours::white);g.setFont(14.f);g.drawFittedText(juce::String::fromUTF8("Agrandissez le panneau MUSES (300 × 520 min.)."),getLocalBounds().reduced(12),juce::Justification::centred,3);return;}
+        const auto id=identities[static_cast<size_t>(session.selected())];const auto accent=colour(id.id);
+        g.setColour(juce::Colour(0xffedfaff));g.setFont(18.f);g.drawText("LIBERTY MUSES",12,6,getWidth()-24,24,juce::Justification::centredLeft);
+        g.setFont(11.f);g.setColour(juce::Colour(0xff91a8b7));g.drawText("PARTENAIRES MUSICAUX",12,30,getWidth()-24,16,juce::Justification::centredLeft);
+        auto a=characterMotion(session.activity(),transport,(juce::Time::getMillisecondCounterHiRes()-startTime)/1000.0,!animationEnabled());
+        drawAvatar(g,juce::Rectangle<float>(float(getWidth())/2.f-52.f,88.f,104.f,104.f),id.id,a);
+        g.setColour(accent);g.setFont(22.f);g.drawText(from(id.name),12,192,getWidth()-24,26,juce::Justification::centred);
+        g.setColour(juce::Colour(0xffcad9e2));g.setFont(13.f);g.drawText(from(id.role),12,219,getWidth()-24,18,juce::Justification::centred);
+        g.setFont(12.f);g.setColour(accent);g.drawText(activityText(),12,239,getWidth()-24,18,juce::Justification::centred);
+        if(id.id!=Muse::Pulse){g.setFont(13.f);g.setColour(juce::Colour(0xffa4b7c3));g.drawFittedText(juce::String::fromUTF8("Identité interactive disponible. Le moteur musical de cet assistant n'est pas encore intégré."),getLocalBounds().withTrimmedTop(272).withTrimmedBottom(44).reduced(16),juce::Justification::centred,4);return;}
+        if(!error.isEmpty()){g.setColour(juce::Colours::salmon);g.drawText(error,12,419,getWidth()-24,20,juce::Justification::centred);return;}
+        drawGroove(g,juce::Rectangle<int>(12,420,getWidth()-24,getHeight()-460));
+    }
+    void resized() override {
+        const bool fits=getWidth()>=300&&getHeight()>=520;
+        auto row=juce::Rectangle<int>(12,52,std::max(0,getWidth()-24),30);
+        for(size_t i=0;i<tabs.size();++i){const int width=row.getWidth()/int(tabs.size()-i);tabs[i].setBounds(row.removeFromLeft(width).reduced(2,0));tabs[i].setVisible(fits);}
+        const int w=std::max(0,getWidth()-24);style.setBounds(12,268,w,26);variant.setBounds(12,300,w,26);
+        energyLabel.setBounds(12,331,92,24);energy.setBounds(104,331,std::max(0,w-92),24);
+        humanLabel.setBounds(12,359,92,24);human.setBounds(104,359,std::max(0,w-92),24);
+        generate.setBounds(12,388,w,28);reduced.setBounds(12,std::max(0,getHeight()-34),w,26);reduced.setVisible(fits);
+        setPulseVisibility(fits&&session.selected()==Muse::Pulse);
+    }
+private:
+    static juce::String from(std::string_view s){return juce::String::fromUTF8(s.data(),int(s.size()));}
+    static juce::Colour colour(Muse m){return juce::Colour(0xff000000u|identities[static_cast<size_t>(m)].colour);}
+    void configure(){session.configure(Style(style.getSelectedId()-1),Variation(variant.getSelectedId()-1),int(energy.getValue()),int(human.getValue()));error.clear();repaint();}
+    void setPulseVisibility(bool v){for(juce::Component* c:std::array<juce::Component*,7>{&style,&variant,&energy,&human,&energyLabel,&humanLabel,&generate})c->setVisible(v);}
+    void refresh(){for(size_t i=0;i<tabs.size();++i)tabs[i].setColour(juce::TextButton::buttonColourId,i==static_cast<size_t>(session.selected())?colour(session.selected()).withMultipliedBrightness(0.30f):juce::Colour(0xff22303d));resized();repaint();}
+    bool animationEnabled() const { return !reduced.getToggleState()&&(!animationPreference||animationPreference()); }
+    void timerCallback() override {
+        if(!isShowing()){stopTimer();return;}
+        if(transportProvider)transport=transportProvider();
+        const bool enabled=animationEnabled();
+        if(enabled||enabled!=lastAnimationEnabled)repaint();
+        lastAnimationEnabled=enabled;
+    }
+    juce::String activityText() const {switch(session.activity()){case Activity::Idle:return "Disponible";case Activity::Listening:return juce::String::fromUTF8("Écoute");case Activity::Thinking:return juce::String::fromUTF8("Réflexion");case Activity::Speaking:return "Conversation";case Activity::Producing:return "Production";case Activity::Satisfied:return juce::String::fromUTF8("Proposition prête");}return {};}
+    static void drawAvatar(juce::Graphics& g,juce::Rectangle<float> r,Muse id,Motion motion){
+        const auto c=colour(id);const auto center=r.getCentre();const float x=center.x,y=center.y;
+        g.setColour(c.withAlpha(float(0.05+0.12*motion.glow)));g.fillEllipse(r);
+        g.setColour(c.withAlpha(float(0.35+0.45*motion.glow)));g.drawEllipse(r.reduced(5),1.5f);
+        juce::Path shell;
+        switch(id){
+            case Muse::Luma:shell.addRoundedRectangle(r.reduced(17),19.f);break;
+            case Muse::Pulse:shell.startNewSubPath(x,y-38);shell.lineTo(x+33,y-19);shell.lineTo(x+33,y+19);shell.lineTo(x,y+38);shell.lineTo(x-33,y+19);shell.lineTo(x-33,y-19);shell.closeSubPath();break;
+            case Muse::Aria:shell.startNewSubPath(x,y-38);shell.cubicTo(x+54,y-4,x+38,y+20,x,y+38);shell.cubicTo(x-38,y+20,x-54,y-4,x,y-38);shell.closeSubPath();break;
+            case Muse::Atlas:shell.startNewSubPath(x,y-40);shell.lineTo(x+37,y);shell.lineTo(x,y+40);shell.lineTo(x-37,y);shell.closeSubPath();break;
+            case Muse::Nexus:shell.startNewSubPath(x-23,y-33);shell.lineTo(x+23,y-33);shell.lineTo(x+38,y);shell.lineTo(x+23,y+33);shell.lineTo(x-23,y+33);shell.lineTo(x-38,y);shell.closeSubPath();break;
+        }
+        g.setColour(c.withAlpha(0.16f));g.fillPath(shell);g.setColour(c);g.strokePath(shell,juce::PathStrokeType(1.7f));
+        auto face=juce::Rectangle<float>(x-24,y-12,48,30);g.setColour(juce::Colour(0xff0a131c));g.fillRoundedRectangle(face,8);g.setColour(c);g.drawRoundedRectangle(face,8,1);
+        const float h=std::max(1.0f,7.f*float(1.0-motion.blink));
+        g.fillRoundedRectangle(x-12,y-5,6,h,2);g.fillRoundedRectangle(x+6,y-5,6,h,2);
+        if(motion.mouth>0.1)g.fillEllipse(x-4,y+7,8,float(2+5*motion.mouth));else {juce::Path mouth;mouth.startNewSubPath(x-6,y+7);mouth.quadraticTo(x,y+13,x+6,y+7);g.strokePath(mouth,juce::PathStrokeType(1.4f));}
+        for(int i=0;i<3;++i){g.setColour(c.withAlpha(0.35f+0.2f*float(i)));g.fillRoundedRectangle(x-10+8*i,y+26,5,2,1);}
+    }
+    void drawGroove(juce::Graphics& g,juce::Rectangle<int> r){
+        g.setColour(juce::Colour(0xff0b121a));g.fillRoundedRectangle(r.toFloat(),5);auto inner=r.reduced(7);g.setColour(juce::Colour(0xffb7cad6));g.setFont(11.f);
+        g.drawText(juce::String::fromUTF8("APERÇU MIDI · 4 MESURES · 4/4"),inner.removeFromTop(16),juce::Justification::centredLeft);
+        const auto* p=session.proposal();if(!p){g.drawFittedText(juce::String::fromUTF8("Générez une proposition pour afficher ses notes."),inner,juce::Justification::centred,2);return;}
+        if(inner.getHeight()<20)return;
+        const float width=float(inner.getWidth());const float height=float(inner.getHeight())/5.f;
+        for(int i=0;i<=16;++i){g.setColour(juce::Colour(i%4==0?0xff455563:0xff24313d));float x=float(inner.getX())+width*float(i)/16.f;g.drawVerticalLine(int(x),float(inner.getY()),float(inner.getBottom()));}
+        for(auto n:p->notes){const int lane=n.pitch==36?0:n.pitch==38?1:n.pitch==42?2:n.pitch==51?3:4;const float x=float(inner.getX())+width*float(n.tick)/Groove::length;const float noteWidth=std::min(float(inner.getRight())-x,std::max(1.f,width*float(n.duration)/Groove::length));g.setColour(colour(Muse::Pulse).withAlpha(0.35f+0.65f*float(n.velocity)/127.f));g.fillRect(x,float(inner.getY())+height*float(lane)+1.f,noteWidth,std::max(1.f,height-2.f));}
+    }
+    Session session;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate;juce::ToggleButton reduced;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
+};
+} // namespace liberty::muses

@@ -1,0 +1,4 @@
+#include "LibertyMusesCore.h"
+#include <cassert>
+#include <set>
+int main(){using namespace liberty::muses; assert(identities.size()==5); std::set<std::string_view> names; for(auto i:identities)assert(names.insert(i.name).second); int cases=0; for(int s=0;s<8;s++)for(int v=0;v<3;v++)for(int e:{-10,0,65,100,120})for(int h:{-10,0,20,100,120}) { auto g=generateGroove(Style(s),Variation(v),e,h,123);auto b=generateGroove(Style(s),Variation(v),e,h,123);assert(!g.notes.empty()&&g.notes.size()==b.notes.size());for(size_t i=0;i<g.notes.size();i++){auto a=g.notes[i],z=b.notes[i];assert(a.tick>=0&&a.tick+a.duration<=Groove::length&&a.duration>0&&a.velocity>=1&&a.velocity<=127&&a.pitch>=0&&a.pitch<=127);assert(a.tick==z.tick&&a.pitch==z.pitch&&a.velocity==z.velocity&&a.duration==z.duration);}cases++; }return cases==600?0:1;}
