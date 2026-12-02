@@ -6,11 +6,10 @@
 namespace liberty::muses {
 // Detached clone renders through the actual native sampler on the message
 // thread. Shared immutable sample PCM, independent voices and controls.
-inline juce::AudioBuffer<float> renderProjectKitPreview(const LibertyDrumSampler& kit,const Groove& groove,double bpm){
-    auto clone=kit.cloneForTrack(previewRate);
+inline PreparedGroove prepareProjectKitGroove(const LibertyDrumSampler& kit,const Groove& groove,double bpm){
     KitInventory inventory{};
     for(int i=0;i<16;++i){
-        const auto& pad=clone->getPad(i);
+        const auto& pad=kit.getPad(i);
         const auto pcm=std::atomic_load(&pad.audio);
         inventory[static_cast<std::size_t>(i)]={pad.midiNote,pcm&&pcm->getNumSamples()>0&&pcm->getNumChannels()>0,pad.factoryTone.load()};
     }
@@ -18,7 +17,11 @@ inline juce::AudioBuffer<float> renderProjectKitPreview(const LibertyDrumSampler
     // Custom kits use these same documented slot positions. GM 64 has no
     // automatic mapping: the bridge rejects it until an explicit route exists.
     ExplicitRoutes routes{{{36,inventory[0].note},{38,inventory[1].note},{42,inventory[3].note},{51,inventory[13].note},{-1,-1}}};
-    auto plan=prepareKitGroove(groove,inventory,routes,bpm,previewRate);
+    return prepareKitGroove(groove,inventory,routes,bpm,previewRate);
+}
+inline juce::AudioBuffer<float> renderProjectKitPreview(const LibertyDrumSampler& kit,const Groove& groove,double bpm){
+    auto clone=kit.cloneForTrack(previewRate);
+    auto plan=prepareProjectKitGroove(*clone,groove,bpm);
     if(!plan)throw std::runtime_error("Kit MIDI incompatible (note "+std::to_string(plan.problemPitch)+")");
     // Bounded four-bar stereo output; no audio callback allocations.
     juce::AudioBuffer<float> output(2,plan.frames);output.clear();

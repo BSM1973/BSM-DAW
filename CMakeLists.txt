@@ -320,3 +320,7 @@ endforeach()
 # MUSES: actual JUCE panel render and control qualification in the native executable.
 add_test(NAME LibertyMusesNativePanelSmoke COMMAND BSM_DAW --muses-native-panel-test)
 set_tests_properties(LibertyMusesNativePanelSmoke PROPERTIES TIMEOUT 60)
+
+# MUSES: native ARRANGER transaction and shared undo/redo.
+add_test(NAME LibertyMusesArrangementTransactionSmoke COMMAND BSM_DAW --muses-arranger-transaction-test)
+set_tests_properties(LibertyMusesArrangementTransactionSmoke PROPERTIES TIMEOUT 90)

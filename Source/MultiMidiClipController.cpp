@@ -5,6 +5,7 @@
 #undef private
 #include "MidiEditor.h"
 #include "MidiClipEditing.h"
+#include "LibertyMusesNativeKitRender.h"
 #include "AudioCrossfadeCurve.h"
 #include "LibertyMasteringMeter.h"
 #include "LibertySmartSilence.h"
@@ -164,6 +165,43 @@ bool commitGeneratedInstrumentNotesToLane(const std::vector<MidiEngine::NoteEven
     activeInstrumentLane=lane;
     return commitGeneratedNotes(n,true,start,length,true,revealEditor);
 }
+// Dedicated MUSES operation. Other MIDI generation paths remain unchanged.
+bool commitConfirmedMusesGroove(const liberty::muses::Groove& groove,int lane,double start,bool confirmed)
+{
+    if(!confirmed||pendingEdit||owner.isAudioPlaying()||owner.getTimeSignatureNumerator()!=4||
+       owner.getTimeSignatureDenominator()!=4||lane<0||lane>=owner.getInstrumentTrackCount()||
+       owner.isFolderTrackLocked(owner.getAudioTrackCount()+owner.getMidiTrackCount()+lane)||
+       !std::isfinite(start)||start<0.||start>86400.)return false;
+    const auto kit=owner.audioEngine.getDrumSamplerForTrack(lane);
+    if(!kit)return false;
+    const double bpm=owner.getProjectTempoBpm();
+    const auto plan=liberty::muses::prepareProjectKitGroove(*kit,groove,bpm);
+    if(!plan)return false;
+    const double duration=MidiEngine::tickToSeconds(16*MidiEngine::ticksPerQuarterNote,bpm);
+    if(!std::isfinite(duration)||duration<=0.)return false;
+    for(const auto& clip:instrumentClips)
+        if(clip.trackLane==lane&&start<clip.startSeconds+clip.lengthSeconds&&clip.startSeconds<start+duration)return false;
+    if(static_cast<size_t>(lane)<owner.instrumentStepSequencers.size())
+        for(const auto& clip:owner.instrumentStepSequencers[static_cast<size_t>(lane)].timelineClips)
+            if(start<clip.startSeconds+clip.lengthSeconds&&clip.startSeconds<start+duration)return false;
+    if(activeIndex<0&&!owner.midiEngine.getNotesCopy().empty())return false;
+    if(nextClipId<=0||nextClipId>=std::numeric_limits<int>::max()||midiClips.size()+instrumentClips.size()>=16384)return false;
+    std::vector<MidiEngine::NoteEvent> notes;notes.reserve(plan.notes.size());
+    for(const auto& n:plan.notes){
+        MidiEngine::NoteEvent note;note.startTick=n.start960;note.lengthTicks=n.length960;
+        note.pitch=static_cast<std::uint8_t>(n.pitch);note.velocity=static_cast<std::uint8_t>(n.velocity);note.channel=10;
+        notes.push_back(note);
+    }
+    // Existing arrangement transaction journal, including clip names and audio state.
+    beginArrangementEdit();
+    if(!commitGeneratedInstrumentNotesToLane(notes,lane,start,duration,false)){
+        auto before=std::move(pendingEdit);pendingEdit.reset();
+        if(before)restoreArrangement(*before);
+        return false;
+    }
+    finishArrangementEdit();
+    return true;
+}
 bool copyActiveClipNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,
                          std::int64_t& lengthTicks)
 {
@@ -252,6 +290,42 @@ bool activeClipIsInstrument() const noexcept{return activeIndex>=0&&activeInstru
 #include "ClipNamingController.inc"
 #include "ArrangementTools.inc"
 #include "InlineMidiEditor.inc"
+bool runMusesArrangementTransactionTests(){
+    using namespace liberty::muses;
+    auto fail=[](const char* reason){std::fprintf(stderr,"MUSES ARRANGER: %s\n",reason);return false;};
+    auto kit=std::make_shared<LibertyDrumSampler>();
+    kit->prepare(previewRate);
+    if(!kit->loadFactoryKit(0))return fail("kit fixture");
+    owner.audioEngine.setDrumSampler(kit);owner.audioEngine.setDrumSamplerTrack(0);
+    owner.applyTempoBpm(120.);
+    const auto groove=generateGroove(Style::Rock,Variation::Essential,65,20,123);
+    const auto plan=prepareProjectKitGroove(*kit,groove,120.);
+    if(!plan)return fail("kit route");
+    const auto original=captureArrangement();
+    const auto kitXml=kit->createKitXml()->toString();
+    if(commitConfirmedMusesGroove(groove,0,0.,false))return fail("unconfirmed insertion");
+    if(commitConfirmedMusesGroove(groove,-1,0.,true)||commitConfirmedMusesGroove(groove,0,-1.,true))return fail("invalid destination");
+    if(commitConfirmedMusesGroove(generateGroove(Style::Afro,Variation::Essential,65,20,1),0,0.,true))return fail("unmapped note");
+    if(captureArrangement().signature!=original.signature||!undoEdits.empty())return fail("rejection changed history");
+    if(!commitConfirmedMusesGroove(groove,0,0.,true)||instrumentClips.size()!=original.instruments.size()+1||undoEdits.size()!=1)return fail("single insertion transaction");
+    const auto clip=instrumentClips.back();
+    if(clip.trackLane!=0||clip.startSeconds!=0.||clip.lengthSeconds!=8.||clip.notes.size()!=plan.notes.size())return fail("clip properties");
+    for(size_t i=0;i<clip.notes.size();++i){
+        const auto& note=clip.notes[i];const auto& expected=plan.notes[i];
+        if(note.startTick!=expected.start960||note.lengthTicks!=expected.length960||note.pitch!=expected.pitch||note.velocity!=expected.velocity||note.channel!=10)return fail("MIDI conversion");
+    }
+    std::vector<MidiEngine::NoteEvent> active;std::int64_t length=0;
+    if(!copyActiveClipNotes(true,0,active,length)||active.size()!=clip.notes.size()||length!=15360)return fail("Piano Roll clip bridge");
+    const auto inserted=captureArrangement();
+    if(commitConfirmedMusesGroove(groove,0,4.,true)||captureArrangement().signature!=inserted.signature||undoEdits.size()!=1)return fail("overlap rejection");
+    if(!undoArrangement(false)||instrumentClips.size()!=original.instruments.size()||undoEdits.size()!=0||redoEdits.size()!=1)return fail("undo");
+    if(!redoEdits.empty()&&captureArrangement().signature!=original.signature)return fail("undo signature");
+    if(!undoArrangement(true)||instrumentClips.size()!=inserted.instruments.size()||undoEdits.size()!=1||!redoEdits.empty())return fail("redo");
+    if(captureArrangement().signature!=inserted.signature||kit->createKitXml()->toString()!=kitXml)return fail("redo signature or source kit mutation");
+    std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
+    return true;
+}
+
 // Ephemeral UI preferences: never serialized into project clips, and never
 // part of the note-edit Undo history. Shared across all MIDI editor dialogs.
 InlineMidiStrumSettings savedStrumSettings;
@@ -819,6 +893,11 @@ bool commitLibertySequencerInstrumentClip(MainComponent& o,const std::vector<Mid
     return activeController&&activeController->owns(o)
         ?activeController->commitGeneratedInstrumentNotesToLane(n,lane,s,l,revealEditor):false;
 }
+bool commitLibertyConfirmedMusesGroove(MainComponent& o,const liberty::muses::Groove& groove,int lane,double start,bool confirmed)
+{
+    return activeController&&activeController->owns(o)
+        ?activeController->commitConfirmedMusesGroove(groove,lane,start,confirmed):false;
+}
 bool copyLibertyActiveMidiClipNotes(MainComponent& o,bool instrument,int lane,
                                    std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
 {
@@ -860,6 +939,12 @@ bool runLibertyArrangementToolsSmoke(){
     MainComponent owner;owner.audioEngine.shutdown();
     MultiMidiClipController controller(owner);
     const bool result=controller.runArrangementTests();
+    shutdownLibertyTestControllers();return result;
+}
+bool runLibertyMusesArrangementTransactionSmoke(){
+    MainComponent owner;owner.audioEngine.shutdown();
+    MultiMidiClipController controller(owner);
+    const auto result=controller.runMusesArrangementTransactionTests();
     shutdownLibertyTestControllers();return result;
 }
 
