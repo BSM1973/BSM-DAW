@@ -156,6 +156,67 @@ static juce::File libertyMotionPreferenceFile()
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
         .getChildFile("Liberty").getChildFile("ui-motion.txt");
 }
+// PULSE destination and confirmation are explicit. No insertion on menu open,
+// dismissal, preview, or generation. Safe pointers cover asynchronous dialogs.
+static void requestMusesArrangementInsertion(juce::Component::SafePointer<MainComponent> host,
+                                             liberty::muses::Groove groove,juce::Component& anchor)
+{
+    auto* editor=host.getComponent();
+    if(!editor)return;
+    const auto notify=[](const juce::String& message){
+        juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"PULSE",message,"OK");
+    };
+    if(editor->isAudioPlaying()){notify(juce::String::fromUTF8("Arrêtez la lecture du projet."));return;}
+    juce::PopupMenu menu;
+    std::vector<std::pair<int,std::shared_ptr<LibertyDrumSampler>>> destinations;
+    for(int lane=0;lane<editor->getInstrumentTrackCount();++lane){
+        const int logical=editor->getAudioTrackCount()+editor->getMidiTrackCount()+lane;
+        auto kit=editor->getMusesKitForLane(lane);
+        if(!kit||editor->isFolderTrackLocked(logical))continue;
+        destinations.emplace_back(lane,std::move(kit));
+        menu.addItem(int(destinations.size()),juce::String(lane+1)+" — "+editor->getTrackDisplayName(logical));
+    }
+    if(destinations.empty()){notify(juce::String::fromUTF8("Aucune piste Drum Sampler disponible et déverrouillée."));return;}
+    juce::Component::SafePointer<juce::Component> source(&anchor);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+        [host,source,groove=std::move(groove),destinations=std::move(destinations),notify](int choice){
+            auto* target=host.getComponent();
+            if(!target||!source||!source->isShowing()||choice<=0||static_cast<size_t>(choice)>destinations.size())return;
+            const auto& destination=destinations[static_cast<size_t>(choice-1)];
+            const int lane=destination.first;
+            auto kit=target->getMusesKitForLane(lane);
+            if(!kit||kit!=destination.second||target->isAudioPlaying()||target->getTimeSignatureNumerator()!=4||target->getTimeSignatureDenominator()!=4){
+                notify(juce::String::fromUTF8("Destination modifiée ou signature incompatible (4/4 requis)."));return;
+            }
+            const double start=target->getMusesSnappedInsertionTime(),bpm=target->getProjectTempoBpm();
+            if(start<0.){notify(juce::String::fromUTF8("Position de lecture invalide."));return;}
+            const auto plan=liberty::muses::prepareProjectKitGroove(*kit,groove,bpm);
+            if(!plan){notify(juce::String::fromUTF8("Affectation MIDI incompatible avec le kit sélectionné."));return;}
+            const int logical=target->getAudioTrackCount()+target->getMidiTrackCount()+lane;
+            const auto name=target->getTrackDisplayName(logical);
+            const auto kitState=kit->createKitXml()->toString();
+            const auto message=juce::String::fromUTF8("Insérer cette proposition de 4 mesures dans la piste :\n")+name
+                +juce::String::fromUTF8("\nPosition : ")+juce::String(start,3)+" s"
+                +juce::String::fromUTF8("\nTempo : ")+juce::String(bpm,2)+" BPM"
+                +juce::String::fromUTF8("\nNotes MIDI : ")+juce::String(int(plan.notes.size()))
+                +juce::String::fromUTF8("\n\nUne seule opération, annulable dans l’ARRANGER.");
+            juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"PULSE — ARRANGER",message,
+                juce::String::fromUTF8("Insérer"),"Annuler",source.getComponent(),
+                juce::ModalCallbackFunction::create([host,source,groove,kit,kitState,lane,start,bpm,name,notify](int result){
+                    auto* current=host.getComponent();
+                    if(result!=1||!current||!source||!source->isShowing())return;
+                    const int logicalNow=current->getAudioTrackCount()+current->getMidiTrackCount()+lane;
+                    if(current->getMusesKitForLane(lane)!=kit||current->getProjectTempoBpm()!=bpm||
+                       current->getTrackDisplayName(logicalNow)!=name||kit->createKitXml()->toString()!=kitState){
+                        notify(juce::String::fromUTF8("Le projet ou le kit a changé. Relancez l’insertion."));return;
+                    }
+                    if(!commitLibertyConfirmedMusesGroove(*current,groove,lane,start,true)){
+                        notify(juce::String::fromUTF8("Insertion refusée : piste verrouillée, lecture active, chevauchement ou état incompatible."));return;
+                    }
+                    notify(juce::String::fromUTF8("Clip PULSE inséré. Annulation disponible dans l’ARRANGER."));
+                }));
+        });
+}
 class LibertyMainMenu final : public juce::MenuBarModel
 {
 public:
@@ -240,7 +301,7 @@ public:
                         snapshot.playing=editor->isAudioPlaying();
                     }
                     return snapshot;
-                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager(),[host]{if(auto* editor=host.getComponent())return editor->getMusesSelectedKit();return std::shared_ptr<LibertyDrumSampler>{};});
+                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager(),[host]{if(auto* editor=host.getComponent())return editor->getMusesSelectedKit();return std::shared_ptr<LibertyDrumSampler>{};},[host](liberty::muses::Groove groove,juce::Component& anchor){requestMusesArrangementInsertion(host,std::move(groove),anchor);});
             }
             musesWindow->setVisible(true);
             musesWindow->toFront(true);

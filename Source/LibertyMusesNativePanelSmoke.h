@@ -14,6 +14,7 @@ inline bool runNativePanelSmoke()
     // Callback state and kit must outlive the panel, including early-return failures.
     int renderedPreviews=0,stoppedPreviews=0;bool running=false;float lastPeak=0.f;
     LibertyDrumSampler kit;
+    int insertionRequests=0;Groove requested;
     Panel panel;
     panel.setPreviewCallbacks([&](const Groove& groove,double bpm){auto pcm=renderPulsePreview(groove,bpm);lastPeak=0.f;for(auto x:pcm){if(!std::isfinite(x))return false;lastPeak=std::max(lastPeak,std::abs(x));}if(pcm.size()!=352800||lastPeak<.01f||lastPeak>.70001f||pcm.back()!=0.f)return false;++renderedPreviews;running=true;return true;},[&]{++stoppedPreviews;running=false;},[&]{return running;});
     panel.setAnimationPreference([] { return false; });
@@ -151,7 +152,21 @@ inline bool runNativePanelSmoke()
     style->setSelectedId(2,juce::dontSendNotification);style->onChange();
     if(!click(juce::String::fromUTF8("Générer le groove MIDI"))||!click(juce::String::fromUTF8("Écouter"))||!running)return fail("kit audition action");
     if(!click(juce::String::fromUTF8("Arrêter"))||running)return fail("kit stop action");
+    panel.setInsertRequest([&](Groove groove,juce::Component& anchor){if(anchor.isVisible()){requested=std::move(groove);++insertionRequests;}});
+    panel.setSize(330,610);
+    auto* insertion=button(juce::String::fromUTF8("Insérer dans l’ARRANGER"));
+    if(!insertion||!insertion->isVisible()||!checkLayout(18)||!insertion->isEnabled())return fail("insertion control layout");
+    const auto* proposal=panel.getCurrentProposal();
+    if(!proposal||!click(juce::String::fromUTF8("Insérer dans l’ARRANGER"))||insertionRequests!=1||requested.notes.size()!=proposal->notes.size())return fail("insertion request snapshot");
+    for(size_t i=0;i<requested.notes.size();++i){
+        const auto a=requested.notes[i],b=proposal->notes[i];
+        if(a.tick!=b.tick||a.duration!=b.duration||a.pitch!=b.pitch||a.velocity!=b.velocity)return fail("insertion snapshot contents");
+    }
+    variant->setSelectedId(1,juce::dontSendNotification);variant->onChange();
+    if(insertion->isEnabled()||insertionRequests!=1)return fail("insertion without proposal");
+    if(!click("LUMA")||insertion->isVisible()||!checkLayout(6))return fail("insertion visible outside PULSE");
     std::printf("MUSES KIT: %d independent stereo renders, source state preserved, unmapped GM 64 rejected\n",kitRenders);
+    std::printf("MUSES INTERACTIVE ARRANGER: explicit request and snapshot, no automatic insertion, 18 control layout passed\n");
     return layouts==16&&frames==45&&proposals==9&&renderedPreviews==9&&stoppedPreviews==10&&kitRenders==3;
 }
 }

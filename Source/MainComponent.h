@@ -109,6 +109,16 @@ public:
         const int lane=getSelectedPianoInstrumentLane();
         return lane>=0&&lane<getInstrumentTrackCount()?audioEngine.getDrumSamplerForTrack(lane):nullptr;
     }
+    std::shared_ptr<LibertyDrumSampler> getMusesKitForLane(int lane)const noexcept{
+        return lane>=0&&lane<getInstrumentTrackCount()?audioEngine.getDrumSamplerForTrack(lane):nullptr;
+    }
+    double getMusesSnappedInsertionTime()const noexcept{
+        if(!std::isfinite(playheadSeconds)||playheadSeconds<0.||playheadSeconds>86400.||
+           !std::isfinite(tempoBpm)||tempoBpm<20.||tempoBpm>400.)return -1.;
+        constexpr auto snap=MidiEngine::ticksPerQuarterNote/4;
+        const auto tick=MidiEngine::secondsToTick(playheadSeconds,tempoBpm);
+        return MidiEngine::tickToSeconds((tick/snap)*snap,tempoBpm);
+    }
     juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }
     int getTimeSignatureNumerator() const noexcept { return timeSignatureNumerator; }
