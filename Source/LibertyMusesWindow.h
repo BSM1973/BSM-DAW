@@ -15,6 +15,7 @@ public:
         panel->setPreviewCallbacks([this](const Groove& g,double bpm){return preview.play(g,bpm);},[this]{preview.stop();},[this]{return preview.isPlaying();});
         panel->setKitPreviewCallbacks([this,kitProvider](const Groove& g,double bpm){auto kit=kitProvider?kitProvider():nullptr;if(!kit)return juce::String::fromUTF8("Sélectionnez une piste Drum Sampler.");return preview.playKit(*kit,g,bpm);},[this](float gain){preview.setGain(gain);},[this]{return preview.fraction();});
         panel->setInsertRequest(std::move(insertRequest));
+        panel->setPreviewStatusCallbacks([this]{return preview.isPreparing();},[this]{return preview.takeError();});
         setUsingNativeTitleBar(true);
         setContentOwned(panel.release(),true);
         setResizable(true,false);

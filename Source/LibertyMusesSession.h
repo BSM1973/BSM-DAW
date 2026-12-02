@@ -32,16 +32,22 @@ public:
     Variation variation() const noexcept {return variation_;}
     int energy() const noexcept {return energy_;}
     int human() const noexcept {return human_;}
-    const Groove* proposal() const noexcept {return selected_==Muse::Pulse&&proposal_?&*proposal_:nullptr;}
+    const Groove* proposal() const noexcept {return selected_==Muse::Pulse&&proposals_?&(*proposals_)[static_cast<size_t>(variation_)]:nullptr;}
+    bool switchVariation(Variation v) noexcept {
+        if(static_cast<unsigned>(v)>=3)return false;
+        variation_=v;activity_=proposal()?Activity::Satisfied:Activity::Idle;return proposal()!=nullptr;
+    }
     void configure(Style s, Variation v, int e, int h) noexcept {
         if(static_cast<unsigned>(s)>=8||static_cast<unsigned>(v)>=3)return;
-        style_=s; variation_=v; energy_=std::clamp(e,0,100); human_=std::clamp(h,0,100); proposal_.reset(); activity_=Activity::Idle;
+        style_=s; variation_=v; energy_=std::clamp(e,0,100); human_=std::clamp(h,0,100); proposals_.reset(); activity_=Activity::Idle;
     }
     bool generate(std::uint32_t seed) {
         if(selected_!=Muse::Pulse)return false;
         activity_=Activity::Thinking;
-        try { auto g=generateGroove(style_,variation_,energy_,human_,seed); std::stable_sort(g.notes.begin(),g.notes.end(),[](const Note& a,const Note& b){return a.tick<b.tick;}); proposal_=std::move(g); activity_=Activity::Satisfied; return true; }
-        catch (...) {proposal_.reset();activity_=Activity::Idle;throw;}
+        try { std::array<Groove,3> bank;
+            for(size_t i=0;i<bank.size();++i){auto& g=bank[i];g=generateGroove(style_,Variation(i),energy_,human_,seed);std::stable_sort(g.notes.begin(),g.notes.end(),[](const Note& a,const Note& b){return a.tick<b.tick;});}
+            proposals_=std::move(bank);activity_=Activity::Satisfied;return true; }
+        catch (...) {proposals_.reset();activity_=Activity::Idle;throw;}
     }
 private:
     Muse selected_=Muse::Luma;
@@ -49,6 +55,6 @@ private:
     Style style_=Style::Funk;
     Variation variation_=Variation::Essential;
     int energy_=65, human_=20;
-    std::optional<Groove> proposal_;
+    std::optional<std::array<Groove,3>> proposals_;
 };
 } // namespace liberty::muses

@@ -24,6 +24,7 @@ public:
         style.setSelectedId(1,juce::dontSendNotification);
         variant.addItem(juce::String::fromUTF8("A — Essentiel"),1);variant.addItem(juce::String::fromUTF8("B — Expressif"),2);variant.addItem(juce::String::fromUTF8("C — Alternatif"),3);variant.setSelectedId(1,juce::dontSendNotification);
         for(auto* c:{&style,&variant}) {c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff22303d));c->setColour(juce::ComboBox::textColourId,juce::Colours::white);c->onChange=[this]{configure();};addAndMakeVisible(*c);}
+        variant.onChange=[this]{const bool resume=auditionActive;stopAudition();error.clear();const auto id=variant.getSelectedId();if(id>=1&&id<=3)session.switchVariation(Variation(id-1));refresh();if(resume&&session.proposal())startAudition();};
         energyLabel.setText(juce::String::fromUTF8("Énergie"),juce::dontSendNotification);humanLabel.setText("Humanisation",juce::dontSendNotification);
         for(auto* l:{&energyLabel,&humanLabel}){l->setColour(juce::Label::textColourId,juce::Colour(0xffcbdbe4));addAndMakeVisible(*l);}
         for(auto* slider:{&energy,&human}){slider->setRange(0,100,1);slider->setSliderStyle(juce::Slider::LinearHorizontal);slider->setTextBoxStyle(juce::Slider::TextBoxRight,false,46,22);slider->setTextValueSuffix(" %");slider->setColour(juce::Slider::trackColourId,colour(Muse::Pulse));slider->onValueChange=[this]{configure();};addAndMakeVisible(*slider);}
@@ -59,6 +60,7 @@ public:
     }
     using InsertRequest=std::function<void(Groove,juce::Component&)>;
     void setInsertRequest(InsertRequest callback){insertRequest=std::move(callback);refresh();}
+    void setPreviewStatusCallbacks(std::function<bool()> preparing,std::function<juce::String()> takeError){previewPreparing=std::move(preparing);previewError=std::move(takeError);}
     void setWindowActive(bool active) { if(active) { startTimerHz(30); repaint(); } else {stopTimer();stopAudition();refresh();} }
     void visibilityChanged() override { setWindowActive(isShowing()); }
     // Host sets only genuine activity events (e.g. actual playback or voice).
@@ -115,7 +117,7 @@ private:
             bool ok=false;
             if(kitMode.getToggleState()&&kitPlay){error=kitPlay(*proposal,transport.bpm);ok=error.isEmpty();}
             else if(previewPlay)ok=previewPlay(*proposal,transport.bpm);
-            if(ok){auditionActive=true;session.setActivity(Activity::Listening);}
+            if(ok){auditionActive=true;session.setActivity(previewPreparing&&previewPreparing()?Activity::Thinking:Activity::Listening);}
         }
         if(!auditionActive&&error.isEmpty())error=juce::String::fromUTF8("Préécoute indisponible : vérifiez la sortie audio et le tempo (20–400 BPM).");
         refresh();
@@ -128,7 +130,10 @@ private:
         if(!isShowing()){stopTimer();return;}
         const bool wasPlaying=transport.playing;
         if(transportProvider)transport=transportProvider();
-        if(auditionActive&&(transport.playing||(previewRunning&&!previewRunning()))){stopAudition();refresh();}
+        if(auditionActive&&(transport.playing||(previewRunning&&!previewRunning()))){
+            if(previewError){auto message=previewError();if(message.isNotEmpty())error=message;}
+            stopAudition();refresh();
+        }else if(auditionActive&&session.activity()==Activity::Thinking&&previewPreparing&&!previewPreparing()){session.setActivity(Activity::Listening);refresh();}
         else if(wasPlaying!=transport.playing)refresh();
         const bool enabled=animationEnabled();
         if(enabled||enabled!=lastAnimationEnabled||auditionActive)repaint();
@@ -164,6 +169,6 @@ private:
         for(auto n:p->notes){const int lane=n.pitch==36?0:n.pitch==38?1:n.pitch==42?2:n.pitch==51?3:4;const float x=float(inner.getX())+width*float(n.tick)/Groove::length;const float noteWidth=std::min(float(inner.getRight())-x,std::max(1.f,width*float(n.duration)/Groove::length));g.setColour(colour(Muse::Pulse).withAlpha(0.35f+0.65f*float(n.velocity)/127.f));g.fillRect(x,float(inner.getY())+height*float(lane)+1.f,noteWidth,std::max(1.f,height-2.f));}
         if(auditionActive&&previewPosition){const int x=inner.getX()+juce::roundToInt(width*float(std::clamp(previewPosition(),0.,1.)));g.setColour(juce::Colours::white);g.drawVerticalLine(std::min(x,inner.getRight()-1),float(inner.getY()),float(inner.getBottom()));}
     }
-    Session session;std::function<bool(const Groove&,double)> previewPlay;std::function<void()> previewStop;std::function<bool()> previewRunning;bool auditionActive=false;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate,audition,stopButton,insertButton;InsertRequest insertRequest;juce::ToggleButton reduced,kitMode;juce::Slider level;std::function<juce::String(const Groove&,double)> kitPlay;std::function<void(float)> previewGain;std::function<double()> previewPosition;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
+    Session session;std::function<bool(const Groove&,double)> previewPlay;std::function<void()> previewStop;std::function<bool()> previewRunning,previewPreparing;std::function<juce::String()> previewError;bool auditionActive=false;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate,audition,stopButton,insertButton;InsertRequest insertRequest;juce::ToggleButton reduced,kitMode;juce::Slider level;std::function<juce::String(const Groove&,double)> kitPlay;std::function<void(float)> previewGain;std::function<double()> previewPosition;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
 };
 } // namespace liberty::muses

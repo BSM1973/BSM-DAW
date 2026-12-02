@@ -2,6 +2,8 @@
 #include "LibertyMusesPanel.h"
 #include "LibertyMusesPreviewRender.h"
 #include "LibertyMusesNativeKitRender.h"
+#include "LibertyMusesPreviewWorker.h"
+#include <thread>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -83,7 +85,7 @@ inline bool runNativePanelSmoke()
                     variant->setSelectedId(v,juce::dontSendNotification);
                     if(!variant->onChange)return fail("missing variation callback");
                     variant->onChange();
-                    if(panel.getCurrentProposal())return fail("stale PULSE proposal");
+                    // A/B/C now retain the three proposals from the previous generation.
                     if(!click(juce::String::fromUTF8("Générer le groove MIDI")))return fail("generate callback");
                     auto* groove=panel.getCurrentProposal();
                     if(!groove||groove->notes.empty())return fail("no actual MIDI proposal");
@@ -163,10 +165,46 @@ inline bool runNativePanelSmoke()
         if(a.tick!=b.tick||a.duration!=b.duration||a.pitch!=b.pitch||a.velocity!=b.velocity)return fail("insertion snapshot contents");
     }
     variant->setSelectedId(1,juce::dontSendNotification);variant->onChange();
-    if(insertion->isEnabled()||insertionRequests!=1)return fail("insertion without proposal");
+    if(!insertion->isEnabled()||insertionRequests!=1||!panel.getCurrentProposal())return fail("A/B/C retained proposal");
+    const auto aCopy=*panel.getCurrentProposal();
+    variant->setSelectedId(3,juce::dontSendNotification);variant->onChange();
+    variant->setSelectedId(1,juce::dontSendNotification);variant->onChange();
+    const auto* restored=panel.getCurrentProposal();
+    if(!restored||restored->notes.size()!=aCopy.notes.size())return fail("A/B/C return");
+    for(size_t i=0;i<aCopy.notes.size();++i){const auto a=aCopy.notes[i],z=restored->notes[i];if(a.tick!=z.tick||a.pitch!=z.pitch||a.velocity!=z.velocity||a.duration!=z.duration)return fail("A/B/C exact return");}
+    style->setSelectedId(3,juce::dontSendNotification);style->onChange();
+    if(insertion->isEnabled()||panel.getCurrentProposal())return fail("invalidation after style change");
     if(!click("LUMA")||insertion->isVisible()||!checkLayout(6))return fail("insertion visible outside PULSE");
     std::printf("MUSES KIT: %d independent stereo renders, source state preserved, unmapped GM 64 rejected\n",kitRenders);
     std::printf("MUSES INTERACTIVE ARRANGER: explicit request and snapshot, no automatic insertion, 18 control layout passed\n");
+    PreviewWorker worker;
+    auto wait=[&]()->std::optional<PreviewWorker::Result>{
+        const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        while(std::chrono::steady_clock::now()<limit){
+            if(auto result=worker.poll())return result;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return {};
+    };
+    const auto groove=generateGroove(Style::Rock,Variation::Essential,65,20,123);
+    worker.request(groove,120.);
+    worker.request(groove,90.);
+    worker.request(groove,180.);
+    auto newest=wait();
+    if(!newest||!newest->audio||newest->audio->getNumSamples()!=235200||newest->error.isNotEmpty())return fail("latest background render");
+    worker.request(groove,120.);
+    worker.cancel();
+    if(worker.busy())return fail("cancel background render");
+    worker.request(groove,120.,kit.cloneForTrack(previewRate));
+    auto rendered=wait();
+    if(!rendered||!rendered->audio||rendered->audio->getNumSamples()!=352800||rendered->audio->getMagnitude(0,352800)<=.001f)return fail("background native kit render");
+    if(kit.createKitXml()->toString()!=before)return fail("background source kit changed");
+    const auto renderMs=rendered->elapsedMs;
+    const auto renderBytes=static_cast<long long>(rendered->audio->getNumSamples())*rendered->audio->getNumChannels()*sizeof(float);
+    worker.request(groove,0.);
+    auto invalid=wait();
+    if(!invalid||invalid->audio||invalid->error.isEmpty())return fail("background error propagation");
+    std::printf("MUSES LIVE: retained A/B/C, newest request only, cancellation, kit PCM and error propagation; kit_render_ms=%.3f output_bytes=%lld\n",renderMs,renderBytes);
     return layouts==16&&frames==45&&proposals==9&&renderedPreviews==9&&stoppedPreviews==10&&kitRenders==3;
 }
 }
