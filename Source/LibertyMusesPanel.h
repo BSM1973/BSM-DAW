@@ -17,7 +17,7 @@ public:
             tab.setButtonText(from(id.name)); tab.setClickingTogglesState(false);
             tab.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff22303d));
             tab.setColour(juce::TextButton::textColourOffId,colour(id.id));
-            tab.onClick=[this,id]{session.select(id.id);refresh();}; addAndMakeVisible(tab);
+            tab.onClick=[this,id]{stopAudition();session.select(id.id);refresh();}; addAndMakeVisible(tab);
         }
         const std::array<const char*,8> names={"Funk","Rock","Metal","Jazz","Hip-hop","House","Techno","Afro"};
         for(size_t i=0;i<names.size();++i)style.addItem(names[i],int(i+1));
@@ -28,15 +28,20 @@ public:
         for(auto* l:{&energyLabel,&humanLabel}){l->setColour(juce::Label::textColourId,juce::Colour(0xffcbdbe4));addAndMakeVisible(*l);}
         for(auto* slider:{&energy,&human}){slider->setRange(0,100,1);slider->setSliderStyle(juce::Slider::LinearHorizontal);slider->setTextBoxStyle(juce::Slider::TextBoxRight,false,46,22);slider->setTextValueSuffix(" %");slider->setColour(juce::Slider::trackColourId,colour(Muse::Pulse));slider->onValueChange=[this]{configure();};addAndMakeVisible(*slider);}
         energy.setValue(65,juce::dontSendNotification);human.setValue(20,juce::dontSendNotification);
-        generate.setButtonText(juce::String::fromUTF8("Générer le groove MIDI"));generate.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff82531c));generate.onClick=[this]{try{session.generate(++seed);error.clear();}catch(...){error=juce::String::fromUTF8("Génération impossible.");}repaint();};addAndMakeVisible(generate);
+        generate.setButtonText(juce::String::fromUTF8("Générer le groove MIDI"));generate.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff82531c));generate.onClick=[this]{stopAudition();try{session.generate(++seed);error.clear();}catch(...){error=juce::String::fromUTF8("Génération impossible.");}refresh();};addAndMakeVisible(generate);
+        audition.setButtonText(juce::String::fromUTF8("Écouter"));audition.onClick=[this]{startAudition();};addChildComponent(audition);
+        stopButton.setButtonText(juce::String::fromUTF8("Arrêter"));stopButton.onClick=[this]{stopAudition();refresh();};addChildComponent(stopButton);
         reduced.setButtonText(juce::String::fromUTF8("Animations réduites"));reduced.onClick=[this]{repaint();};addAndMakeVisible(reduced);
         refresh();
     }
-    ~Panel() override {stopTimer();}
+    ~Panel() override {stopTimer();stopAudition();}
     void setTransportSnapshot(TransportSnapshot snapshot) noexcept {transport=snapshot;}
     void setTransportProvider(std::function<TransportSnapshot()> provider) { transportProvider=std::move(provider); }
     void setAnimationPreference(std::function<bool()> provider) { animationPreference=std::move(provider); repaint(); }
-    void setWindowActive(bool active) { if(active) { startTimerHz(30); repaint(); } else stopTimer(); }
+    void setPreviewCallbacks(std::function<bool(const Groove&,double)> play,std::function<void()> stop,std::function<bool()> running){
+        stopAudition();previewPlay=std::move(play);previewStop=std::move(stop);previewRunning=std::move(running);refresh();
+    }
+    void setWindowActive(bool active) { if(active) { startTimerHz(30); repaint(); } else {stopTimer();stopAudition();refresh();} }
     void visibilityChanged() override { setWindowActive(isShowing()); }
     // Host sets only genuine activity events (e.g. actual playback or voice).
     void setActivity(Activity activity) noexcept {session.setActivity(activity);repaint();}
@@ -53,8 +58,8 @@ public:
         g.setColour(juce::Colour(0xffcad9e2));g.setFont(13.f);g.drawText(from(id.role),12,219,getWidth()-24,18,juce::Justification::centred);
         g.setFont(12.f);g.setColour(accent);g.drawText(activityText(),12,239,getWidth()-24,18,juce::Justification::centred);
         if(id.id!=Muse::Pulse){g.setFont(13.f);g.setColour(juce::Colour(0xffa4b7c3));g.drawFittedText(juce::String::fromUTF8("Identité interactive disponible. Le moteur musical de cet assistant n'est pas encore intégré."),getLocalBounds().withTrimmedTop(272).withTrimmedBottom(44).reduced(16),juce::Justification::centred,4);return;}
-        if(!error.isEmpty()){g.setColour(juce::Colours::salmon);g.drawText(error,12,419,getWidth()-24,20,juce::Justification::centred);return;}
-        drawGroove(g,juce::Rectangle<int>(12,420,getWidth()-24,getHeight()-460));
+        if(!error.isEmpty()){g.setColour(juce::Colours::salmon);g.drawText(error,12,previewPlay?452:419,getWidth()-24,20,juce::Justification::centred);return;}
+        drawGroove(g,juce::Rectangle<int>(12,previewPlay?452:420,getWidth()-24,getHeight()-(previewPlay?492:460)));
     }
     void resized() override {
         const bool fits=getWidth()>=300&&getHeight()>=520;
@@ -64,18 +69,39 @@ public:
         energyLabel.setBounds(12,331,92,24);energy.setBounds(104,331,std::max(0,w-92),24);
         humanLabel.setBounds(12,359,92,24);human.setBounds(104,359,std::max(0,w-92),24);
         generate.setBounds(12,388,w,28);reduced.setBounds(12,std::max(0,getHeight()-34),w,26);reduced.setVisible(fits);
-        setPulseVisibility(fits&&session.selected()==Muse::Pulse);
+        const bool pulse=fits&&session.selected()==Muse::Pulse;
+        setPulseVisibility(pulse);
+        const int half=std::max(0,(w-6)/2);
+        audition.setBounds(12,420,half,26);stopButton.setBounds(18+half,420,std::max(0,w-half-6),26);
+        audition.setVisible(pulse&&bool(previewPlay));stopButton.setVisible(pulse&&bool(previewPlay));
+        audition.setEnabled(bool(session.proposal())&&!transport.playing&&!auditionActive);
+        stopButton.setEnabled(auditionActive);
     }
 private:
     static juce::String from(std::string_view s){return juce::String::fromUTF8(s.data(),int(s.size()));}
     static juce::Colour colour(Muse m){return juce::Colour(0xff000000u|identities[static_cast<size_t>(m)].colour);}
-    void configure(){session.configure(Style(style.getSelectedId()-1),Variation(variant.getSelectedId()-1),int(energy.getValue()),int(human.getValue()));error.clear();repaint();}
+    void configure(){stopAudition();session.configure(Style(style.getSelectedId()-1),Variation(variant.getSelectedId()-1),int(energy.getValue()),int(human.getValue()));error.clear();refresh();}
     void setPulseVisibility(bool v){for(juce::Component* c:std::array<juce::Component*,7>{&style,&variant,&energy,&human,&energyLabel,&humanLabel,&generate})c->setVisible(v);}
     void refresh(){for(size_t i=0;i<tabs.size();++i)tabs[i].setColour(juce::TextButton::buttonColourId,i==static_cast<size_t>(session.selected())?colour(session.selected()).withMultipliedBrightness(0.30f):juce::Colour(0xff22303d));resized();repaint();}
+    void startAudition(){
+        stopAudition();error.clear();
+        if(transportProvider)transport=transportProvider();
+        if(transport.playing){error=juce::String::fromUTF8("Arrêtez la lecture du projet pour écouter PULSE.");refresh();return;}
+        if(auto* proposal=session.proposal();proposal&&previewPlay&&previewPlay(*proposal,transport.bpm)){
+            auditionActive=true;session.setActivity(Activity::Listening);
+        }else error=juce::String::fromUTF8("Préécoute indisponible : vérifiez la sortie audio et le tempo (20–400 BPM).");
+        refresh();
+    }
+    void stopAudition(){
+        if(auditionActive){if(previewStop)previewStop();auditionActive=false;session.setActivity(session.proposal()?Activity::Satisfied:Activity::Idle);}
+    }
     bool animationEnabled() const { return !reduced.getToggleState()&&(!animationPreference||animationPreference()); }
     void timerCallback() override {
         if(!isShowing()){stopTimer();return;}
+        const bool wasPlaying=transport.playing;
         if(transportProvider)transport=transportProvider();
+        if(auditionActive&&(transport.playing||(previewRunning&&!previewRunning()))){stopAudition();refresh();}
+        else if(wasPlaying!=transport.playing)refresh();
         const bool enabled=animationEnabled();
         if(enabled||enabled!=lastAnimationEnabled)repaint();
         lastAnimationEnabled=enabled;
@@ -109,6 +135,6 @@ private:
         for(int i=0;i<=16;++i){g.setColour(juce::Colour(i%4==0?0xff455563:0xff24313d));float x=float(inner.getX())+width*float(i)/16.f;g.drawVerticalLine(int(x),float(inner.getY()),float(inner.getBottom()));}
         for(auto n:p->notes){const int lane=n.pitch==36?0:n.pitch==38?1:n.pitch==42?2:n.pitch==51?3:4;const float x=float(inner.getX())+width*float(n.tick)/Groove::length;const float noteWidth=std::min(float(inner.getRight())-x,std::max(1.f,width*float(n.duration)/Groove::length));g.setColour(colour(Muse::Pulse).withAlpha(0.35f+0.65f*float(n.velocity)/127.f));g.fillRect(x,float(inner.getY())+height*float(lane)+1.f,noteWidth,std::max(1.f,height-2.f));}
     }
-    Session session;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate;juce::ToggleButton reduced;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
+    Session session;std::function<bool(const Groove&,double)> previewPlay;std::function<void()> previewStop;std::function<bool()> previewRunning;bool auditionActive=false;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate,audition,stopButton;juce::ToggleButton reduced;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
 };
 } // namespace liberty::muses

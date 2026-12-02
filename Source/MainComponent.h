@@ -103,6 +103,7 @@ public:
         if (track < 0 || track >= dynamicMidiTrackCount || (size_t)(track - 1) >= additionalMidiEngines.size()) return nullptr;
         return additionalMidiEngines[(size_t)(track - 1)].get();
     }
+    juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }
     int getTimeSignatureNumerator() const noexcept { return timeSignatureNumerator; }
     int getTimeSignatureDenominator() const noexcept { return timeSignatureDenominator; }

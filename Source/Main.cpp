@@ -239,7 +239,7 @@ public:
                         snapshot.playing=editor->isAudioPlaying();
                     }
                     return snapshot;
-                },[]{return LibertyMotion::animationsEnabled();});
+                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager());
             }
             musesWindow->setVisible(true);
             musesWindow->toFront(true);

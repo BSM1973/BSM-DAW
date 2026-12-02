@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesPanel.h"
+#include "LibertyMusesPreviewRender.h"
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -10,6 +11,8 @@ namespace liberty::muses {
 inline bool runNativePanelSmoke()
 {
     Panel panel;
+    int renderedPreviews=0,stoppedPreviews=0;bool running=false;float lastPeak=0.f;
+    panel.setPreviewCallbacks([&](const Groove& groove,double bpm){auto pcm=renderPulsePreview(groove,bpm);lastPeak=0.f;for(auto x:pcm){if(!std::isfinite(x))return false;lastPeak=std::max(lastPeak,std::abs(x));}if(pcm.size()!=352800||lastPeak<.01f||lastPeak>.70001f||pcm.back()!=0.f)return false;++renderedPreviews;running=true;return true;},[&]{++stoppedPreviews;running=false;},[&]{return running;});
     panel.setAnimationPreference([] { return false; });
     auto fail=[](const char* reason){std::fprintf(stderr,"MUSES UI: %s\n",reason);return false;};
     auto button=[&](const juce::String& name)->juce::Button* {
@@ -64,7 +67,7 @@ inline bool runNativePanelSmoke()
         panel.setSize(size[0],size[1]);
         for(auto id:identities){
             if(!click(juce::String::fromUTF8(id.name.data(),int(id.name.size()))))return fail("assistant selection");
-            if(!checkLayout(id.id==Muse::Pulse?13:6))return fail("visible controls overlap or escape panel");
+            if(!checkLayout(id.id==Muse::Pulse?15:6))return fail("visible controls overlap or escape panel");
             ++layouts;
             if(id.id==Muse::Pulse){
                 for(int v=1;v<=3;++v){
@@ -76,6 +79,8 @@ inline bool runNativePanelSmoke()
                     auto* groove=panel.getCurrentProposal();
                     if(!groove||groove->notes.empty())return fail("no actual MIDI proposal");
                     ++proposals;
+                    if(!click(juce::String::fromUTF8("Écouter"))||!running)return fail("preview PCM or callback");
+                    if(!click(juce::String::fromUTF8("Arrêter"))||running)return fail("preview stop");
                 }
             }else if(panel.getCurrentProposal())return fail("PULSE proposal exposed by other assistant");
             for(float scale:scales){
@@ -109,6 +114,7 @@ inline bool runNativePanelSmoke()
     const auto cpuEnd=std::clock();
     const double cpuMs=cpuStart!=std::clock_t(-1)&&cpuEnd!=std::clock_t(-1)?1000.*double(cpuEnd-cpuStart)/CLOCKS_PER_SEC:-1.;
     std::printf("MUSES UI: %d layouts, %d rendered frames, %d PULSE proposals; elapsed_ms=%.3f process_cpu_ms=%.3f max_image_buffer_estimate_bytes=%zu\n",layouts,frames,proposals,ms,cpuMs,peakImageBytes);
-    return layouts==16&&frames==45&&proposals==9;
+    std::printf("MUSES PCM: %d rendered previews, %d stops, last peak=%.4f\n",renderedPreviews,stoppedPreviews,lastPeak);
+    return layouts==16&&frames==45&&proposals==9&&renderedPreviews==9&&stoppedPreviews==9;
 }
 }
