@@ -239,7 +239,7 @@ public:
                         snapshot.playing=editor->isAudioPlaying();
                     }
                     return snapshot;
-                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager());
+                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager(),[host]{if(auto* editor=host.getComponent())return editor->getMusesSelectedKit();return std::shared_ptr<LibertyDrumSampler>{};});
             }
             musesWindow->setVisible(true);
             musesWindow->toFront(true);

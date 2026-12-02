@@ -103,6 +103,10 @@ public:
         if (track < 0 || track >= dynamicMidiTrackCount || (size_t)(track - 1) >= additionalMidiEngines.size()) return nullptr;
         return additionalMidiEngines[(size_t)(track - 1)].get();
     }
+    std::shared_ptr<LibertyDrumSampler> getMusesSelectedKit() const noexcept {
+        const int lane=getSelectedPianoInstrumentLane();
+        return lane>=0&&lane<getInstrumentTrackCount()?audioEngine.getDrumSamplerForTrack(lane):nullptr;
+    }
     juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }
     int getTimeSignatureNumerator() const noexcept { return timeSignatureNumerator; }

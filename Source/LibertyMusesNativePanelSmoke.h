@@ -1,6 +1,7 @@
 #pragma once
 #include "LibertyMusesPanel.h"
 #include "LibertyMusesPreviewRender.h"
+#include "LibertyMusesNativeKitRender.h"
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -115,6 +116,31 @@ inline bool runNativePanelSmoke()
     const double cpuMs=cpuStart!=std::clock_t(-1)&&cpuEnd!=std::clock_t(-1)?1000.*double(cpuEnd-cpuStart)/CLOCKS_PER_SEC:-1.;
     std::printf("MUSES UI: %d layouts, %d rendered frames, %d PULSE proposals; elapsed_ms=%.3f process_cpu_ms=%.3f max_image_buffer_estimate_bytes=%zu\n",layouts,frames,proposals,ms,cpuMs,peakImageBytes);
     std::printf("MUSES PCM: %d rendered previews, %d stops, last peak=%.4f\n",renderedPreviews,stoppedPreviews,lastPeak);
-    return layouts==16&&frames==45&&proposals==9&&renderedPreviews==9&&stoppedPreviews==9;
+    LibertyDrumSampler kit;
+    kit.prepare(previewRate);
+    if(!kit.loadFactoryKit(0))return fail("factory kit fixture");
+    kit.setPadPan(0,-.7f);kit.setPadGain(0,.8f);
+    auto before=kit.createKitXml()->toString();
+    int kitRenders=0;
+    for(int v=0;v<3;++v){
+        auto groove=generateGroove(Style::Rock,Variation(v),65,20,123);
+        auto pcm=renderProjectKitPreview(kit,groove,120.);
+        if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=352800||pcm.getMagnitude(0,pcm.getNumSamples())<=.001f||pcm.getMagnitude(0,pcm.getNumSamples())>.70001f)return fail("native kit PCM");
+        if(pcm.getSample(0,pcm.getNumSamples()-1)!=0.f||pcm.getSample(1,pcm.getNumSamples()-1)!=0.f)return fail("native kit fade");
+        ++kitRenders;
+    }
+    if(before!=kit.createKitXml()->toString())return fail("source kit mutated");
+    bool rejected=false;try{(void)renderProjectKitPreview(kit,generateGroove(Style::Afro,Variation::Essential,65,20,123),120.);}catch(const std::exception&){rejected=true;}
+    if(!rejected)return fail("unmapped GM 64");
+    panel.setKitPreviewCallbacks([&](const Groove& g,double bpm){auto pcm=renderProjectKitPreview(kit,g,bpm);running=pcm.getNumSamples()>0;return juce::String();},[&](float){},[]{return .5;});
+    panel.setSize(330,610);if(!click("PULSE")||!checkLayout(17))return fail("kit controls layout");
+    auto* toggle=dynamic_cast<juce::ToggleButton*>(button("Kit du projet"));
+    if(!toggle)return fail("kit source toggle");
+    toggle->setToggleState(true,juce::dontSendNotification);if(toggle->onClick)toggle->onClick();
+    style->setSelectedId(2,juce::dontSendNotification);style->onChange();
+    if(!click(juce::String::fromUTF8("Générer le groove MIDI"))||!click(juce::String::fromUTF8("Écouter"))||!running)return fail("kit audition action");
+    if(!click(juce::String::fromUTF8("Arrêter"))||running)return fail("kit stop action");
+    std::printf("MUSES KIT: %d independent stereo renders, source state preserved, unmapped GM 64 rejected\n",kitRenders);
+    return layouts==16&&frames==45&&proposals==9&&renderedPreviews==9&&stoppedPreviews==10&&kitRenders==3;
 }
 }
