@@ -316,3 +316,7 @@ foreach(t LibertyMusesFoundationSmoke LibertyMusesSessionSmoke LibertyMusesTrans
  endif()
  add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+# MUSES: actual JUCE panel render and control qualification in the native executable.
+add_test(NAME LibertyMusesNativePanelSmoke COMMAND BSM_DAW --muses-native-panel-test)
+set_tests_properties(LibertyMusesNativePanelSmoke PROPERTIES TIMEOUT 60)

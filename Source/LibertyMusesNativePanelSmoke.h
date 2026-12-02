@@ -1,0 +1,114 @@
+#pragma once
+#include "LibertyMusesPanel.h"
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <array>
+namespace liberty::muses {
+// Offscreen qualification of the actual JUCE panel, not a surrogate model.
+// Invoked on the message thread before audio or project initialization.
+inline bool runNativePanelSmoke()
+{
+    Panel panel;
+    panel.setAnimationPreference([] { return false; });
+    auto fail=[](const char* reason){std::fprintf(stderr,"MUSES UI: %s\n",reason);return false;};
+    auto button=[&](const juce::String& name)->juce::Button* {
+        for(int i=0;i<panel.getNumChildComponents();++i)
+            if(auto* b=dynamic_cast<juce::Button*>(panel.getChildComponent(i)))
+                if(b->getButtonText()==name)return b;
+        return nullptr;
+    };
+    auto click=[&](const juce::String& name){
+        auto* b=button(name);
+        if(!b||!b->isVisible()||!b->isEnabled()||!b->onClick)return false;
+        b->onClick();
+        return true;
+    };
+    auto checkLayout=[&](int expected){
+        int visible=0;
+        for(int i=0;i<panel.getNumChildComponents();++i){
+            auto* a=panel.getChildComponent(i);
+            if(!a->isVisible())continue;
+            ++visible;
+            const auto ar=a->getBounds();
+            if(ar.isEmpty()||!panel.getLocalBounds().contains(ar))return false;
+            for(int j=i+1;j<panel.getNumChildComponents();++j){
+                auto* d=panel.getChildComponent(j);
+                if(d->isVisible()&&ar.intersects(d->getBounds()))return false;
+            }
+        }
+        return visible==expected;
+    };
+    juce::ComboBox* style=nullptr;
+    juce::ComboBox* variant=nullptr;
+    int sliders=0;
+    for(int i=0;i<panel.getNumChildComponents();++i){
+        auto* child=panel.getChildComponent(i);
+        if(auto* combo=dynamic_cast<juce::ComboBox*>(child)){
+            if(combo->getNumItems()==8)style=combo;
+            else if(combo->getNumItems()==3)variant=combo;
+        }
+        if(auto* slider=dynamic_cast<juce::Slider*>(child)){
+            if(slider->getMinimum()!=0||slider->getMaximum()!=100)return fail("slider range");
+            ++sliders;
+        }
+    }
+    if(!style||!variant||sliders!=2)return fail("PULSE control inventory");
+    constexpr std::array<std::array<int,2>,3> sizes{{{{330,565}},{{440,600}},{{640,820}}}};
+    constexpr std::array<float,3> scales{{.75f,1.f,1.25f}};
+    const auto start=std::chrono::steady_clock::now();
+    const auto cpuStart=std::clock();
+    int frames=0, layouts=0, proposals=0;
+    std::size_t peakImageBytes=0;
+    for(auto size:sizes){
+        panel.setSize(size[0],size[1]);
+        for(auto id:identities){
+            if(!click(juce::String::fromUTF8(id.name.data(),int(id.name.size()))))return fail("assistant selection");
+            if(!checkLayout(id.id==Muse::Pulse?13:6))return fail("visible controls overlap or escape panel");
+            ++layouts;
+            if(id.id==Muse::Pulse){
+                for(int v=1;v<=3;++v){
+                    variant->setSelectedId(v,juce::dontSendNotification);
+                    if(!variant->onChange)return fail("missing variation callback");
+                    variant->onChange();
+                    if(panel.getCurrentProposal())return fail("stale PULSE proposal");
+                    if(!click(juce::String::fromUTF8("Générer le groove MIDI")))return fail("generate callback");
+                    auto* groove=panel.getCurrentProposal();
+                    if(!groove||groove->notes.empty())return fail("no actual MIDI proposal");
+                    ++proposals;
+                }
+            }else if(panel.getCurrentProposal())return fail("PULSE proposal exposed by other assistant");
+            for(float scale:scales){
+                auto image=panel.createComponentSnapshot(panel.getLocalBounds(),true,scale);
+                if(!image.isValid()||image.getWidth()<=0||image.getHeight()<=0)return fail("invalid rendered image");
+                const auto expectedWidth=juce::roundToInt(size[0]*scale);
+                const auto expectedHeight=juce::roundToInt(size[1]*scale);
+                if(std::abs(image.getWidth()-expectedWidth)>1||std::abs(image.getHeight()-expectedHeight)>1)return fail("snapshot scale");
+                const auto corner=image.getPixelAt(0,0);
+                if(corner.getAlpha()!=255||corner.getRed()!=0x10||corner.getGreen()!=0x18||corner.getBlue()!=0x21)return fail("OBSIDIAN background");
+                // Look for colored foreground within the avatar area.
+                int colored=0;
+                for(int y=int(88*scale);y<std::min(image.getHeight(),int(192*scale));y+=2)
+                    for(int x=std::max(0,int((size[0]/2-52)*scale));x<std::min(image.getWidth(),int((size[0]/2+52)*scale));x+=2){
+                        auto pixel=image.getPixelAt(x,y);
+                        const int hi=std::max({int(pixel.getRed()),int(pixel.getGreen()),int(pixel.getBlue())});
+                        const int lo=std::min({int(pixel.getRed()),int(pixel.getGreen()),int(pixel.getBlue())});
+                        if(hi>100&&hi-lo>25)++colored;
+                    }
+                if(colored<10)return fail("missing avatar foreground");
+                peakImageBytes=std::max(peakImageBytes,std::size_t(image.getWidth())*std::size_t(image.getHeight())*4);
+                ++frames;
+            }
+        }
+    }
+    panel.setSize(299,519);
+    if(!checkLayout(0))return fail("undersized fallback");
+    ++layouts;
+    panel.setWindowActive(false);
+    const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    const auto cpuEnd=std::clock();
+    const double cpuMs=cpuStart!=std::clock_t(-1)&&cpuEnd!=std::clock_t(-1)?1000.*double(cpuEnd-cpuStart)/CLOCKS_PER_SEC:-1.;
+    std::printf("MUSES UI: %d layouts, %d rendered frames, %d PULSE proposals; elapsed_ms=%.3f process_cpu_ms=%.3f max_image_buffer_estimate_bytes=%zu\n",layouts,frames,proposals,ms,cpuMs,peakImageBytes);
+    return layouts==16&&frames==45&&proposals==9;
+}
+}
