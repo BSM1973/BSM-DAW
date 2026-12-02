@@ -11,8 +11,10 @@ namespace liberty::muses {
 // Invoked on the message thread before audio or project initialization.
 inline bool runNativePanelSmoke()
 {
-    Panel panel;
+    // Callback state and kit must outlive the panel, including early-return failures.
     int renderedPreviews=0,stoppedPreviews=0;bool running=false;float lastPeak=0.f;
+    LibertyDrumSampler kit;
+    Panel panel;
     panel.setPreviewCallbacks([&](const Groove& groove,double bpm){auto pcm=renderPulsePreview(groove,bpm);lastPeak=0.f;for(auto x:pcm){if(!std::isfinite(x))return false;lastPeak=std::max(lastPeak,std::abs(x));}if(pcm.size()!=352800||lastPeak<.01f||lastPeak>.70001f||pcm.back()!=0.f)return false;++renderedPreviews;running=true;return true;},[&]{++stoppedPreviews;running=false;},[&]{return running;});
     panel.setAnimationPreference([] { return false; });
     auto fail=[](const char* reason){std::fprintf(stderr,"MUSES UI: %s\n",reason);return false;};
@@ -46,6 +48,7 @@ inline bool runNativePanelSmoke()
     juce::ComboBox* style=nullptr;
     juce::ComboBox* variant=nullptr;
     int sliders=0;
+    juce::Slider* previewLevel=nullptr;
     for(int i=0;i<panel.getNumChildComponents();++i){
         auto* child=panel.getChildComponent(i);
         if(auto* combo=dynamic_cast<juce::ComboBox*>(child)){
@@ -55,9 +58,13 @@ inline bool runNativePanelSmoke()
         if(auto* slider=dynamic_cast<juce::Slider*>(child)){
             if(slider->getMinimum()!=0||slider->getMaximum()!=100)return fail("slider range");
             ++sliders;
+            if(slider->getTooltip().startsWith(juce::String::fromUTF8("Niveau de préécoute"))){
+                if(previewLevel)return fail("duplicate preview level");
+                previewLevel=slider;
+            }
         }
     }
-    if(!style||!variant||sliders!=2)return fail("PULSE control inventory");
+    if(!style||!variant||sliders!=3||!previewLevel||previewLevel->isVisible()||previewLevel->getValue()!=100.)return fail("PULSE control inventory (energy, humanisation, preview level)");
     constexpr std::array<std::array<int,2>,3> sizes{{{{330,565}},{{440,600}},{{640,820}}}};
     constexpr std::array<float,3> scales{{.75f,1.f,1.25f}};
     const auto start=std::chrono::steady_clock::now();
@@ -116,7 +123,6 @@ inline bool runNativePanelSmoke()
     const double cpuMs=cpuStart!=std::clock_t(-1)&&cpuEnd!=std::clock_t(-1)?1000.*double(cpuEnd-cpuStart)/CLOCKS_PER_SEC:-1.;
     std::printf("MUSES UI: %d layouts, %d rendered frames, %d PULSE proposals; elapsed_ms=%.3f process_cpu_ms=%.3f max_image_buffer_estimate_bytes=%zu\n",layouts,frames,proposals,ms,cpuMs,peakImageBytes);
     std::printf("MUSES PCM: %d rendered previews, %d stops, last peak=%.4f\n",renderedPreviews,stoppedPreviews,lastPeak);
-    LibertyDrumSampler kit;
     kit.prepare(previewRate);
     if(!kit.loadFactoryKit(0))return fail("factory kit fixture");
     kit.setPadPan(0,-.7f);kit.setPadGain(0,.8f);
@@ -132,8 +138,13 @@ inline bool runNativePanelSmoke()
     if(before!=kit.createKitXml()->toString())return fail("source kit mutated");
     bool rejected=false;try{(void)renderProjectKitPreview(kit,generateGroove(Style::Afro,Variation::Essential,65,20,123),120.);}catch(const std::exception&){rejected=true;}
     if(!rejected)return fail("unmapped GM 64");
-    panel.setKitPreviewCallbacks([&](const Groove& g,double bpm){auto pcm=renderProjectKitPreview(kit,g,bpm);running=pcm.getNumSamples()>0;return juce::String();},[&](float){},[]{return .5;});
-    panel.setSize(330,610);if(!click("PULSE")||!checkLayout(17))return fail("kit controls layout");
+    float appliedGain=-1.f;
+    panel.setKitPreviewCallbacks([&](const Groove& g,double bpm){auto pcm=renderProjectKitPreview(kit,g,bpm);running=pcm.getNumSamples()>0;return juce::String();},[&](float gain){appliedGain=gain;},[]{return .5;});
+    panel.setSize(330,610);if(!click("PULSE")||!checkLayout(17)||!previewLevel->isVisible()||!previewLevel->onValueChange)return fail("kit controls layout");
+    for(int value:{0,50,100}){
+        previewLevel->setValue(value,juce::dontSendNotification);previewLevel->onValueChange();
+        if(std::abs(appliedGain-float(value)*.0035f)>1.e-6f)return fail("preview level callback");
+    }
     auto* toggle=dynamic_cast<juce::ToggleButton*>(button("Kit du projet"));
     if(!toggle)return fail("kit source toggle");
     toggle->setToggleState(true,juce::dontSendNotification);if(toggle->onClick)toggle->onClick();
