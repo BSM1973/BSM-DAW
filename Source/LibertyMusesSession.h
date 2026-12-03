@@ -20,7 +20,7 @@ inline Motion characterMotion(Activity state, TransportSnapshot transport, doubl
     const double blink=blinkPhase<0.13?std::sin(3.141592653589793*blinkPhase/0.13):0.0;
     const bool active=state==Activity::Producing||state==Activity::Listening||transport.playing;
     return {beat,active?0.25+0.75*pulse:0.25+0.15*(1.0+std::sin(std::fmod(t,3.141592653589793)*2.0)),blink,
-        state==Activity::Speaking?0.5+0.5*std::sin(std::fmod(t,6.283185307179586/17.0)*17.0):0.0};
+        0.0}; // Voice motion is supplied only by actual playback telemetry.
 }
 class Session {
 public:

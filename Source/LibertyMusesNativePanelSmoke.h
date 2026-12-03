@@ -200,6 +200,39 @@ inline bool runNativePanelSmoke()
         ++gridChecks;++gridRejected;
     }
     std::printf("MUSES STEP SEQ: %d lossless projections, %d rejected off-grid imports, %d total\\n",gridAccepted,gridRejected,gridChecks);
+    // Real JUCE snapshots, all 5 identities and 5 non-voice states.
+    // Reduced motion is deterministic: the static expression remains visible.
+    panel.setSize(440,650);
+    int expressiveFrames=0;
+    std::size_t expressionImageBytes=0;
+    const auto expressionStart=std::chrono::steady_clock::now();
+    const auto expressionCpu=std::clock();
+    for(auto id:identities){
+        if(!click(juce::String::fromUTF8(id.name.data(),int(id.name.size()))))return fail("expression selection");
+        for(float scale:scales){
+            panel.setActivity(Activity::Idle);
+            auto idle=panel.createComponentSnapshot(panel.getLocalBounds(),true,scale);
+            if(!idle.isValid())return fail("idle face snapshot");
+            ++expressiveFrames;
+            for(auto activity:{Activity::Listening,Activity::Thinking,Activity::Producing,Activity::Satisfied}){
+                panel.setActivity(activity);
+                auto image=panel.createComponentSnapshot(panel.getLocalBounds(),true,scale);
+                if(!image.isValid())return fail("expressive face snapshot");
+                int changed=0;
+                for(int y=int(123*scale);y<int(158*scale);++y)
+                    for(int x=int(196*scale);x<int(244*scale);++x)
+                        if(image.getPixelAt(x,y)!=idle.getPixelAt(x,y))++changed;
+                if(changed==0)return fail("static expression identical to idle");
+                expressionImageBytes=std::max(expressionImageBytes,std::size_t(image.getWidth())*std::size_t(image.getHeight())*4);
+                ++expressiveFrames;
+            }
+        }
+        panel.setActivity(Activity::Idle);
+    }
+    const double expressionMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-expressionStart).count();
+    const double expressionCpuMs=1000.*double(std::clock()-expressionCpu)/CLOCKS_PER_SEC;
+    std::printf("MUSES EXPRESSIVE: %d native frames, elapsed_ms=%.3f process_cpu_ms=%.3f max_single_image_bytes=%zu\\n",expressiveFrames,expressionMs,expressionCpuMs,expressionImageBytes);
+    if(expressiveFrames!=75)return fail("expressive frame inventory");
     PreviewWorker worker;
     auto wait=[&]()->std::optional<PreviewWorker::Result>{
         const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(15);
