@@ -3,6 +3,7 @@
 #include "LibertyMusesPreviewRender.h"
 #include "LibertyMusesNativeKitRender.h"
 #include "LibertyMusesPreviewWorker.h"
+#include "LibertyMusesStepGridBridge.h"
 #include <thread>
 #include <chrono>
 #include <cstdio>
@@ -177,6 +178,27 @@ inline bool runNativePanelSmoke()
     if(!click("LUMA")||insertion->isVisible()||!checkLayout(6))return fail("insertion visible outside PULSE");
     std::printf("MUSES KIT: %d independent stereo renders, source state preserved, unmapped GM 64 rejected\n",kitRenders);
     std::printf("MUSES INTERACTIVE ARRANGER: explicit request and snapshot, no automatic insertion, 18 control layout passed\n");
+    // Qualify actual native lossless Step Sequencer projection at 64 steps.
+    int gridChecks=0,gridAccepted=0,gridRejected=0;
+    for(int s=0;s<7;++s)for(int v=0;v<3;++v)for(int seed=1;seed<=8;++seed){
+        const auto straight=generateGroove(Style(s),Variation(v),65,0,static_cast<std::uint32_t>(seed));
+        const auto plan=prepareProjectKitGroove(kit,straight,120.);
+        LibertyPolyphonicGrid projected;
+        if(!plan||!projectMusesStepGrid(plan,240,projected)||projected.stepCount!=64||projected.cycleTicks()!=15360)return fail("straight PULSE grid round trip");
+        ++gridChecks;++gridAccepted;
+        auto shifted=straight;shifted.notes.front().tick+=1;
+        const auto altered=prepareProjectKitGroove(kit,shifted,120.);
+        const auto beforeGrid=projected.render();
+        if(!altered||projectMusesStepGrid(altered,240,projected))return fail("lossy grid import accepted");
+        const auto afterGrid=projected.render();
+        if(afterGrid.size()!=beforeGrid.size())return fail("rejected grid changed");
+        for(size_t i=0;i<beforeGrid.size();++i){
+            const auto& a=beforeGrid[i];const auto& z=afterGrid[i];
+            if(a.startTick!=z.startTick||a.lengthTicks!=z.lengthTicks||a.pitch!=z.pitch||a.velocity!=z.velocity||a.channel!=z.channel)return fail("rejected grid changed notes");
+        }
+        ++gridChecks;++gridRejected;
+    }
+    std::printf("MUSES STEP SEQ: %d lossless projections, %d rejected off-grid imports, %d total\\n",gridAccepted,gridRejected,gridChecks);
     PreviewWorker worker;
     auto wait=[&]()->std::optional<PreviewWorker::Result>{
         const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(15);
@@ -187,8 +209,9 @@ inline bool runNativePanelSmoke()
         return {};
     };
     const auto groove=generateGroove(Style::Rock,Variation::Essential,65,20,123);
-    worker.request(groove,120.);
-    worker.request(groove,90.);
+    // Rapid replacement of requests; only the last generation can publish.
+    for(int i=0;i<120;++i)
+        worker.request(generateGroove(Style::Rock,Variation(i%3),65,20,123),60.+i%120);
     worker.request(groove,180.);
     auto newest=wait();
     if(!newest||!newest->audio||newest->audio->getNumSamples()!=235200||newest->error.isNotEmpty())return fail("latest background render");

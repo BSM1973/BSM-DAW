@@ -18,6 +18,7 @@
 #include "LibertyMotionAnimator.h"
 #include "LibertyMusesWindow.h"
 #include "LibertyMusesNativePanelSmoke.h"
+#include "LibertyMusesStepGridBridge.h"
 bool runLibertyMusesArrangementTransactionSmoke();
 bool runLibertyPolyGridProjectRoundTripSmoke();
 #include "MidiEditor.h"
@@ -195,13 +196,19 @@ static void requestMusesArrangementInsertion(juce::Component::SafePointer<MainCo
             const int logical=target->getAudioTrackCount()+target->getMidiTrackCount()+lane;
             const auto name=target->getTrackDisplayName(logical);
             const auto kitState=kit->createKitXml()->toString();
+            LibertyPolyphonicGrid projected;
+            const auto* pattern=target->getInstrumentStepSequencer(lane);
+            const bool gridReady=pattern&&liberty::muses::projectMusesStepGrid(plan,pattern->polyGrid.stepTicks,projected);
+            const auto gridInfo=gridReady
+                ?juce::String::fromUTF8("\nSTEP SEQ : import sans perte possible depuis le Piano Roll.")
+                :juce::String::fromUTF8("\nSTEP SEQ : grille actuelle incompatible, aucune quantification automatique.");
             const auto message=juce::String::fromUTF8("Insérer cette proposition de 4 mesures dans la piste :\n")+name
                 +juce::String::fromUTF8("\nPosition : ")+juce::String(start,3)+" s"
                 +juce::String::fromUTF8("\nTempo : ")+juce::String(bpm,2)+" BPM"
                 +juce::String::fromUTF8("\nNotes MIDI : ")+juce::String(int(plan.notes.size()))
-                +juce::String::fromUTF8("\n\nUne seule opération, annulable dans l’ARRANGER.");
+                +gridInfo+juce::String::fromUTF8("\n\nInsérer et ouvrir le Piano Roll ? Une seule opération d’arrangement, annulable.");
             juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"PULSE — ARRANGER",message,
-                juce::String::fromUTF8("Insérer"),"Annuler",source.getComponent(),
+                juce::String::fromUTF8("Insérer + Piano Roll"),"Annuler",source.getComponent(),
                 juce::ModalCallbackFunction::create([host,source,groove,kit,kitState,lane,start,bpm,name,notify](int result){
                     auto* current=host.getComponent();
                     if(result!=1||!current||!source||!source->isShowing())return;
@@ -213,7 +220,9 @@ static void requestMusesArrangementInsertion(juce::Component::SafePointer<MainCo
                     if(!commitLibertyConfirmedMusesGroove(*current,groove,lane,start,true)){
                         notify(juce::String::fromUTF8("Insertion refusée : piste verrouillée, lecture active, chevauchement ou état incompatible."));return;
                     }
-                    notify(juce::String::fromUTF8("Clip PULSE inséré. Annulation disponible dans l’ARRANGER."));
+                    openLibertyMidiEditorInDock(*current);
+                    current->repaint();
+                    notify(juce::String::fromUTF8("Clip PULSE inséré dans l’ARRANGER. Piano Roll ouvert. Le pattern STEP SEQ reste inchangé."));
                 }));
         });
 }
