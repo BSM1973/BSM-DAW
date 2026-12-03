@@ -70,6 +70,23 @@ inline bool runDialogueSmoke(){
         for(int j=i+1;j<workshop.getNumChildComponents();++j){auto* b=workshop.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("phrase workshop overlap");}
     }
     std::printf("MUSES COLLABORATION: native workshop, MIDI export and round trip passed\n");
+    std::atomic<bool> previewCancel{false};
+    int previewChecks=0;
+    for(int kind=0;kind<3;++kind)for(double bpm:{90.,120.,180.}){
+        auto score=generatePhrase({2,true,PhraseKind(kind),1,65});
+        auto audio=renderPhrasePreview(score,bpm,previewCancel);
+        if(!audio||audio->getNumChannels()!=2||audio->getNumSamples()!=int(std::lround(44100.*960./bpm)))return fail("phrase preview length");
+        const auto peak=audio->getMagnitude(0,audio->getNumSamples());
+        if(!std::isfinite(peak)||peak<=0.f||peak>.70001f)return fail("phrase preview peak");
+        if(audio->getSample(0,0)!=0.f||audio->getSample(0,audio->getNumSamples()-1)!=0.f)return fail("phrase preview edges");
+        for(int i=0;i<audio->getNumSamples();i+=97)if(audio->getSample(0,i)!=audio->getSample(1,i))return fail("phrase preview stereo");
+        ++previewChecks;
+    }
+    previewCancel.store(true);
+    if(renderPhrasePreview(phrase,120.,previewCancel))return fail("phrase preview cancellation");
+    previewCancel.store(false);
+    if(renderPhrasePreview(phrase,0.,previewCancel)||renderPhrasePreview(Phrase{},120.,previewCancel))return fail("phrase preview invalid input");
+    std::printf("MUSES PHRASE PREVIEW: %d PCM renders, length, peak, stereo, cancellation and invalid inputs passed; physical output not tested\n",previewChecks);
     // Real sample blocks drive acoustic shapes. These are test signals,
     // not phoneme ground truth or a physical playback test.
     juce::AudioBuffer<float> pcm(2,960);

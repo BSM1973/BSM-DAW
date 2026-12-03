@@ -43,7 +43,7 @@ private:
         setVisible(false);
         if(!conversation)conversation=std::make_unique<DialogueWindow>(voice,
             [this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent())){auto ctx=p->dialogueContext(bool(selectedKit&&selectedKit()));if(projectFacts)ctx.project=projectFacts();return ctx;}return DialogueContext{};},
-            safeToListen,[this]{setVisible(true);toFront(true);},[this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent()))return p->dialogueReducedMotion();return true;});
+            safeToListen,[this]{setVisible(true);toFront(true);},[this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent()))return p->dialogueReducedMotion();return true;},&audioDevice);
         conversation->configure(ctx.muse,speed,question);
         conversation->setVisible(true);conversation->toFront(true);
     }

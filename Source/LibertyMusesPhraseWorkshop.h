@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesPhrase.h"
+#include "LibertyMusesPhrasePreview.h"
 #include "LibertyMusesDialogue.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -17,23 +18,28 @@ inline bool writeMusesPhraseMidi(const Phrase& phrase,double bpm,juce::OutputStr
     track.updateMatchedPairs();juce::MidiFile file;file.setTicksPerQuarterNote(Phrase::ppq);file.addTrack(track);
     return file.writeTo(out,0);
 }
-class PhraseWorkshop final:public juce::Component{
+class PhraseWorkshop final:public juce::Component,private juce::Timer{
 public:
-    explicit PhraseWorkshop(DialogueContext ctx):context(std::move(ctx)){
+    explicit PhraseWorkshop(DialogueContext ctx,juce::AudioDeviceManager* device=nullptr,std::function<bool()> safe={}):context(std::move(ctx)),safeToPreview(std::move(safe)){
+        if(device)preview=std::make_unique<PhrasePreview>(*device);
         setOpaque(true);
         const juce::StringArray roots{"Do","Do#","Ré","Ré#","Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"};
         for(int i=0;i<roots.size();++i)root.addItem(roots[i],i+1);
         mode.addItem("Majeur",1);mode.addItem("Mineur naturel",2);
         kind.addItem(utf8("Mélodie"),1);kind.addItem("Accords",2);kind.addItem("Basse",3);
         for(int i=0;i<3;++i)variant.addItem(juce::String("Variante ")+juce::String(i+1),i+1);
-        for(auto* box:{&root,&mode,&kind,&variant}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);box->onChange=[this]{phrase={};refresh();repaint();};}
-        generate.setButtonText(utf8("Générer la proposition"));save.setButtonText("Exporter MIDI");
+        for(auto* box:{&root,&mode,&kind,&variant}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);box->onChange=[this]{stopPreview();phrase={};refresh();repaint();};}
+        generate.setButtonText(utf8("Générer"));save.setButtonText("Exporter MIDI");
         addAndMakeVisible(generate);addAndMakeVisible(save);addAndMakeVisible(status);
         status.setColour(juce::Label::textColourId,juce::Colour(0xffd5e8f4));
         generate.onClick=[this]{generateNow();};save.onClick=[this]{exportMidi();};
-        refresh();
+        listen.setButtonText(utf8("Écouter"));halt.setButtonText("Stop");addAndMakeVisible(listen);addAndMakeVisible(halt);
+        listen.onClick=[this]{if(!preview||!safeToPreview||!safeToPreview()||!validPhrase(phrase))return;playing=preview->play(phrase,context.bpm);refresh();if(!playing)status.setText(utf8("Préécoute indisponible."),juce::dontSendNotification);};
+        halt.onClick=[this]{stopPreview();refresh();};startTimerHz(20);refresh();
     }
+    ~PhraseWorkshop()override{stopTimer();stopPreview();}
     void generateNow(){
+        stopPreview();
         if(!compatible())return;
         phrase=generatePhrase({root.getSelectedId()-1,mode.getSelectedId()==2,PhraseKind(kind.getSelectedId()-1),variant.getSelectedId()-1,65});
         refresh();repaint();
@@ -61,13 +67,17 @@ public:
         auto a=getLocalBounds().reduced(12);a.removeFromTop(68);
         auto top=a.removeFromTop(28);const int half=(top.getWidth()-6)/2;root.setBounds(top.removeFromLeft(half));top.removeFromLeft(6);mode.setBounds(top);
         a.removeFromTop(6);auto second=a.removeFromTop(28);kind.setBounds(second.removeFromLeft(half));second.removeFromLeft(6);variant.setBounds(second);
-        auto bottom=a.removeFromBottom(30);generate.setBounds(bottom.removeFromLeft(half));bottom.removeFromLeft(6);save.setBounds(bottom);
+        auto bottom=a.removeFromBottom(30);const int quarter=(bottom.getWidth()-18)/4;
+        generate.setBounds(bottom.removeFromLeft(quarter));bottom.removeFromLeft(6);listen.setBounds(bottom.removeFromLeft(quarter));bottom.removeFromLeft(6);halt.setBounds(bottom.removeFromLeft(quarter));bottom.removeFromLeft(6);save.setBounds(bottom);
         status.setBounds(12,getHeight()-74,getWidth()-24,24);
     }
 private:
+    void stopPreview(){if(preview)preview->stop();playing=false;}
+    void timerCallback()override{const bool was=playing;if(!isShowing()||!safeToPreview||!safeToPreview())stopPreview();else if(preview)playing=preview->poll();if(was!=playing)refresh();}
     bool compatible()const{return context.project.available&&context.project.numerator==4&&context.project.denominator==4&&std::isfinite(context.bpm)&&context.bpm>=20.&&context.bpm<=400.;}
     void refresh(){
         generate.setEnabled(compatible());save.setEnabled(compatible()&&validPhrase(phrase));
+        listen.setEnabled(bool(preview)&&safeToPreview&&safeToPreview()&&validPhrase(phrase)&&!playing);halt.setEnabled(playing);
         status.setText(!compatible()?utf8("Projet 4/4 et tempo valide requis."):validPhrase(phrase)?juce::String(int(phrase.notes.size()))+utf8(" notes · ")+juce::String(context.bpm,2)+" BPM":utf8("Choisissez une tonalité et générez une proposition."),juce::dontSendNotification);
     }
     void exportMidi(){
@@ -85,6 +95,6 @@ private:
         });
     }
     DialogueContext context;Phrase phrase;
-    juce::ComboBox root,mode,kind,variant;juce::TextButton generate,save;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
+    juce::ComboBox root,mode,kind,variant;juce::TextButton generate,save,listen,halt;std::unique_ptr<PhrasePreview> preview;std::function<bool()> safeToPreview;bool playing=false;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
 };
 }
