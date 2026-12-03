@@ -21,6 +21,38 @@ inline bool runDialogueSmoke(){
     for(const auto& bad:juce::StringArray{"{}","not json","{\"choices\":[{\"message\":{\"content\":null}}]}","{\"choices\":[{\"message\":{\"content\":\" \"}}]}"})
         if(parseDialogueResponse(bad).error.isEmpty())return fail("invalid model response");
     std::atomic<bool> cancelled{true};if(!askLocalModel(body,cancelled).cancelled)return fail("cancel before request");
+    struct TestNote{std::int64_t startTick,lengthTicks;int pitch,velocity;bool muted;int probability;};
+    const std::vector<TestNote> notes{{0,240,60,100,false,100},{0,240,64,100,false,100},{0,240,67,100,false,100},{241,120,62,80,false,100},{480,120,61,80,true,100}};
+    const auto facts=analyzeMusesClip(notes,960,false);
+    if(!facts.available||facts.notes!=4||facts.offGrid!=1||facts.simultaneous!=2||facts.density!=4.||facts.pitchClasses[0]!=1||facts.pitchClasses[4]!=1||facts.pitchClasses[7]!=1)return fail("active clip facts");
+    const auto drums=analyzeMusesClip(notes,960,true);
+    if(!drums.available||!drums.percussion||std::any_of(drums.pitchClasses.begin(),drums.pitchClasses.end(),[](int n){return n!=0;}))return fail("percussion harmonic exclusion");
+    if(analyzeMusesClip(notes,0,false).available)return fail("invalid clip");
+    ctx.project={true,2,3,4,7,8,3,1,facts};
+    const auto enriched=dialogueRequest(ctx,{},utf8("Analyse musicale"));
+    if(!enriched.contains("7/8")||!enriched.contains("2/3/4")||!enriched.contains("4.00")||!enriched.contains("1/16"))return fail("project context serialization");
+    int routes=0;
+    for(auto lead:identities)for(const auto& query:juce::StringArray{"rythme batterie","accord harmonie","arrangement refrain","synth filtre","apprendre","inconnu"}){
+        auto plan=planTeam(lead.id,query);
+        if(plan.size<2||plan.size>3||plan.members[0]!=lead.id)return fail("team routing");
+        for(int i=0;i<plan.size;++i)for(int j=i+1;j<plan.size;++j)if(plan.members[size_t(i)]==plan.members[size_t(j)])return fail("duplicate speaker");
+        ++routes;
+    }
+    std::atomic<bool> teamCancel{false};int calls=0;
+    const auto plan=planTeam(Muse::Luma,utf8("rythme et harmonie"));
+    auto team=runTeam(ctx,plan,{},utf8("rythme et harmonie"),teamCancel,[&](const juce::String& body,const std::atomic<bool>&){
+        ++calls;if(calls>1&&!body.contains("Conseil test"))return DialogueResult{{},"missing preceding reply",false};
+        return DialogueResult{utf8("Conseil test ")+juce::String(calls),{},false};
+    });
+    if(team.turns.size()!=3||calls!=3||team.error.isNotEmpty())return fail("sequential team dialogue");
+    TeamSpeechQueue queue;queue.assign(team.turns);
+    for(const auto& turn:team.turns){const auto next=queue.next();if(!next||next->speaker!=turn.speaker||next->answer!=turn.answer)return fail("speech order");}
+    if(!queue.empty()||queue.next())return fail("speech queue bound");
+    queue.assign(team.turns);queue.clear();if(queue.next())return fail("cancel speech queue");
+    calls=0;teamCancel.store(false);
+    const auto cancelledTeam=runTeam(ctx,plan,{},"test",teamCancel,[&](const juce::String&,const std::atomic<bool>&){++calls;teamCancel.store(true);return DialogueResult{"ignored",{},false};});
+    if(!cancelledTeam.cancelled||!cancelledTeam.turns.empty()||calls!=1)return fail("cancel team inference");
+    std::printf("MUSES TEAM: %d routes, serial model calls, shared context, playback queue and cancellation; project MIDI pitch/rhythm facts passed (mock inference only)\n",routes);
     // Real sample blocks drive acoustic shapes. These are test signals,
     // not phoneme ground truth or a physical playback test.
     juce::AudioBuffer<float> pcm(2,960);
@@ -55,6 +87,19 @@ inline bool runDialogueSmoke(){
             for(int j=i+1;j<panel.getNumChildComponents();++j){auto* other=panel.getChildComponent(j);if(other->isVisible()&&child->getBounds().intersects(other->getBounds()))return fail("dialogue overlap");}
         }
         if(!panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid())return fail("native dialogue snapshot");
+    }
+    juce::ToggleButton* group=nullptr;
+    for(int i=0;i<panel.getNumChildComponents();++i)if(auto* b=dynamic_cast<juce::ToggleButton*>(panel.getChildComponent(i)))group=b;
+    if(!group)return fail("collective control");
+    group->setToggleState(true,juce::dontSendNotification);group->onClick();
+    for(auto size:std::array<std::array<int,2>,3>{{{{480,460}},{{560,540}},{{760,650}}}}){
+        panel.setSize(size[0],size[1]);
+        for(int i=0;i<panel.getNumChildComponents();++i){
+            auto* a=panel.getChildComponent(i);if(!a->isVisible())continue;
+            if(a->getBounds().isEmpty()||!panel.getLocalBounds().contains(a->getBounds()))return fail("collective geometry");
+            for(int j=i+1;j<panel.getNumChildComponents();++j){auto* b=panel.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("collective overlap");}
+        }
+        if(!panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid())return fail("collective snapshot");
     }
     int avatarFrames=0;
     std::size_t peakImageBytes=0;

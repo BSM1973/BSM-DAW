@@ -313,7 +313,23 @@ public:
                         snapshot.playing=editor->isAudioPlaying();
                     }
                     return snapshot;
-                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager(),[host]{if(auto* editor=host.getComponent())return editor->getMusesSelectedKit();return std::shared_ptr<LibertyDrumSampler>{};},[host](liberty::muses::Groove groove,juce::Component& anchor){requestMusesArrangementInsertion(host,std::move(groove),anchor);},[host]{if(auto* editor=host.getComponent())return editor->canMusesListen();return false;});
+                },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager(),[host]{if(auto* editor=host.getComponent())return editor->getMusesSelectedKit();return std::shared_ptr<LibertyDrumSampler>{};},[host](liberty::muses::Groove groove,juce::Component& anchor){requestMusesArrangementInsertion(host,std::move(groove),anchor);},[host]{if(auto* editor=host.getComponent())return editor->canMusesListen();return false;},[host]{
+                    liberty::muses::ProjectFacts facts;auto* editor=host.getComponent();if(!editor)return facts;
+                    facts.available=true;facts.audio=editor->getAudioTrackCount();facts.midi=editor->getMidiTrackCount();facts.instruments=editor->getInstrumentTrackCount();
+                    facts.numerator=editor->getTimeSignatureNumerator();facts.denominator=editor->getTimeSignatureDenominator();
+                    const int row=editor->getMusesSelectedLogicalTrack();
+                    if(row<0||row>=facts.audio+facts.midi+facts.instruments)return facts;
+                    if(row<facts.audio){facts.selectedKind=1;facts.selectedNumber=row+1;return facts;}
+                    const bool instrument=row>=facts.audio+facts.midi;const int lane=row-facts.audio-(instrument?facts.midi:0);
+                    facts.selectedKind=instrument?3:2;facts.selectedNumber=lane+1;
+                    std::vector<MidiEngine::NoteEvent> notes;std::int64_t ticks=0;
+                    if(snapshotLibertyActiveMusesNotes(*editor,instrument,lane,notes,ticks)){
+                        const bool percussion=instrument&&bool(editor->getMusesKitForLane(lane));
+                        // Treat MIDI channel 10 as percussion as well; do not infer harmony from mixed percussion.
+                        const bool drums=percussion||std::any_of(notes.begin(),notes.end(),[](const auto& n){return n.channel==10;});
+                        facts.clip=liberty::muses::analyzeMusesClip(notes,ticks,drums);
+                    }
+                    return facts;});
             }
             musesWindow->setVisible(true);
             musesWindow->toFront(true);

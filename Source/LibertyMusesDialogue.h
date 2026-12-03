@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesSpeechSynth.h"
+#include "LibertyMusesProjectFacts.h"
 #include <future>
 #include <chrono>
 namespace liberty::muses {
@@ -7,9 +8,10 @@ namespace liberty::muses {
 // output is text, never an action, shell command, or project mutation.
 struct DialogueContext{
     Muse muse=Muse::Luma;double bpm=120.;bool playing=false,kit=false;
-    int notes=0;juce::String style;
+    int notes=0;juce::String style;ProjectFacts project;
 };
 struct DialogueTurn{juce::String question,answer;};
+inline juce::String museName(Muse m){const auto& id=identities[std::min(size_t(m),identities.size()-1)];return juce::String::fromUTF8(id.name.data(),int(id.name.size()));}
 class DialogueHistory{
 public:
     const std::vector<DialogueTurn>& get(Muse m)const noexcept{return history[index(m)];}
@@ -38,6 +40,23 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
         +"; kit Drum Sampler sur la piste sélectionnée : "+juce::String(ctx.kit?"oui":"non")
         +"; notes de la proposition PULSE visible : "+juce::String(std::clamp(ctx.notes,0,512))
         +"; style PULSE : "+ctx.style.substring(0,40);
+    const auto& p=ctx.project;
+    if(p.available){
+        system+=utf8("; signature : ")+juce::String(p.numerator)+"/"+juce::String(p.denominator)
+            +utf8("; pistes audio/MIDI/instruments : ")+juce::String(p.audio)+"/"+juce::String(p.midi)+"/"+juce::String(p.instruments)
+            +utf8("; piste sélectionnée (type 1 audio, 2 MIDI, 3 instrument) : ")+juce::String(p.selectedKind)+" #"+juce::String(p.selectedNumber);
+        const auto& f=p.clip;
+        if(f.available){
+            system+=utf8("; clip MIDI actif seulement, notes jouables : ")+juce::String(f.notes)
+                +utf8("; notes hors grille 1/16 : ")+juce::String(f.offGrid)+utf8("; densité par noire : ")+juce::String(f.density,2)
+                +utf8("; notes supplémentaires aux mêmes instants : ")+juce::String(f.simultaneous);
+            if(!f.percussion){
+                system+=utf8("; histogramme des classes de hauteur C C# D D# E F F# G G# A A# B : ");
+                for(int n:f.pitchClasses)system+=juce::String(n)+" ";
+                system+=utf8("Ces données ne déterminent pas la tonalité ni les accords du morceau entier.");
+            }else system+=utf8("; percussion : aucune analyse harmonique.");
+        }else system+=utf8("; aucun clip MIDI actif analysable.");
+    }
     juce::Array<juce::var> messages;messages.add(dialogueMessage("system",system));
     const auto first=history.size()>8?history.size()-8:0;
     for(size_t i=first;i<history.size();++i){

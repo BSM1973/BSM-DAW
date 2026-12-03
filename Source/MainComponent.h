@@ -28,6 +28,7 @@ bool commitLibertySequencerInstrumentClip(MainComponent&, const std::vector<Midi
                                           int, double, double, bool revealEditor = true);
 namespace liberty::muses { struct Groove; }
 bool commitLibertyConfirmedMusesGroove(MainComponent&,const liberty::muses::Groove&,int lane,double start,bool confirmed);
+bool snapshotLibertyActiveMusesNotes(MainComponent&,bool instrument,int lane,std::vector<MidiEngine::NoteEvent>&,std::int64_t&);
 bool copyLibertyActiveMidiClipNotes(MainComponent&, bool instrument, int lane,
                                    std::vector<MidiEngine::NoteEvent>&, std::int64_t& lengthTicks);
 void syncLibertyMultiMidiPlayback(MainComponent&);
@@ -119,6 +120,7 @@ public:
         const auto tick=MidiEngine::secondsToTick(playheadSeconds,tempoBpm);
         return MidiEngine::tickToSeconds((tick/snap)*snap,tempoBpm);
     }
+    int getMusesSelectedLogicalTrack()const noexcept{return selectedTrack;}
     bool canMusesListen()const noexcept{return !isAudioPlaying()&&!audioEngine.isInputMonitoringEnabled()&&!audioEngine.isStepPreviewPlaying();}
     juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }

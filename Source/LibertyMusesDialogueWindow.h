@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesDialogue.h"
+#include "LibertyMusesTeam.h"
 #include "LibertyMusesVoiceEngine.h"
 #include "LibertyMusesAvatar.h"
 #include <ctime>
@@ -16,11 +17,13 @@ public:
         question.setMultiLine(true);question.setInputRestrictions(800);question.setTextToShowWhenEmpty(utf8("Votre question musicale…"),juce::Colour(0xff91a8b7));addAndMakeVisible(question);
         send.setButtonText("Dialoguer");cancel.setButtonText("Annuler");clear.setButtonText("Effacer la conversation");speak.setButtonText(utf8("Lire la réponse"));stop.setButtonText("Stop voix");
         for(auto* b:{&send,&cancel,&clear,&speak,&stop})addAndMakeVisible(*b);
+        collective.setButtonText(utf8("Discussion collective (3 MUSES max.)"));addAndMakeVisible(collective);
+        collective.onClick=[this]{cancelWork();lastAnswer.clear();renderHistory();resized();refresh();repaint();};
         status.setColour(juce::Label::textColourId,juce::Colour(0xffd5e8f4));addAndMakeVisible(status);
         send.onClick=[this]{submit();};cancel.onClick=[this]{cancelWork();setStatus(utf8("Demande annulée."));refresh();};
-        clear.onClick=[this]{cancelWork();history.clear(muse);lastAnswer.clear();renderHistory();refresh();};
-        speak.onClick=[this]{if(!lastAnswer.isEmpty()&&safeToSpeak&&safeToSpeak()){voice.start(muse,speed,lastAnswer);voiceStatus=voice.poll();refresh();}};
-        stop.onClick=[this]{voice.stop();voiceStatus={};refresh();repaint();};
+        clear.onClick=[this]{cancelWork();if(collective.getToggleState())shared.clear(Muse::Luma);else history.clear(muse);lastAnswer.clear();renderHistory();refresh();};
+        speak.onClick=[this]{if(!lastAnswer.isEmpty()&&safeToSpeak&&safeToSpeak()){voice.start(lastSpeaker,speed,lastAnswer);voiceStatus=voice.poll();refresh();}};
+        stop.onClick=[this]{speechQueue.clear();voice.stop();voiceStatus={};refresh();repaint();};
         question.onTextChange=[this]{refresh();};refresh();
     }
     ~DialoguePanel()override{deactivate();if(future.valid())future.wait();}
@@ -28,28 +31,31 @@ public:
         cancelWork();muse=selected;speed=std::clamp(newSpeed,70,130);lastActivity=Activity::Idle;
         displayed=facePose(muse,Activity::Idle,{},true);transitionFrom=displayed;transitionAt=juce::Time::getMillisecondCounterHiRes();
         question.setText(initial.substring(0,800),false);
+        collective.setToggleState(false,juce::dontSendNotification);lastSpeaker=muse;
         const auto& turns=history.get(muse);lastAnswer=turns.empty()?juce::String():turns.back().answer;
+        resized();
         renderHistory();setStatus(utf8("Moteur local : 127.0.0.1:8080"));refresh();repaint();
     }
     void activate(){startTimerHz(30);refresh();}
     void deactivate(){stopTimer();cancelWork();}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));
-        const auto& id=identities[std::min(size_t(muse),identities.size()-1)];
+        const auto visibleMuse=voiceStatus.playing||voiceStatus.preparing?voiceStatus.speaker:muse;
+        const auto& id=identities[std::min(size_t(visibleMuse),identities.size()-1)];
         const auto colour=juce::Colour(0xff000000u|id.colour);
         const auto now=juce::Time::getMillisecondCounterHiRes();
         const bool reduced=reducedMotion&&reducedMotion();
-        const bool speaking=voiceStatus.playing&&voiceStatus.speaker==muse;
+        const bool speaking=voiceStatus.playing&&voiceStatus.speaker==visibleMuse;
         const bool thinking=(future.valid()&&flag&&!flag->load())||voiceStatus.preparing;
         const auto activity=speaking?Activity::Speaking:thinking?Activity::Thinking:
             lastAnswer.isNotEmpty()?Activity::Satisfied:Activity::Idle;
         const auto motion=characterMotion(activity,{},(now-avatarStart)/1000.,reduced);
-        SpeechFrame speech{muse,speaking,voiceStatus.envelope,0.};
-        const auto target=facePose(muse,activity,motion,reduced,speech);
+        SpeechFrame speech{visibleMuse,speaking,voiceStatus.envelope,0.};
+        const auto target=facePose(visibleMuse,activity,motion,reduced,speech);
         if(activity!=lastActivity){transitionFrom=displayed;transitionAt=now;lastActivity=activity;}
         displayed=reduced?target:mixFace(transitionFrom,target,smoothTransition((now-transitionAt)/1000.));
         displayed.mouth=target.mouth;
-        drawMuseAvatar(g,{12.f,8.f,104.f,104.f},muse,motion,displayed,
+        drawMuseAvatar(g,{12.f,8.f,104.f,104.f},visibleMuse,motion,displayed,
             freshMouth({float(voiceStatus.envelope),voiceStatus.viseme},speaking,0.,reduced));
         g.setColour(colour);g.setFont(19.f);
         g.drawText(utf8("CONVERSATION — ")+juce::String::fromUTF8(id.name.data(),int(id.name.size())),128,10,getWidth()-140,27,juce::Justification::centredLeft);
@@ -60,9 +66,22 @@ public:
         g.drawText(activityLabel,128,73,getWidth()-140,20,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff22303d));g.fillRoundedRectangle(128.f,100.f,float(std::max(0,getWidth()-140)),5.f,2.f);
         if(speaking){g.setColour(colour);g.fillRoundedRectangle(128.f,100.f,float(std::max(0,getWidth()-140))*float(std::clamp(voiceStatus.envelope,0.,1.)),5.f,2.f);}
+        if(collective.getToggleState()){
+            const float slot=float(getWidth()-24)/5.f;
+            for(size_t i=0;i<identities.size();++i){
+                const auto& member=identities[i];const bool active=speaking&&voiceStatus.speaker==member.id;
+                const auto state=active?Activity::Speaking:speaking?Activity::Listening:Activity::Idle;
+                const auto f=facePose(member.id,state,motion,reduced,{member.id,active,active?voiceStatus.envelope:0.,0.});
+                {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::scale(.42f).translated(12.f+slot*float(i)+(slot-44.f)*.5f,112.f));
+                drawMuseAvatar(g,{0,0,104,104},member.id,motion,f,active?freshMouth({float(voiceStatus.envelope),voiceStatus.viseme},true,0.,reduced):MouthCue{});}
+                g.setColour(juce::Colour(0xff000000u|member.colour));g.setFont(10.f);
+                g.drawText(museName(member.id),int(12+slot*float(i)),156,int(slot),16,juce::Justification::centred);
+            }
+        }
     }
     void resized()override{
-        auto a=getLocalBounds().reduced(12);a.removeFromTop(110);
+        auto a=getLocalBounds().reduced(12);a.removeFromTop(collective.getToggleState()?174:110);
+        collective.setBounds(a.removeFromTop(24));
         status.setBounds(a.removeFromTop(24));a.removeFromTop(5);
         auto bottom=a.removeFromBottom(30);const int third=(bottom.getWidth()-12)/3;
         clear.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);speak.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);stop.setBounds(bottom);
@@ -73,7 +92,7 @@ private:
     void setStatus(juce::String text){status.setText(std::move(text),juce::dontSendNotification);}
     void renderHistory(){
         juce::String text;
-        for(const auto& t:history.get(muse))text+=utf8("Vous : ")+t.question+"\n"+utf8("MUSE : ")+t.answer+"\n\n";
+        for(const auto& t:(collective.getToggleState()?shared.get(Muse::Luma):history.get(muse)))text+=utf8("Vous : ")+t.question+"\n"+(collective.getToggleState()?juce::String():utf8("MUSE : "))+t.answer+"\n\n";
         historyView.setText(text,false);
     }
     void submit(){
@@ -81,49 +100,65 @@ private:
         const auto q=question.getText().trim().substring(0,800);if(q.isEmpty())return;
         voice.stop();voiceStatus={};
         auto context=getContext();context.muse=muse;
-        const auto body=dialogueRequest(context,history.get(muse),q);
-        pendingQuestion=q;lastAnswer.clear();
+        const bool group=collective.getToggleState();
+        TeamPlan plan;if(group)plan=planTeam(muse,q);else{plan.members[0]=muse;plan.size=1;}
+        auto memory=group?shared.get(Muse::Luma):history.get(muse);
+        pendingQuestion=q;lastAnswer.clear();speechQueue.clear();requestGroup=group;
         try{
             flag=std::make_shared<std::atomic<bool>>(false);
-            future=std::async(std::launch::async,[body,flag=flag]{return askLocalModel(body,*flag);});
+            future=std::async(std::launch::async,[context,plan,memory=std::move(memory),q,flag=flag]()mutable{return runTeam(context,plan,std::move(memory),q,*flag,askLocalModel);});
             setStatus(utf8("Réflexion du modèle local…"));
         }catch(...){setStatus(utf8("Impossible de démarrer la conversation."));}
         refresh();
     }
-    void cancelWork(){if(flag)flag->store(true);pendingQuestion.clear();voice.stop();voiceStatus={};repaint();}
+    void cancelWork(){if(flag)flag->store(true);pendingQuestion.clear();speechQueue.clear();voice.stop();voiceStatus={};repaint();}
+    void startNextVoice(){
+        if(!safeToSpeak||!safeToSpeak()){speechQueue.clear();return;}
+        if(auto turn=speechQueue.next()){
+            voice.start(turn->speaker,speed,turn->answer);voiceStatus=voice.poll();
+            if(!voiceStatus.preparing&&!voiceStatus.playing)speechQueue.clear();
+        }
+    }
     void timerCallback()override{
         if(!isShowing()){deactivate();return;}
-        if(!safeToSpeak||!safeToSpeak()){voice.stop();voiceStatus={};}
+        if(!safeToSpeak||!safeToSpeak()){speechQueue.clear();voice.stop();voiceStatus={};}
         if(future.valid()&&future.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{
                 auto result=future.get();
                 if(flag&&!flag->load()&&!result.cancelled){
-                    if(result.error.isNotEmpty())setStatus(result.error);
+                    if(result.turns.empty())setStatus(result.error);
                     else{
-                        history.add(muse,pendingQuestion,result.answer);lastAnswer=result.answer;
-                        question.clear();renderHistory();setStatus(utf8("Réponse locale disponible."));
-                        if(safeToSpeak&&safeToSpeak())voice.start(muse,speed,lastAnswer);
+                        for(const auto& turn:result.turns){
+                            history.add(turn.speaker,pendingQuestion,turn.answer);
+                            if(requestGroup)shared.add(Muse::Luma,pendingQuestion,museName(turn.speaker)+" : "+turn.answer);
+                        }
+                        lastSpeaker=result.turns.back().speaker;lastAnswer=result.turns.back().answer;
+                        question.clear();renderHistory();setStatus(result.error.isEmpty()?utf8("Réponses locales disponibles."):result.error);
+                        speechQueue.assign(result.turns);startNextVoice();
                     }
                 }
             }catch(...){setStatus(utf8("Erreur du modèle local."));}
             pendingQuestion.clear();
         }
+        const bool wasBusy=voiceStatus.preparing||voiceStatus.playing;
         voiceStatus=voice.poll();
+        if(wasBusy&&!voiceStatus.preparing&&!voiceStatus.playing&&!speechQueue.empty())startNextVoice();
         refresh();repaint();
     }
     void refresh(){
         const bool busy=future.valid(),safe=safeToSpeak&&safeToSpeak();
         send.setEnabled(!busy&&safe&&!question.getText().trim().isEmpty());cancel.setEnabled(busy);
-        question.setEnabled(!busy);clear.setEnabled(!busy);
+        question.setEnabled(!busy);clear.setEnabled(!busy);collective.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         speak.setEnabled(!busy&&safe&&!lastAnswer.isEmpty()&&!voiceStatus.preparing&&!voiceStatus.playing);
         stop.setEnabled(voiceStatus.preparing||voiceStatus.playing);
         if(voiceStatus.message.isNotEmpty()&&!busy)status.setText(voiceStatus.message,juce::dontSendNotification);
     }
     VoiceEngine& voice;std::function<DialogueContext()> getContext;std::function<bool()> safeToSpeak,reducedMotion;
     FacePose displayed,transitionFrom;Activity lastActivity=Activity::Idle;double avatarStart=juce::Time::getMillisecondCounterHiRes(),transitionAt=avatarStart;
-    Muse muse=Muse::Luma;int speed=100;DialogueHistory history;
+    Muse muse=Muse::Luma,lastSpeaker=Muse::Luma;int speed=100;DialogueHistory history,shared;
+    TeamSpeechQueue speechQueue;bool requestGroup=false;juce::ToggleButton collective;
     juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop;
-    std::future<DialogueResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
+    std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
 };
 class DialogueWindow final:public juce::DocumentWindow{
 public:

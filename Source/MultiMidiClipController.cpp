@@ -202,6 +202,18 @@ bool commitConfirmedMusesGroove(const liberty::muses::Groove& groove,int lane,do
     finishArrangementEdit();
     return true;
 }
+bool snapshotMusesNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
+{
+    if(activeIndex<0||activeInstrument!=instrument)return false;
+    const auto& v=instrument?instrumentClips:midiClips;
+    if(size_t(activeIndex)>=v.size()||v[size_t(activeIndex)].trackLane!=lane)return false;
+    const auto& clip=v[size_t(activeIndex)];
+    auto notes=lockedMember(midiGroupKey(clip.id))?clip.notes:owner.midiEngine.getNotesCopy();
+    if(notes.empty()||notes.size()>512)return false;
+    const auto ticks=MidiEngine::secondsToTick(clip.lengthSeconds,owner.tempoBpm);
+    if(ticks<1)return false;
+    out=std::move(notes);lengthTicks=ticks;return true;
+}
 bool copyActiveClipNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,
                          std::int64_t& lengthTicks)
 {
@@ -897,6 +909,12 @@ bool commitLibertyConfirmedMusesGroove(MainComponent& o,const liberty::muses::Gr
 {
     return activeController&&activeController->owns(o)
         ?activeController->commitConfirmedMusesGroove(groove,lane,start,confirmed):false;
+}
+bool snapshotLibertyActiveMusesNotes(MainComponent& o,bool instrument,int lane,
+                                    std::vector<MidiEngine::NoteEvent>& out,std::int64_t& ticks)
+{
+    return activeController&&activeController->owns(o)
+        ?activeController->snapshotMusesNotes(instrument,lane,out,ticks):false;
 }
 bool copyLibertyActiveMidiClipNotes(MainComponent& o,bool instrument,int lane,
                                    std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
