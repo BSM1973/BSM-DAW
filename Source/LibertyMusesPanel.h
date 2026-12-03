@@ -3,6 +3,7 @@
 #include "LibertyMusesSession.h"
 #include "LibertyMusesFace.h"
 #include "LibertyMusesVoiceControls.h"
+#include "LibertyMusesRecognition.h"
 #include <array>
 #include <functional>
 #include <limits>
@@ -54,6 +55,7 @@ public:
             stopAudition();voiceStart(session.selected(),int(voiceControls.speed.getValue()));pollVoice();refresh();
         };
         voiceControls.stopButton.onClick=[this]{stopVoice();refresh();};
+        voiceControls.recognize.onClick=[this]{if(transportProvider)transport=transportProvider();if(transport.playing||!recognitionRequest)return;stopVoice();stopAudition();recognitionRequest();};
         voiceControls.volume.onValueChange=[this]{if(voiceGain)voiceGain(float(voiceControls.volume.getValue())*.005f);};
         reduced.setButtonText(juce::String::fromUTF8("Animations réduites"));reduced.onClick=[this]{repaint();};addAndMakeVisible(reduced);
         refresh();
@@ -71,6 +73,13 @@ public:
     using InsertRequest=std::function<void(Groove,juce::Component&)>;
     void setInsertRequest(InsertRequest callback){insertRequest=std::move(callback);refresh();}
     void setPreviewStatusCallbacks(std::function<bool()> preparing,std::function<juce::String()> takeError){previewPreparing=std::move(preparing);previewError=std::move(takeError);}
+    void setRecognitionRequest(std::function<void()> request){recognitionRequest=std::move(request);voiceControls.recognize.setVisible(bool(recognitionRequest));refresh();}
+    void applySpokenCommand(SpokenCommand command){
+        const int n=int(command);
+        if(n>=int(SpokenCommand::Luma)&&n<=int(SpokenCommand::Nexus)){tabs[size_t(n-1)].onClick();return;}
+        if(command==SpokenCommand::Generate){tabs[size_t(Muse::Pulse)].onClick();generate.onClick();}
+        else if(command==SpokenCommand::Stop){stopVoice();stopAudition();refresh();}
+    }
     void setVoiceCallbacks(std::function<void(Muse,int)> start,std::function<void()> stop,
                            std::function<VoiceStatus()> poll,std::function<void(float)> gain){
         stopVoice();voiceStart=std::move(start);voiceStop=std::move(stop);voicePoll=std::move(poll);voiceGain=std::move(gain);
@@ -128,6 +137,7 @@ public:
         const int w=std::max(0,getWidth()-24),dy=voiceOffset();
         voiceControls.setBounds(12,260,w,75);voiceControls.setVisible(fits&&bool(voiceStart));
         voiceControls.update(voiceStatus,transport.playing);
+        voiceControls.recognize.setEnabled(!transport.playing);
         style.setBounds(12,268+dy,w,26);variant.setBounds(12,300+dy,w,26);
         energyLabel.setBounds(12,331+dy,92,24);energy.setBounds(104,331+dy,std::max(0,w-92),24);
         humanLabel.setBounds(12,359+dy,92,24);human.setBounds(104,359+dy,std::max(0,w-92),24);
@@ -230,7 +240,7 @@ private:
     Muse previousMuse=Muse::Luma,faceMuse=Muse::Luma;Activity lastActivity=Activity::Idle;
     FacePose lastFace=facePose(Muse::Luma,Activity::Idle,{},true),faceFrom=lastFace;
     SpeechFrame speechFrame;double speechUpdatedAt=0.,identityChangedAt=0.,faceChangedAt=0.;
-    VoiceControls voiceControls;VoiceStatus voiceStatus;
+    VoiceControls voiceControls;VoiceStatus voiceStatus;std::function<void()> recognitionRequest;
     std::function<void(Muse,int)> voiceStart;std::function<void()> voiceStop;std::function<VoiceStatus()> voicePoll;std::function<void(float)> voiceGain;
     Session session;std::function<bool(const Groove&,double)> previewPlay;std::function<void()> previewStop;std::function<bool()> previewRunning,previewPreparing;std::function<juce::String()> previewError;bool auditionActive=false;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true,lastSpeechActive=false;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate,audition,stopButton,insertButton;InsertRequest insertRequest;juce::ToggleButton reduced,kitMode;juce::Slider level;std::function<juce::String(const Groove&,double)> kitPlay;std::function<void(float)> previewGain;std::function<double()> previewPosition;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
 };

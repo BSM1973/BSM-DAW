@@ -119,6 +119,7 @@ public:
         const auto tick=MidiEngine::secondsToTick(playheadSeconds,tempoBpm);
         return MidiEngine::tickToSeconds((tick/snap)*snap,tempoBpm);
     }
+    bool canMusesListen()const noexcept{return !isAudioPlaying()&&!audioEngine.isInputMonitoringEnabled()&&!audioEngine.isStepPreviewPlaying();}
     juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }
     int getTimeSignatureNumerator() const noexcept { return timeSignatureNumerator; }

@@ -407,7 +407,7 @@ jobs:
         run: build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty --arrangement-tools-test
 
       - name: Run Drum Sampler regression tests
-        run: ctest --test-dir build-fast --output-on-failure -R 'DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke'
+        run: ctest --test-dir build-fast --output-on-failure -R 'DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke'
 
       - name: Test real Step Sequencer project XML roundtrip (3 fresh launches)
         shell: bash
@@ -643,7 +643,7 @@ jobs:
       - name: Compile application and regression executables
         run: cmake --build build-win --config Release --parallel 2
       - name: Run native DSP and browser regressions
-        run: ctest --test-dir build-win -C Release --output-on-failure -V -R "LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests|LibertyEditionCatalogSmoke|DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke"
+        run: ctest --test-dir build-win -C Release --output-on-failure -V -R "LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests|LibertyEditionCatalogSmoke|DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke"
       - name: Warp master validation and native WAV export (Windows)
         shell: pwsh
         run: |

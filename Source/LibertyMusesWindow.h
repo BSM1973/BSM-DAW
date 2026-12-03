@@ -1,14 +1,15 @@
 #pragma once
 #include "LibertyMusesPanel.h"
 #include "LibertyMusesPreviewPlayer.h"
+#include "LibertyMusesRecognitionWindow.h"
 #include <memory>
 namespace liberty::muses {
 // Owned by the host menu model, destroyed before host shutdown.
 class Window final : public juce::DocumentWindow {
 public:
     Window(std::function<TransportSnapshot()> transport,
-           std::function<bool()> animations,juce::AudioDeviceManager& device,std::function<std::shared_ptr<LibertyDrumSampler>()> kitProvider,Panel::InsertRequest insertRequest)
-        : juce::DocumentWindow("LIBERTY MUSES",juce::Colour(0xff101821),juce::DocumentWindow::closeButton),preview(device),voice(device) {
+           std::function<bool()> animations,juce::AudioDeviceManager& device,std::function<std::shared_ptr<LibertyDrumSampler>()> kitProvider,Panel::InsertRequest insertRequest,std::function<bool()> canListen)
+        : juce::DocumentWindow("LIBERTY MUSES",juce::Colour(0xff101821),juce::DocumentWindow::closeButton),preview(device),voice(device),audioDevice(device),safeToListen(std::move(canListen)) {
         auto panel=std::make_unique<Panel>();
         panel->setTransportProvider(std::move(transport));
         panel->setAnimationPreference(std::move(animations));
@@ -17,20 +18,31 @@ public:
         panel->setInsertRequest(std::move(insertRequest));
         panel->setPreviewStatusCallbacks([this]{return preview.isPreparing();},[this]{return preview.takeError();});
         panel->setVoiceCallbacks([this](Muse m,int speed){voice.start(m,speed);},[this]{voice.stop();},[this]{return voice.poll();},[this](float gain){voice.setGain(gain);});
+        panel->setRecognitionRequest([this]{showRecognition();});
         setUsingNativeTitleBar(true);
         setContentOwned(panel.release(),true);
         setResizable(true,false);
         setResizeLimits(330,730,1000,1200);
         centreWithSize(440,760);
     }
-    ~Window() override {clearContentComponent();preview.stop();voice.stop();}
+    ~Window() override {recognition.reset();clearContentComponent();preview.stop();voice.stop();}
     void visibilityChanged() override {
         juce::DocumentWindow::visibilityChanged();
         if(auto* panel=dynamic_cast<Panel*>(getContentComponent()))panel->setWindowActive(isShowing());
     }
     void closeButtonPressed() override { setVisible(false); }
 private:
+    void showRecognition(){
+        if(!safeToListen||!safeToListen()){
+            juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"MUSES",utf8("Arrêtez le transport, le Step Sequencer et le monitoring d’entrée."),"OK");return;
+        }
+        if(!recognition)recognition=std::make_unique<RecognitionWindow>(audioDevice,safeToListen,
+            [this](SpokenCommand c){if(auto* p=dynamic_cast<Panel*>(getContentComponent()))p->applySpokenCommand(c);recognition->closeButtonPressed();},
+            [this]{setVisible(true);toFront(true);});
+        setVisible(false);recognition->setVisible(true);recognition->toFront(true);
+    }
     PreviewPlayer preview;
     VoiceEngine voice;
+    juce::AudioDeviceManager& audioDevice;std::function<bool()> safeToListen;std::unique_ptr<RecognitionWindow> recognition;
 };
 }
