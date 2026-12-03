@@ -1,18 +1,30 @@
 #pragma once
 #include "LibertyMusesSpeechSynth.h"
+#include "LibertyMusesLipSync.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
 #include <chrono>
 namespace liberty::muses {
-struct VoiceStatus{Muse speaker=Muse::Luma;bool preparing=false,playing=false;double envelope=0.;juce::String message;};
-inline float outputEnvelope(const juce::AudioSourceChannelInfo& info)noexcept{
-    if(!info.buffer||info.numSamples<=0||info.buffer->getNumChannels()==0)return 0.f;
-    double sum=0.;
-    for(int ch=0;ch<info.buffer->getNumChannels();++ch){
+struct VoiceStatus{Muse speaker=Muse::Luma;bool preparing=false,playing=false;double envelope=0.;juce::String message;Viseme viseme=Viseme::Rest;};
+inline MouthCue measureSpeechBlock(const juce::AudioSourceChannelInfo& info)noexcept{
+    if(!info.buffer||info.numSamples<=0||info.buffer->getNumChannels()==0)return {};
+    double sum=0.,difference=0.;
+    const int channels=info.buffer->getNumChannels();
+    for(int ch=0;ch<channels;++ch){
         const auto* samples=info.buffer->getReadPointer(ch,info.startSample);
-        for(int i=0;i<info.numSamples;++i){const float x=samples[i];if(std::isfinite(x))sum+=double(x)*x;}
+        double previous=0.;
+        for(int i=0;i<info.numSamples;++i){
+            const double x=std::isfinite(samples[i])?samples[i]:0.;
+            sum+=x*x;
+            if(i){const double delta=x-previous;difference+=delta*delta;}
+            previous=x;
+        }
     }
-    return float(std::clamp(std::sqrt(sum/(double(info.numSamples)*info.buffer->getNumChannels()))*5.,0.,1.));
+    const double rms=std::sqrt(sum/(double(info.numSamples)*channels));
+    return acousticMouth(rms,sum>1.e-12?difference/sum:0.);
+}
+inline float outputEnvelope(const juce::AudioSourceChannelInfo& info)noexcept{
+    return measureSpeechBlock(info).envelope;
 }
 class VoiceMeter final:public juce::AudioSource{
 public:
@@ -21,11 +33,11 @@ public:
     void releaseResources()override{transport.releaseResources();}
     void getNextAudioBlock(const juce::AudioSourceChannelInfo& info)override{
         transport.getNextAudioBlock(info);
-        envelope.store(outputEnvelope(info),std::memory_order_relaxed);
-        blocks.fetch_add(1,std::memory_order_relaxed);
+        packed.store(packMouth(measureSpeechBlock(info)),std::memory_order_relaxed);
+        blocks.fetch_add(1,std::memory_order_release);
     }
-    void reset()noexcept{blocks.store(0);envelope.store(0.f);}
-    std::atomic<float> envelope{0.f};std::atomic<unsigned> blocks{0};
+    void reset()noexcept{blocks.store(0);packed.store(0);}
+    std::atomic<std::uint32_t> packed{0};std::atomic<unsigned> blocks{0};
 private:
     juce::AudioTransportSource& transport;
 };
@@ -51,7 +63,7 @@ public:
     void setGain(float value){gain=std::clamp(value,0.f,.5f);transport.setGain(gain);}
     void stop(){
         if(cancel)cancel->store(true);
-        detach();status.preparing=false;status.playing=false;status.envelope=0.;status.message.clear();
+        detach();status.preparing=false;status.playing=false;status.envelope=0.;status.viseme=Viseme::Rest;status.message.clear();
     }
     VoiceStatus poll(){
         try{
@@ -67,9 +79,19 @@ public:
                     }
                 }
             }
-            if(attached&&(!ready()||!transport.isPlaying())){detach();status.playing=false;status.envelope=0.;}
-            if(attached&&meter.blocks.load(std::memory_order_relaxed)>0){
-                status.playing=true;status.envelope=meter.envelope.load(std::memory_order_relaxed);
+            if(attached&&(!ready()||!transport.isPlaying())){
+                detach();status.preparing=false;status.playing=false;status.envelope=0.;status.viseme=Viseme::Rest;
+            }
+            if(attached){
+                const auto now=juce::Time::getMillisecondCounterHiRes();
+                const auto count=meter.blocks.load(std::memory_order_acquire);
+                if(count!=lastBlock){lastBlock=count;lastBlockAt=now;}
+                const double age=(now-lastBlockAt)/1000.;
+                status.playing=count!=0&&age<=.25;
+                status.preparing=!status.playing;
+                const auto cue=freshMouth(unpackMouth(meter.packed.load(std::memory_order_relaxed)),status.playing,age,false);
+                status.envelope=cue.envelope;status.viseme=cue.shape;
+                if(age>2.){stop();status.message=utf8("Sortie vocale interrompue : aucun bloc audio.");}
             }
         }catch(...){stop();status.message=utf8("Erreur du moteur vocal.");}
         return status;
@@ -79,7 +101,7 @@ private:
     bool attach(std::unique_ptr<juce::AudioBuffer<float>> pcm,double rate){
         buffer=std::move(pcm);source=std::make_unique<juce::MemoryAudioSource>(*buffer,false,false);
         transport.setSource(source.get(),0,nullptr,rate);transport.setGain(gain);
-        meter.reset();player.setSource(&meter);device.addAudioCallback(&player);attached=true;
+        meter.reset();lastBlock=0;lastBlockAt=juce::Time::getMillisecondCounterHiRes();player.setSource(&meter);device.addAudioCallback(&player);attached=true;
         transport.start();if(!transport.isPlaying()){detach();return false;}return true;
     }
     void detach(){
@@ -93,6 +115,6 @@ private:
     juce::AudioTransportSource transport;VoiceMeter meter;juce::AudioSourcePlayer player;
     std::unique_ptr<juce::AudioBuffer<float>> buffer;std::unique_ptr<juce::MemoryAudioSource> source;
     std::shared_ptr<std::atomic<bool>> cancel;std::future<SpeechRender> future;
-    VoiceStatus status;float gain=.35f;bool attached=false;
+    VoiceStatus status;float gain=.35f;bool attached=false;unsigned lastBlock=0;double lastBlockAt=0.;
 };
 }

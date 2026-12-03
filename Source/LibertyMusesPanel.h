@@ -2,6 +2,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "LibertyMusesSession.h"
 #include "LibertyMusesFace.h"
+#include "LibertyMusesAvatar.h"
 #include "LibertyMusesVoiceControls.h"
 #include "LibertyMusesRecognition.h"
 #include "LibertyMusesDialogue.h"
@@ -84,6 +85,7 @@ public:
             juce::String(names[static_cast<size_t>(session.style())])};
     }
     int dialogueSpeed()const{return int(voiceControls.speed.getValue());}
+    bool dialogueReducedMotion()const{return !animationEnabled();}
     void setRecognitionRequest(std::function<void()> request){recognitionRequest=std::move(request);voiceControls.recognize.setVisible(bool(recognitionRequest));refresh();}
     void applySpokenCommand(SpokenCommand command){
         const int n=int(command);
@@ -125,14 +127,15 @@ public:
         lastFace=reducedMotion?target:mixFace(faceFrom,target,smoothTransition((now-faceChangedAt)/1000.));
         // Never blend stale mouth motion into a non-speaking face.
         lastFace.mouth=target.mouth;
+        const auto cue=freshMouth({float(speech.envelope),voiceStatus.viseme},validSpeech(id.id,speech),speech.ageSeconds,reducedMotion);
         const auto rect=juce::Rectangle<float>(float(getWidth())/2.f-52.f,88.f,104.f,104.f);
         const float blend=reducedMotion?1.f:float(smoothTransition((now-identityChangedAt)/1000.));
         if(previousMuse!=id.id&&blend<1.f){
             g.beginTransparencyLayer(1.f-blend);
-            drawAvatar(g,rect,previousMuse,a,facePose(previousMuse,Activity::Idle,a,reducedMotion));
+            drawMuseAvatar(g,rect,previousMuse,a,facePose(previousMuse,Activity::Idle,a,reducedMotion));
             g.endTransparencyLayer();
-            g.beginTransparencyLayer(blend);drawAvatar(g,rect,id.id,a,lastFace);g.endTransparencyLayer();
-        }else drawAvatar(g,rect,id.id,a,lastFace);
+            g.beginTransparencyLayer(blend);drawMuseAvatar(g,rect,id.id,a,lastFace,cue);g.endTransparencyLayer();
+        }else drawMuseAvatar(g,rect,id.id,a,lastFace,cue);
         g.setColour(accent);g.setFont(22.f);g.drawText(from(id.name),12,192,getWidth()-24,26,juce::Justification::centred);
         g.setColour(juce::Colour(0xffcad9e2));g.setFont(13.f);g.drawText(from(id.role),12,219,getWidth()-24,18,juce::Justification::centred);
         g.setFont(12.f);g.setColour(accent);g.drawText(activityText(activity),12,239,getWidth()-24,18,juce::Justification::centred);
@@ -212,32 +215,6 @@ private:
     SpeechFrame currentSpeech(double now)const noexcept{auto frame=speechFrame;frame.ageSeconds=(now-speechUpdatedAt)/1000.;return frame;}
     Activity effectiveActivity(SpeechFrame speech)const noexcept{if(validSpeech(session.selected(),speech))return Activity::Speaking;return session.activity()==Activity::Speaking?Activity::Idle:session.activity();}
     juce::String activityText(Activity activity) const {switch(activity){case Activity::Idle:return "Disponible";case Activity::Listening:return juce::String::fromUTF8("Écoute");case Activity::Thinking:return juce::String::fromUTF8("Réflexion");case Activity::Speaking:return "Conversation";case Activity::Producing:return "Production";case Activity::Satisfied:return juce::String::fromUTF8("Proposition prête");}return {};}
-    static void drawAvatar(juce::Graphics& g,juce::Rectangle<float> r,Muse id,Motion motion,FacePose pose){
-        const auto c=colour(id);const auto center=r.getCentre();const float x=center.x,y=center.y;
-        g.setColour(c.withAlpha(float(0.05+0.12*motion.glow)));g.fillEllipse(r);
-        g.setColour(c.withAlpha(float(0.35+0.45*motion.glow)));g.drawEllipse(r.reduced(5),1.5f);
-        juce::Path shell;
-        switch(id){
-            case Muse::Luma:shell.addRoundedRectangle(r.reduced(17),19.f);break;
-            case Muse::Pulse:shell.startNewSubPath(x,y-38);shell.lineTo(x+33,y-19);shell.lineTo(x+33,y+19);shell.lineTo(x,y+38);shell.lineTo(x-33,y+19);shell.lineTo(x-33,y-19);shell.closeSubPath();break;
-            case Muse::Aria:shell.startNewSubPath(x,y-38);shell.cubicTo(x+54,y-4,x+38,y+20,x,y+38);shell.cubicTo(x-38,y+20,x-54,y-4,x,y-38);shell.closeSubPath();break;
-            case Muse::Atlas:shell.startNewSubPath(x,y-40);shell.lineTo(x+37,y);shell.lineTo(x,y+40);shell.lineTo(x-37,y);shell.closeSubPath();break;
-            case Muse::Nexus:shell.startNewSubPath(x-23,y-33);shell.lineTo(x+23,y-33);shell.lineTo(x+38,y);shell.lineTo(x+23,y+33);shell.lineTo(x-23,y+33);shell.lineTo(x-38,y);shell.closeSubPath();break;
-        }
-        g.setColour(c.withAlpha(0.16f));g.fillPath(shell);g.setColour(c);g.strokePath(shell,juce::PathStrokeType(1.7f));
-        auto face=juce::Rectangle<float>(x-24,y-12,48,30);g.setColour(juce::Colour(0xff0a131c));g.fillRoundedRectangle(face,8);g.setColour(c);g.drawRoundedRectangle(face,8,1);
-        const float h=std::max(1.f,8.f*float(pose.eyes)),gaze=3.f*float(pose.gaze);
-        const float eyeWidth=5.f+3.f*float(pose.width);
-        g.fillRoundedRectangle(x-13+gaze,y-3-h*.5f,eyeWidth,h,2);
-        g.fillRoundedRectangle(x+5+gaze,y-3-h*.5f,eyeWidth,h,2);
-        const float brow=2.f*float(pose.brow);
-        g.drawLine(x-15,y-9+brow,x-6,y-10-brow,1.1f);
-        g.drawLine(x+5,y-10-brow,x+14,y-9+brow,1.1f);
-        const float halfMouth=4.f+4.f*float(pose.width);
-        if(pose.mouth>.04)g.fillEllipse(x-halfMouth,y+7,2*halfMouth,1.f+6.f*float(pose.mouth));
-        else {juce::Path mouth;mouth.startNewSubPath(x-halfMouth,y+8);mouth.quadraticTo(x,y+8+5.f*float(pose.smile),x+halfMouth,y+8);g.strokePath(mouth,juce::PathStrokeType(1.4f));}
-        for(int i=0;i<3;++i){g.setColour(c.withAlpha(0.35f+0.2f*float(i)));g.fillRoundedRectangle(x-10+8*i,y+26,5,2,1);}
-    }
     void drawGroove(juce::Graphics& g,juce::Rectangle<int> r){
         g.setColour(juce::Colour(0xff0b121a));g.fillRoundedRectangle(r.toFloat(),5);auto inner=r.reduced(7);g.setColour(juce::Colour(0xffb7cad6));g.setFont(11.f);
         g.drawText((kitPlay?juce::String(kitMode.getToggleState()?"KIT · PADS 1/2/4/14":"SYNTHÈSE LOCALE"):juce::String::fromUTF8("APERÇU MIDI · 4 MESURES · 4/4")),inner.removeFromTop(16),juce::Justification::centredLeft);
