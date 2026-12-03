@@ -185,6 +185,7 @@ inline bool runNativePanelSmoke()
         const auto plan=prepareProjectKitGroove(kit,straight,120.);
         LibertyPolyphonicGrid projected;
         if(!plan||!projectMusesStepGrid(plan,240,projected)||projected.stepCount!=64||projected.cycleTicks()!=15360)return fail("straight PULSE grid round trip");
+        for(const auto& lane:projected.lanes)if(lane.steps!=64)return fail("PULSE lane cycle length");
         ++gridChecks;++gridAccepted;
         auto shifted=straight;shifted.notes.front().tick+=1;
         const auto altered=prepareProjectKitGroove(kit,shifted,120.);

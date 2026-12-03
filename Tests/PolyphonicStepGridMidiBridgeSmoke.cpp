@@ -30,6 +30,25 @@ int main()
     assert(importPianoRoll(silent, silentGrid, 16, 240));
     assert(silentGrid.render().size() == silent.size());
     assert(matchesPianoRoll(silentGrid, silent));
+    // Exercise every supported cycle length and the final step of each
+    // lane. In particular, a 64-step import must preserve measures 2-4.
+    for (int steps=1; steps<=LibertyPolyphonicGrid::maxSteps; ++steps)
+    {
+        std::vector<MidiNote> full;
+        for (int pitch=36; pitch<44; ++pitch)
+            for (int step=0; step<steps; ++step)
+                full.push_back({std::int64_t(step)*240,120,static_cast<std::uint8_t>(pitch),static_cast<std::uint8_t>(64+step),10,false,100});
+        LibertyPolyphonicGrid imported;
+        assert(importPianoRoll(full, imported, steps, 240));
+        assert(imported.stepCount==steps && imported.cycleTicks()==std::int64_t(steps)*240);
+        for (const auto& lane:imported.lanes) assert(lane.steps==steps);
+        assert(imported.render().size()==full.size());
+        assert(matchesPianoRoll(imported, full));
+        auto invalid=full;
+        invalid.back().startTick=std::int64_t(steps)*240;
+        assert(!importPianoRoll(invalid, imported, steps, 240));
+        assert(matchesPianoRoll(imported, full));
+    }
     const auto backup = grid;
     // Notes on the same pitch/step, too many pitches and micro-timing cannot
     // be represented exactly: the original grid must survive import failure.

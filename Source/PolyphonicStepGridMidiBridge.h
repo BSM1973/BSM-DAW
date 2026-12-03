@@ -22,6 +22,11 @@ bool importPianoRoll(const std::vector<MidiNote>& notes, LibertyPolyphonicGrid& 
     Grid candidate;
     candidate.stepCount = steps;
     candidate.stepTicks = stepTicks;
+    // A freshly constructed lane defaults to 16 steps. An imported grid
+    // must use the full requested cycle on every lane, including empty
+    // lanes, or render() silently excludes events beyond step 16.
+    for (auto& lane : candidate.lanes)
+        lane.steps = static_cast<std::uint8_t>(steps);
     const auto cycle = candidate.cycleTicks();
     if (!cycle) return false;
     std::vector<int> pitches;
