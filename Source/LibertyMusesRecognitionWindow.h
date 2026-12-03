@@ -4,14 +4,14 @@
 namespace liberty::muses {
 class RecognitionPanel final:public juce::Component,private juce::Timer{
 public:
-    RecognitionPanel(juce::AudioDeviceManager& d,std::function<bool()> safe,std::function<void(SpokenCommand)> action)
-        :device(d),canListen(std::move(safe)),applyCommand(std::move(action)){
+    RecognitionPanel(juce::AudioDeviceManager& d,std::function<bool()> safe,std::function<void(SpokenCommand)> action,std::function<void(juce::String)> dialogue)
+        :device(d),canListen(std::move(safe)),applyCommand(std::move(action)),openDialogue(std::move(dialogue)){
         setOpaque(true);
         chooseExe.setButtonText(juce::String::fromUTF8("Whisper CLI…"));chooseModel.setButtonText(utf8("Modèle .bin…"));
         reload.setButtonText("Actualiser");listen.setButtonText(utf8("Démarrer l’écoute"));
         finish.setButtonText("Transcrire");cancelButton.setButtonText("Annuler");
-        apply.setButtonText("Appliquer la commande");
-        for(auto* button:{&chooseExe,&chooseModel,&reload,&listen,&finish,&cancelButton,&apply})addAndMakeVisible(*button);
+        apply.setButtonText("Appliquer la commande");dialogueButton.setButtonText("Dialoguer");
+        for(auto* button:{&chooseExe,&chooseModel,&reload,&listen,&finish,&cancelButton,&apply,&dialogueButton})addAndMakeVisible(*button);
         for(auto* label:{&exeLabel,&modelLabel,&micLabel,&status,&command}){
             label->setColour(juce::Label::textColourId,juce::Colour(0xffe6f4fb));addAndMakeVisible(*label);
         }
@@ -22,6 +22,7 @@ public:
         reload.onClick=[this]{reloadInputs();};listen.onClick=[this]{begin();};finish.onClick=[this]{complete();};
         cancelButton.onClick=[this]{cancel();setStatus(utf8("Écoute annulée."));refresh();};
         apply.onClick=[this]{const auto c=pendingCommand;if(c==SpokenCommand::None||!canListen||!canListen())return;pendingCommand=SpokenCommand::None;refresh();if(applyCommand)applyCommand(c);};
+        dialogueButton.onClick=[this]{const auto q=transcript.getText().trim();if(!attached&&!future.valid()&&q.isNotEmpty()&&openDialogue)openDialogue(q);};
         reloadInputs();setStatus(utf8("Configuration locale requise. Aucun envoi réseau."));refresh();
     }
     ~RecognitionPanel()override{stopTimer();cancel();chooser.reset();if(future.valid())future.wait();}
@@ -40,7 +41,7 @@ public:
         micLabel.setBounds(a.removeFromTop(22));pair(reload,microphone);
         auto row=a.removeFromTop(30);const int third=(row.getWidth()-12)/3;
         listen.setBounds(row.removeFromLeft(third));row.removeFromLeft(6);finish.setBounds(row.removeFromLeft(third));row.removeFromLeft(6);cancelButton.setBounds(row);
-        a.removeFromTop(5);status.setBounds(a.removeFromTop(28));command.setBounds(a.removeFromBottom(24));apply.setBounds(a.removeFromBottom(30));a.removeFromBottom(5);transcript.setBounds(a);
+        a.removeFromTop(5);status.setBounds(a.removeFromTop(28));command.setBounds(a.removeFromBottom(24));auto actions=a.removeFromBottom(30);apply.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);dialogueButton.setBounds(actions);a.removeFromBottom(5);transcript.setBounds(a);
     }
 private:
     void setStatus(juce::String s){status.setText(std::move(s),juce::dontSendNotification);}
@@ -127,10 +128,11 @@ private:
         chooseExe.setEnabled(!busy);chooseModel.setEnabled(!busy);reload.setEnabled(!busy);microphone.setEnabled(!busy);
         listen.setEnabled(!busy&&safe&&!channels.empty()&&validWhisperFiles(exe,model));finish.setEnabled(attached);cancelButton.setEnabled(busy);
         apply.setEnabled(!busy&&safe&&pendingCommand!=SpokenCommand::None);
+        dialogueButton.setEnabled(!busy&&transcript.getText().trim().isNotEmpty()&&bool(openDialogue));
         const auto label=commandLabel(pendingCommand);if(command.getText()!=label)command.setText(label,juce::dontSendNotification);
     }
-    juce::AudioDeviceManager& device;std::function<bool()> canListen;std::function<void(SpokenCommand)> applyCommand;
-    juce::TextButton chooseExe,chooseModel,reload,listen,finish,cancelButton,apply;juce::Label exeLabel,modelLabel,micLabel,status,command;
+    juce::AudioDeviceManager& device;std::function<bool()> canListen;std::function<void(SpokenCommand)> applyCommand;std::function<void(juce::String)> openDialogue;
+    juce::TextButton chooseExe,chooseModel,reload,listen,finish,cancelButton,apply,dialogueButton;juce::Label exeLabel,modelLabel,micLabel,status,command;
     juce::ComboBox microphone;juce::TextEditor transcript;std::unique_ptr<juce::FileChooser> chooser;
     juce::File exe,model;std::vector<MicSelection> channels;MicCapture capture;juce::AudioIODevice* recordingDevice=nullptr;
     std::future<RecognitionResult> future;std::shared_ptr<std::atomic<bool>> cancelFlag;
@@ -138,9 +140,9 @@ private:
 };
 class RecognitionWindow final:public juce::DocumentWindow{
 public:
-    RecognitionWindow(juce::AudioDeviceManager& d,std::function<bool()> safe,std::function<void(SpokenCommand)> command,std::function<void()> closed)
+    RecognitionWindow(juce::AudioDeviceManager& d,std::function<bool()> safe,std::function<void(SpokenCommand)> command,std::function<void()> closed,std::function<void(juce::String)> dialogue)
         :juce::DocumentWindow(utf8("MUSES — MICROPHONE"),juce::Colour(0xff101821),juce::DocumentWindow::closeButton),onClose(std::move(closed)){
-        setUsingNativeTitleBar(true);setContentOwned(new RecognitionPanel(d,std::move(safe),std::move(command)),true);
+        setUsingNativeTitleBar(true);setContentOwned(new RecognitionPanel(d,std::move(safe),std::move(command),std::move(dialogue)),true);
         setResizable(true,false);setResizeLimits(460,480,1000,900);centreWithSize(560,500);
     }
     ~RecognitionWindow()override{clearContentComponent();}

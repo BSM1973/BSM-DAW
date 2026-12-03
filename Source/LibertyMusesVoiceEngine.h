@@ -35,7 +35,7 @@ class VoiceEngine final{
 public:
     explicit VoiceEngine(juce::AudioDeviceManager& d):device(d),meter(transport){}
     ~VoiceEngine(){stop();if(future.valid())future.wait();}
-    void start(Muse speaker,int speed){
+    void start(Muse speaker,int speed,juce::String spokenText={}){
         stop();status.speaker=speaker;
         if(!ready()){status.message=utf8("Sortie audio indisponible.");return;}
         if(future.valid()){
@@ -44,7 +44,7 @@ public:
         }
         try{
             cancel=std::make_shared<std::atomic<bool>>(false);
-            future=std::async(std::launch::async,[speaker,speed,flag=cancel]{return synthesizeMuse(speaker,speed,*flag);});
+            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText)]{return synthesizeMuse(speaker,speed,*flag,text);});
             status.preparing=true;status.message=utf8("Synthèse vocale en cours…");
         }catch(...){status.message=utf8("Impossible de préparer la voix.");}
     }

@@ -4,6 +4,7 @@
 #include "LibertyMusesFace.h"
 #include "LibertyMusesVoiceControls.h"
 #include "LibertyMusesRecognition.h"
+#include "LibertyMusesDialogue.h"
 #include <array>
 #include <functional>
 #include <limits>
@@ -56,6 +57,7 @@ public:
         };
         voiceControls.stopButton.onClick=[this]{stopVoice();refresh();};
         voiceControls.recognize.onClick=[this]{if(transportProvider)transport=transportProvider();if(transport.playing||!recognitionRequest)return;stopVoice();stopAudition();recognitionRequest();};
+        voiceControls.dialogue.onClick=[this]{if(!dialogueRequest)return;stopVoice();stopAudition();dialogueRequest();};
         voiceControls.volume.onValueChange=[this]{if(voiceGain)voiceGain(float(voiceControls.volume.getValue())*.005f);};
         reduced.setButtonText(juce::String::fromUTF8("Animations réduites"));reduced.onClick=[this]{repaint();};addAndMakeVisible(reduced);
         refresh();
@@ -73,6 +75,15 @@ public:
     using InsertRequest=std::function<void(Groove,juce::Component&)>;
     void setInsertRequest(InsertRequest callback){insertRequest=std::move(callback);refresh();}
     void setPreviewStatusCallbacks(std::function<bool()> preparing,std::function<juce::String()> takeError){previewPreparing=std::move(preparing);previewError=std::move(takeError);}
+    void setDialogueRequest(std::function<void()> request){dialogueRequest=std::move(request);voiceControls.dialogue.setVisible(bool(dialogueRequest));refresh();}
+    DialogueContext dialogueContext(bool kit)const{
+        auto snapshot=transportProvider?transportProvider():transport;
+        constexpr std::array<const char*,8> names{{"Funk","Rock","Metal","Jazz","Hip-hop","House","Techno","Afro"}};
+        const auto* proposal=session.proposal();
+        return {session.selected(),snapshot.bpm,snapshot.playing,kit,proposal?int(proposal->notes.size()):0,
+            juce::String(names[static_cast<size_t>(session.style())])};
+    }
+    int dialogueSpeed()const{return int(voiceControls.speed.getValue());}
     void setRecognitionRequest(std::function<void()> request){recognitionRequest=std::move(request);voiceControls.recognize.setVisible(bool(recognitionRequest));refresh();}
     void applySpokenCommand(SpokenCommand command){
         const int n=int(command);
@@ -240,7 +251,7 @@ private:
     Muse previousMuse=Muse::Luma,faceMuse=Muse::Luma;Activity lastActivity=Activity::Idle;
     FacePose lastFace=facePose(Muse::Luma,Activity::Idle,{},true),faceFrom=lastFace;
     SpeechFrame speechFrame;double speechUpdatedAt=0.,identityChangedAt=0.,faceChangedAt=0.;
-    VoiceControls voiceControls;VoiceStatus voiceStatus;std::function<void()> recognitionRequest;
+    VoiceControls voiceControls;VoiceStatus voiceStatus;std::function<void()> recognitionRequest,dialogueRequest;
     std::function<void(Muse,int)> voiceStart;std::function<void()> voiceStop;std::function<VoiceStatus()> voicePoll;std::function<void(float)> voiceGain;
     Session session;std::function<bool(const Groove&,double)> previewPlay;std::function<void()> previewStop;std::function<bool()> previewRunning,previewPreparing;std::function<juce::String()> previewError;bool auditionActive=false;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true,lastSpeechActive=false;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate,audition,stopButton,insertButton;InsertRequest insertRequest;juce::ToggleButton reduced,kitMode;juce::Slider level;std::function<juce::String(const Groove&,double)> kitPlay;std::function<void(float)> previewGain;std::function<double()> previewPosition;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
 };

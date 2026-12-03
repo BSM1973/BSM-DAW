@@ -37,11 +37,13 @@ inline juce::String psEncoded(const juce::String& ascii){
     for(const char* p=ascii.toRawUTF8();*p;++p){bytes.push_back(static_cast<unsigned char>(*p));bytes.push_back(0);}
     return juce::Base64::toBase64(bytes.data(),bytes.size());
 }
-inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel){
+inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel,juce::String spokenText={}){
     SpeechRender out;
     const auto i=static_cast<unsigned>(muse);
     if(i>=voiceProfiles.size()){out.error=utf8("Identité vocale invalide.");return out;}
     const auto profile=voiceProfiles[i];speed=std::clamp(speed,70,130);
+    spokenText=spokenText.trim();if(spokenText.isEmpty())spokenText=utf8(profile.text);
+    spokenText=spokenText.substring(0,300);
     const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
         .getChildFile("Liberty-Muses-"+juce::Uuid().toString());
     struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
@@ -71,7 +73,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     out.voice=french[int(i)%french.size()];
     const auto audio=dir.getChildFile("speech.aiff");
     const auto text=dir.getChildFile("speech.txt");
-    if(!text.replaceWithText(utf8(profile.text))){out.error=utf8("Texte vocal indisponible.");return out;}
+    if(!text.replaceWithText(spokenText)){out.error=utf8("Texte vocal indisponible.");return out;}
     if(!child.start(juce::StringArray{"/usr/bin/say","-v",out.voice,"-r",juce::String(profile.wpm*speed/100),"-o",audio.getFullPathName(),"-f",text.getFullPathName()},0)){
         out.error=utf8("Impossible de lancer la synthèse macOS.");return out;
     }
@@ -88,7 +90,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
        +"$n=$v["+juce::String(int(i))+" % $v.Count].VoiceInfo.Name; $s.SelectVoice($n); $s.Rate="+juce::String(std::clamp(profile.rate+(speed-100)/10,-10,10))+"; "
        +"$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(audio.getFullPathName())+"')); "
        +"$m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(meta.getFullPathName())+"')); "
-       +"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(utf8(profile.text))+"')); "
+       +"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(spokenText)+"')); "
        +"$s.SetOutputToWaveFile($p); $s.Speak($t); $s.SetOutputToNull(); [IO.File]::WriteAllText($m,([string]$v.Count+[Environment]::NewLine+$n),[Text.Encoding]::UTF8); "
        +"} finally {$s.Dispose()} } catch {exit 4}; exit 0";
     if(!exe.existsAsFile()||!child.start(juce::StringArray{exe.getFullPathName(),"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",psEncoded(script)},0)){
