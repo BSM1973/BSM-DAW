@@ -53,6 +53,23 @@ inline bool runDialogueSmoke(){
     const auto cancelledTeam=runTeam(ctx,plan,{},"test",teamCancel,[&](const juce::String&,const std::atomic<bool>&){++calls;teamCancel.store(true);return DialogueResult{"ignored",{},false};});
     if(!cancelledTeam.cancelled||!cancelledTeam.turns.empty()||calls!=1)return fail("cancel team inference");
     std::printf("MUSES TEAM: %d routes, serial model calls, shared context, playback queue and cancellation; project MIDI pitch/rhythm facts passed (mock inference only)\n",routes);
+    const auto phrase=generatePhrase({2,true,PhraseKind::Harmony,1,65});
+    juce::MemoryOutputStream midi;
+    if(!writeMusesPhraseMidi(phrase,137.5,midi))return fail("phrase MIDI export");
+    juce::MemoryInputStream input(midi.getData(),midi.getDataSize(),false);juce::MidiFile parsed;
+    if(!parsed.readFrom(input)||parsed.getTimeFormat()!=Phrase::ppq||parsed.getNumTracks()!=1)return fail("phrase MIDI round trip");
+    const auto* seq=parsed.getTrack(0);int on=0,off=0;
+    for(int i=0;i<seq->getNumEvents();++i){const auto& msg=seq->getEventPointer(i)->message;if(msg.isNoteOn())++on;else if(msg.isNoteOff())++off;}
+    if(on!=int(phrase.notes.size())||off!=on)return fail("phrase MIDI note inventory");
+    DialogueContext workshopContext=ctx;workshopContext.project.numerator=4;workshopContext.project.denominator=4;
+    PhraseWorkshop workshop(workshopContext);workshop.setSize(530,420);workshop.generateNow();
+    if(!validPhrase(workshop.currentPhrase())||!workshop.createComponentSnapshot(workshop.getLocalBounds(),true,1.f).isValid())return fail("native phrase workshop");
+    for(int i=0;i<workshop.getNumChildComponents();++i){
+        auto* a=workshop.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!workshop.getLocalBounds().contains(a->getBounds()))return fail("phrase workshop bounds");
+        for(int j=i+1;j<workshop.getNumChildComponents();++j){auto* b=workshop.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("phrase workshop overlap");}
+    }
+    std::printf("MUSES COLLABORATION: native workshop, MIDI export and round trip passed\n");
     // Real sample blocks drive acoustic shapes. These are test signals,
     // not phoneme ground truth or a physical playback test.
     juce::AudioBuffer<float> pcm(2,960);

@@ -305,7 +305,7 @@ target_link_libraries(LibertyTrackFoldersSmoke PRIVATE juce::juce_core)
 add_test(NAME LibertyTrackFoldersSmoke COMMAND LibertyTrackFoldersSmoke)
 
 # MUSES v0.1.1: local model regression tests, no audio engine changes.
-foreach(t LibertyMusesFoundationSmoke LibertyMusesSessionSmoke LibertyMusesTransportSmoke LibertyMusesKitBridgeSmoke)
+foreach(t LibertyMusesFoundationSmoke LibertyMusesSessionSmoke LibertyMusesTransportSmoke LibertyMusesKitBridgeSmoke LibertyMusesPhraseSmoke)
  add_executable(${t} Tests/${t}.cpp)
  target_include_directories(${t} PRIVATE Source)
  target_compile_features(${t} PRIVATE cxx_std_17)

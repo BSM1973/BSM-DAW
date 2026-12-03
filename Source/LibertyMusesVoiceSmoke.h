@@ -37,7 +37,7 @@ inline bool runVoiceEngineSmoke(){
     // Headless CI can lack French voices. Explicitly report missing language
     // instead of pretending that English playback or fixtures qualify speech.
     std::atomic<bool> cancel{false};
-    int rendered=0,minCount=1000;
+    int rendered=0,minCount=1000;juce::StringArray distinct;std::size_t largestPcm=0;const auto begin=std::chrono::steady_clock::now();
     for(auto id:identities){
         auto result=synthesizeMuse(id.id,100,cancel);
         if(result.unavailable){std::printf("MUSES VOICE: French voice unavailable; actual speech qualification skipped (%s)\n",result.error.toRawUTF8());return true;}
@@ -45,10 +45,10 @@ inline bool runVoiceEngineSmoke(){
             std::fprintf(stderr,"MUSES VOICE: %s\n",result.error.toRawUTF8());return false;
         }
         if(result.pcm->getMagnitude(0,result.pcm->getNumSamples())<=1.e-6f)return fail("silent speech");
-        minCount=std::min(minCount,result.voiceCount);++rendered;
+        minCount=std::min(minCount,result.voiceCount);distinct.addIfNotAlreadyThere(result.voice);largestPcm=std::max(largestPcm,size_t(result.pcm->getNumSamples())*size_t(result.pcm->getNumChannels())*sizeof(float));++rendered;
         std::printf("MUSES VOICE: %.*s actual French PCM; voice=%s; rate=%.0f; frames=%d\n",int(id.name.size()),id.name.data(),result.voice.toRawUTF8(),result.sampleRate,result.pcm->getNumSamples());
     }
-    std::printf("MUSES VOICE: %d rendered utterances; %d French voices available; physical playback not tested\n",rendered,minCount);
+    std::printf("MUSES VOICE: %d rendered utterances; %d French voices available; %d distinct voices used; elapsed_ms=%.3f peak_single_pcm_bytes=%zu; physical playback not tested\n",rendered,minCount,distinct.size(),std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count(),largestPcm);
     return rendered==5;
 }
 }

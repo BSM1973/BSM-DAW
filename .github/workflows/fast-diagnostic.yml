@@ -12,6 +12,18 @@ on:
   workflow_dispatch:
 
 jobs:
+  muses-portable-qualification:
+    name: MUSES portable C++ qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and qualify MUSES foundations, session, transport, kit and phrase independently
+        run: |
+          for test in LibertyMusesFoundationSmoke LibertyMusesSessionSmoke LibertyMusesTransportSmoke LibertyMusesKitBridgeSmoke LibertyMusesPhraseSmoke; do
+            c++ -std=c++17 -O2 -UNDEBUG -I Source "Tests/$test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
   # Independent, fast console regressions. They run even if GitHub cannot
   # allocate a hosted macOS ARM64 machine for the complete application.
   mixer-unit-regressions:
@@ -407,7 +419,7 @@ jobs:
         run: build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty --arrangement-tools-test
 
       - name: Run Drum Sampler regression tests
-        run: ctest --test-dir build-fast --output-on-failure -R 'DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke|LibertyMusesDialogueSmoke'
+        run: ctest --test-dir build-fast --output-on-failure -V -R 'DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke|LibertyMusesDialogueSmoke|LibertyMusesPhraseSmoke'
 
       - name: Test real Step Sequencer project XML roundtrip (3 fresh launches)
         shell: bash
@@ -643,7 +655,7 @@ jobs:
       - name: Compile application and regression executables
         run: cmake --build build-win --config Release --parallel 2
       - name: Run native DSP and browser regressions
-        run: ctest --test-dir build-win -C Release --output-on-failure -V -R "LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests|LibertyEditionCatalogSmoke|DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke|LibertyMusesDialogueSmoke"
+        run: ctest --test-dir build-win -C Release --output-on-failure -V -R "LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests|LibertyEditionCatalogSmoke|DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke|LibertyMusesDialogueSmoke|LibertyMusesPhraseSmoke"
       - name: Warp master validation and native WAV export (Windows)
         shell: pwsh
         run: |

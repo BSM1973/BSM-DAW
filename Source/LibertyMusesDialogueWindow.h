@@ -3,6 +3,7 @@
 #include "LibertyMusesTeam.h"
 #include "LibertyMusesVoiceEngine.h"
 #include "LibertyMusesAvatar.h"
+#include "LibertyMusesPhraseWorkshop.h"
 #include <ctime>
 #include <juce_gui_basics/juce_gui_basics.h>
 namespace liberty::muses {
@@ -19,6 +20,8 @@ public:
         for(auto* b:{&send,&cancel,&clear,&speak,&stop})addAndMakeVisible(*b);
         collective.setButtonText(utf8("Discussion collective (3 MUSES max.)"));addAndMakeVisible(collective);
         collective.onClick=[this]{cancelWork();lastAnswer.clear();renderHistory();resized();refresh();repaint();};
+        workshop.setButtonText("Atelier MIDI");addAndMakeVisible(workshop);
+        workshop.onClick=[this]{if(!getContext||future.valid())return;cancelWork();auto ctx=getContext();juce::DialogWindow::LaunchOptions options;options.dialogTitle="LIBERTY MUSES - ATELIER MIDI";options.dialogBackgroundColour=juce::Colour(0xff101821);auto* content=new PhraseWorkshop(std::move(ctx));content->setSize(530,420);options.content.setOwned(content);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
         status.setColour(juce::Label::textColourId,juce::Colour(0xffd5e8f4));addAndMakeVisible(status);
         send.onClick=[this]{submit();};cancel.onClick=[this]{cancelWork();setStatus(utf8("Demande annulée."));refresh();};
         clear.onClick=[this]{cancelWork();if(collective.getToggleState())shared.clear(Muse::Luma);else history.clear(muse);lastAnswer.clear();renderHistory();refresh();};
@@ -81,7 +84,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(collective.getToggleState()?174:110);
-        collective.setBounds(a.removeFromTop(24));
+        auto modeRow=a.removeFromTop(24);workshop.setBounds(modeRow.removeFromRight(112));modeRow.removeFromRight(6);collective.setBounds(modeRow);
         status.setBounds(a.removeFromTop(24));a.removeFromTop(5);
         auto bottom=a.removeFromBottom(30);const int third=(bottom.getWidth()-12)/3;
         clear.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);speak.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);stop.setBounds(bottom);
@@ -148,6 +151,7 @@ private:
     void refresh(){
         const bool busy=future.valid(),safe=safeToSpeak&&safeToSpeak();
         send.setEnabled(!busy&&safe&&!question.getText().trim().isEmpty());cancel.setEnabled(busy);
+        workshop.setEnabled(!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         question.setEnabled(!busy);clear.setEnabled(!busy);collective.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         speak.setEnabled(!busy&&safe&&!lastAnswer.isEmpty()&&!voiceStatus.preparing&&!voiceStatus.playing);
         stop.setEnabled(voiceStatus.preparing||voiceStatus.playing);
@@ -157,7 +161,7 @@ private:
     FacePose displayed,transitionFrom;Activity lastActivity=Activity::Idle;double avatarStart=juce::Time::getMillisecondCounterHiRes(),transitionAt=avatarStart;
     Muse muse=Muse::Luma,lastSpeaker=Muse::Luma;int speed=100;DialogueHistory history,shared;
     TeamSpeechQueue speechQueue;bool requestGroup=false;juce::ToggleButton collective;
-    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop;
+    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop;
     std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
 };
 class DialogueWindow final:public juce::DocumentWindow{

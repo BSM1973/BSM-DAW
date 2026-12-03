@@ -1,0 +1,90 @@
+#pragma once
+#include "LibertyMusesPhrase.h"
+#include "LibertyMusesDialogue.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+namespace liberty::muses {
+inline bool writeMusesPhraseMidi(const Phrase& phrase,double bpm,juce::OutputStream& out){
+    if(!validPhrase(phrase)||!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+    juce::MidiMessageSequence track;
+    auto tempo=juce::MidiMessage::tempoMetaEvent(int(std::lround(60000000./bpm)));tempo.setTimeStamp(0.);track.addEvent(tempo);
+    auto meter=juce::MidiMessage::timeSignatureMetaEvent(4,4);meter.setTimeStamp(0.);track.addEvent(meter);
+    for(const auto& n:phrase.notes){
+        auto on=juce::MidiMessage::noteOn(1,n.pitch,juce::uint8(n.velocity));on.setTimeStamp(n.tick);track.addEvent(on);
+        auto off=juce::MidiMessage::noteOff(1,n.pitch);off.setTimeStamp(n.tick+n.duration);track.addEvent(off);
+    }
+    auto end=juce::MidiMessage::endOfTrack();end.setTimeStamp(Phrase::length);track.addEvent(end);
+    track.updateMatchedPairs();juce::MidiFile file;file.setTicksPerQuarterNote(Phrase::ppq);file.addTrack(track);
+    return file.writeTo(out,0);
+}
+class PhraseWorkshop final:public juce::Component{
+public:
+    explicit PhraseWorkshop(DialogueContext ctx):context(std::move(ctx)){
+        setOpaque(true);
+        const juce::StringArray roots{"Do","Do#","Ré","Ré#","Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"};
+        for(int i=0;i<roots.size();++i)root.addItem(roots[i],i+1);
+        mode.addItem("Majeur",1);mode.addItem("Mineur naturel",2);
+        kind.addItem(utf8("Mélodie"),1);kind.addItem("Accords",2);kind.addItem("Basse",3);
+        for(int i=0;i<3;++i)variant.addItem(juce::String("Variante ")+juce::String(i+1),i+1);
+        for(auto* box:{&root,&mode,&kind,&variant}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);box->onChange=[this]{phrase={};refresh();repaint();};}
+        generate.setButtonText(utf8("Générer la proposition"));save.setButtonText("Exporter MIDI");
+        addAndMakeVisible(generate);addAndMakeVisible(save);addAndMakeVisible(status);
+        status.setColour(juce::Label::textColourId,juce::Colour(0xffd5e8f4));
+        generate.onClick=[this]{generateNow();};save.onClick=[this]{exportMidi();};
+        refresh();
+    }
+    void generateNow(){
+        if(!compatible())return;
+        phrase=generatePhrase({root.getSelectedId()-1,mode.getSelectedId()==2,PhraseKind(kind.getSelectedId()-1),variant.getSelectedId()-1,65});
+        refresh();repaint();
+    }
+    const Phrase& currentPhrase()const noexcept{return phrase;}
+    void paint(juce::Graphics& g)override{
+        g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xffbf88ed));g.setFont(19.f);
+        g.drawText("ARIA / ATLAS - ATELIER MIDI",12,8,getWidth()-24,28,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
+        g.drawFittedText(utf8("4 mesures · tonalité choisie par le musicien · export MIDI, puis import dans le Piano Roll"),12,40,getWidth()-24,36,juce::Justification::centredLeft,2);
+        const auto area=juce::Rectangle<float>(12.f,156.f,float(getWidth()-24),float(std::max(0,getHeight()-208)));
+        g.setColour(juce::Colour(0xff0a131c));g.fillRoundedRectangle(area,4.f);
+        if(!validPhrase(phrase)||area.isEmpty())return;
+        int low=127,high=0;for(auto n:phrase.notes){low=std::min(low,n.pitch);high=std::max(high,n.pitch);}
+        const float row=area.getHeight()/float(std::max(1,high-low+1));
+        for(int beat=0;beat<=16;++beat){g.setColour(juce::Colour(beat%4==0?0xff526575:0xff24323e));const float x=area.getX()+area.getWidth()*beat/16.f;g.drawVerticalLine(int(x),area.getY(),area.getBottom());}
+        g.setColour(juce::Colour(0xffbf88ed));
+        for(const auto& n:phrase.notes){
+            const float x=area.getX()+area.getWidth()*float(n.tick)/Phrase::length;
+            const float width=area.getWidth()*float(n.duration)/Phrase::length;
+            g.fillRoundedRectangle(x,area.getY()+row*float(high-n.pitch)+1.f,std::max(1.f,width-1.f),std::max(1.f,row-2.f),2.f);
+        }
+    }
+    void resized()override{
+        auto a=getLocalBounds().reduced(12);a.removeFromTop(68);
+        auto top=a.removeFromTop(28);const int half=(top.getWidth()-6)/2;root.setBounds(top.removeFromLeft(half));top.removeFromLeft(6);mode.setBounds(top);
+        a.removeFromTop(6);auto second=a.removeFromTop(28);kind.setBounds(second.removeFromLeft(half));second.removeFromLeft(6);variant.setBounds(second);
+        auto bottom=a.removeFromBottom(30);generate.setBounds(bottom.removeFromLeft(half));bottom.removeFromLeft(6);save.setBounds(bottom);
+        status.setBounds(12,getHeight()-74,getWidth()-24,24);
+    }
+private:
+    bool compatible()const{return context.project.available&&context.project.numerator==4&&context.project.denominator==4&&std::isfinite(context.bpm)&&context.bpm>=20.&&context.bpm<=400.;}
+    void refresh(){
+        generate.setEnabled(compatible());save.setEnabled(compatible()&&validPhrase(phrase));
+        status.setText(!compatible()?utf8("Projet 4/4 et tempo valide requis."):validPhrase(phrase)?juce::String(int(phrase.notes.size()))+utf8(" notes · ")+juce::String(context.bpm,2)+" BPM":utf8("Choisissez une tonalité et générez une proposition."),juce::dontSendNotification);
+    }
+    void exportMidi(){
+        if(!validPhrase(phrase)||!compatible())return;
+        const auto snapshot=phrase;const auto bpm=context.bpm;
+        chooser=std::make_unique<juce::FileChooser>(utf8("Exporter la proposition MIDI"),juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Liberty-MUSES.mid"),"*.mid");
+        juce::Component::SafePointer<PhraseWorkshop> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe,snapshot,bpm](const juce::FileChooser& f){
+            auto* p=safe.getComponent();if(!p)return;
+            auto file=f.getResult();if(file==juce::File{})return;
+            if(!file.hasFileExtension("mid")&&!file.hasFileExtension("midi")){p->status.setText(utf8("Extension .mid ou .midi requise."),juce::dontSendNotification);return;}
+            juce::MemoryOutputStream bytes;
+            const bool ok=writeMusesPhraseMidi(snapshot,bpm,bytes)&&file.replaceWithData(bytes.getData(),bytes.getDataSize());
+            p->status.setText(ok?utf8("MIDI exporté. Importez-le dans votre projet."):utf8("Échec de l’export MIDI."),juce::dontSendNotification);
+        });
+    }
+    DialogueContext context;Phrase phrase;
+    juce::ComboBox root,mode,kind,variant;juce::TextButton generate,save;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
+};
+}
