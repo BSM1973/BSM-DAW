@@ -324,3 +324,7 @@ set_tests_properties(LibertyMusesNativePanelSmoke PROPERTIES TIMEOUT 60)
 # MUSES: native ARRANGER transaction and shared undo/redo.
 add_test(NAME LibertyMusesArrangementTransactionSmoke COMMAND BSM_DAW --muses-arranger-transaction-test)
 set_tests_properties(LibertyMusesArrangementTransactionSmoke PROPERTIES TIMEOUT 90)
+
+# First local TTS and native voice control qualification.
+add_test(NAME LibertyMusesVoiceEngineSmoke COMMAND BSM_DAW --muses-voice-test)
+set_tests_properties(LibertyMusesVoiceEngineSmoke PROPERTIES TIMEOUT 150)

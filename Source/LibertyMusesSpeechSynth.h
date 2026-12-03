@@ -1,0 +1,135 @@
+#pragma once
+#include "LibertyMusesFace.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <atomic>
+#include <memory>
+#include <vector>
+namespace liberty::muses {
+// Initial utterances are deliberately fixed, not a fictional conversation.
+struct VoiceProfile{const char* text;int wpm,rate;};
+inline constexpr std::array<VoiceProfile,5> voiceProfiles{{
+ {"Bonjour, je suis Luma. Je peux vous accompagner dans votre apprentissage musical.",155,0},
+ {"Salut, je suis Pulse. Prêt à explorer un nouveau rythme ?",185,2},
+ {"Bonjour, je suis Aria. Explorons ensemble de nouvelles mélodies.",145,-2},
+ {"Je suis Atlas. Construisons un arrangement musical clair et cohérent.",150,-1},
+ {"Je suis Nexus. Explorons les possibilités de la synthèse sonore.",170,1}
+}};
+struct SpeechRender {
+    std::unique_ptr<juce::AudioBuffer<float>> pcm;
+    double sampleRate=0.;
+    juce::String voice,error;
+    int voiceCount=0;
+    bool unavailable=false,cancelled=false;
+};
+inline juce::String utf8(const char* s){return juce::String::fromUTF8(s);}
+inline bool waitSpeechProcess(juce::ChildProcess& child,const std::atomic<bool>& cancel,int timeoutMs){
+    const auto deadline=juce::Time::getMillisecondCounterHiRes()+timeoutMs;
+    while(!cancel.load(std::memory_order_relaxed)&&juce::Time::getMillisecondCounterHiRes()<deadline){
+        if(child.waitForProcessToFinish(50))return true;
+    }
+    child.kill();child.waitForProcessToFinish(1000);return false;
+}
+inline juce::String speechBase64(const juce::String& s){
+    return juce::Base64::toBase64(s.toRawUTF8(),s.getNumBytesAsUTF8());
+}
+inline juce::String psEncoded(const juce::String& ascii){
+    std::vector<unsigned char> bytes;
+    for(const char* p=ascii.toRawUTF8();*p;++p){bytes.push_back(static_cast<unsigned char>(*p));bytes.push_back(0);}
+    return juce::Base64::toBase64(bytes.data(),bytes.size());
+}
+inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel){
+    SpeechRender out;
+    const auto i=static_cast<unsigned>(muse);
+    if(i>=voiceProfiles.size()){out.error=utf8("Identité vocale invalide.");return out;}
+    const auto profile=voiceProfiles[i];speed=std::clamp(speed,70,130);
+    const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("Liberty-Muses-"+juce::Uuid().toString());
+    struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+    if(cancel.load()){out.cancelled=true;return out;}
+    if(dir.createDirectory().failed()){out.error=utf8("Dossier vocal temporaire indisponible.");return out;}
+    juce::ChildProcess child;
+    auto failure=[&](const char* reason){out.cancelled=cancel.load();if(!out.cancelled)out.error=utf8(reason);};
+#if JUCE_MAC
+    if(!child.start(juce::StringArray{"/usr/bin/say","-v","?"},juce::ChildProcess::wantStdOut)){
+        out.error=utf8("Synthèse vocale macOS indisponible.");return out;
+    }
+    // Voice inventories are bounded by the operating system. Never block
+    // indefinitely if the child fails to exit or its pipe fills.
+    if(!waitSpeechProcess(child,cancel,6000)||child.getExitCode()!=0){failure("Inventaire des voix macOS indisponible.");return out;}
+    juce::StringArray lines;lines.addLines(child.readAllProcessOutput());
+    juce::StringArray french;
+    for(const auto& line:lines){
+        const auto head=line.upToFirstOccurrenceOf("#",false,false).trim();
+        const int space=head.lastIndexOfChar(' ');
+        if(space<0)continue;
+        const auto locale=head.substring(space+1).trim();
+        if(locale.startsWithIgnoreCase("fr_")||locale.startsWithIgnoreCase("fr-"))
+            french.addIfNotAlreadyThere(head.substring(0,space).trim());
+    }
+    french.sort(true);out.voiceCount=french.size();
+    if(french.isEmpty()){out.unavailable=true;out.error=utf8("Installez une voix française dans les réglages macOS.");return out;}
+    out.voice=french[int(i)%french.size()];
+    const auto audio=dir.getChildFile("speech.aiff");
+    const auto text=dir.getChildFile("speech.txt");
+    if(!text.replaceWithText(utf8(profile.text))){out.error=utf8("Texte vocal indisponible.");return out;}
+    if(!child.start(juce::StringArray{"/usr/bin/say","-v",out.voice,"-r",juce::String(profile.wpm*speed/100),"-o",audio.getFullPathName(),"-f",text.getFullPathName()},0)){
+        out.error=utf8("Impossible de lancer la synthèse macOS.");return out;
+    }
+#elif JUCE_WINDOWS
+    const auto audio=dir.getChildFile("speech.wav");
+    const auto meta=dir.getChildFile("voice.txt");
+    // All dynamic data are base64 UTF-8 literals, never interpolated code.
+    // Use only the installed Windows desktop TTS API, no network service.
+    const auto root=juce::SystemStats::getEnvironmentVariable("SystemRoot","C:\\Windows");
+    const auto exe=juce::File(root).getChildFile("System32/WindowsPowerShell/v1.0/powershell.exe");
+    const auto script=juce::String("$ErrorActionPreference='Stop';try { Add-Type -AssemblyName System.Speech; ")
+       +"$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { "
+       +"$v=@($s.GetInstalledVoices() | Where-Object {$_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'fr'} | Sort-Object {$_.VoiceInfo.Name}); if($v.Count -eq 0){exit 3}; "
+       +"$n=$v["+juce::String(int(i))+" % $v.Count].VoiceInfo.Name; $s.SelectVoice($n); $s.Rate="+juce::String(std::clamp(profile.rate+(speed-100)/10,-10,10))+"; "
+       +"$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(audio.getFullPathName())+"')); "
+       +"$m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(meta.getFullPathName())+"')); "
+       +"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(utf8(profile.text))+"')); "
+       +"$s.SetOutputToWaveFile($p); $s.Speak($t); $s.SetOutputToNull(); [IO.File]::WriteAllText($m,([string]$v.Count+[Environment]::NewLine+$n),[Text.Encoding]::UTF8); "
+       +"} finally {$s.Dispose()} } catch {exit 4}; exit 0";
+    if(!exe.existsAsFile()||!child.start(juce::StringArray{exe.getFullPathName(),"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",psEncoded(script)},0)){
+        out.error=utf8("Synthèse vocale Windows indisponible.");return out;
+    }
+#else
+    out.unavailable=true;out.error=utf8("Synthèse vocale non prise en charge sur ce système.");return out;
+    const auto audio=dir.getChildFile("speech.wav");
+#endif
+    if(!waitSpeechProcess(child,cancel,15000)){failure("Synthèse vocale interrompue ou trop longue.");return out;}
+#if JUCE_WINDOWS
+    if(child.getExitCode()==3){out.unavailable=true;out.error=utf8("Installez une voix française compatible System.Speech dans Windows.");return out;}
+    if(child.getExitCode()==0){
+        juce::StringArray lines;lines.addLines(meta.loadFileAsString());
+        if(lines.size()>=2){out.voiceCount=lines[0].getIntValue();out.voice=lines[1].trim();}
+    }
+#endif
+    if(child.getExitCode()!=0||out.voice.isEmpty()||out.voiceCount<1){failure("Le moteur vocal n'a pas produit de voix française.");return out;}
+    if(cancel.load()){out.cancelled=true;return out;}
+    // Bounded PCM decode. All allocation and synthesis occurs on the worker.
+    juce::AudioFormatManager formats;formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(audio));
+    if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000.||reader->sampleRate>192000.||
+       reader->lengthInSamples<1||reader->lengthInSamples>reader->sampleRate*20.||reader->numChannels<1||reader->numChannels>2){
+        out.error=utf8("Fichier vocal PCM invalide.");return out;
+    }
+    out.sampleRate=reader->sampleRate;
+    const auto count=static_cast<int>(reader->lengthInSamples);
+    auto pcm=std::make_unique<juce::AudioBuffer<float>>(2,count);pcm->clear();
+    if(!reader->read(pcm.get(),0,count,0,true,true)){out.error=utf8("Lecture PCM vocale impossible.");return out;}
+    if(reader->numChannels==1)pcm->copyFrom(1,0,*pcm,0,0,count);
+    float peak=0.f;
+    for(int ch=0;ch<2;++ch)for(int n=0;n<count;++n){
+        const float x=pcm->getSample(ch,n);
+        if(!std::isfinite(x)){out.error=utf8("PCM vocal non fini.");return out;}
+        peak=std::max(peak,std::abs(x));
+    }
+    if(peak<1.e-6f){out.error=utf8("Le moteur a produit un signal silencieux.");return out;}
+    if(peak>.8f)pcm->applyGain(.8f/peak);
+    const auto fade=std::min(count,64);
+    for(int ch=0;ch<2;++ch){pcm->applyGainRamp(ch,0,fade,0.f,1.f);pcm->applyGainRamp(ch,count-fade,fade,1.f,0.f);pcm->setSample(ch,count-1,0.f);}
+    out.pcm=std::move(pcm);return out;
+}
+}
