@@ -28,6 +28,8 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
     std::sort(onsets.begin(),onsets.end());
     for(size_t i=1;i<onsets.size();++i)if(onsets[i]==onsets[i-1])++out.simultaneous;
     out.density=double(out.notes)*960./double(lengthTicks);
+    out.meanVelocity=totalVelocity/out.notes;out.meanDurationBeats=totalDuration/(960.*out.notes);
+    if(!percussion&&totalDuration>0.)for(double& weight:out.durationWeights)weight/=totalDuration;
     out.available=true;return out;
 }
 struct ProjectFacts{

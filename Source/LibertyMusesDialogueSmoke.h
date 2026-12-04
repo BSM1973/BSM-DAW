@@ -25,6 +25,7 @@ inline bool runDialogueSmoke(){
     const std::vector<TestNote> notes{{0,240,60,100,false,100},{0,240,64,100,false,100},{0,240,67,100,false,100},{241,120,62,80,false,100},{480,120,61,80,true,100}};
     const auto facts=analyzeMusesClip(notes,960,false);
     if(!facts.available||facts.notes!=4||facts.offGrid!=1||facts.simultaneous!=2||facts.density!=4.||facts.pitchClasses[0]!=1||facts.pitchClasses[4]!=1||facts.pitchClasses[7]!=1)return fail("active clip facts");
+    if(facts.lowPitch!=60||facts.highPitch!=67||facts.meanVelocity!=95.||std::abs(facts.meanDurationBeats-.21875)>1.e-9||std::abs(facts.durationWeights[0]-2./7.)>1.e-9)return fail("weighted context metrics");
     const auto drums=analyzeMusesClip(notes,960,true);
     if(!drums.available||!drums.percussion||std::any_of(drums.pitchClasses.begin(),drums.pitchClasses.end(),[](int n){return n!=0;}))return fail("percussion harmonic exclusion");
     if(analyzeMusesClip(notes,0,false).available)return fail("invalid clip");
@@ -64,13 +65,16 @@ inline bool runDialogueSmoke(){
     for(int i=0;i<seq->getNumEvents();++i){const auto& msg=seq->getEventPointer(i)->message;if(msg.isNoteOn())++on;else if(msg.isNoteOff())++off;}
     if(on!=int(phrase.notes.size())||off!=on)return fail("phrase MIDI note inventory");
     DialogueContext workshopContext=ctx;workshopContext.project.numerator=4;workshopContext.project.denominator=4;
-    PhraseWorkshop workshop(workshopContext);workshop.setSize(620,520);workshop.generateNow();
+    PhraseWorkshop workshop(workshopContext);workshop.setSize(620,554);workshop.generateNow();
     if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase())||!workshop.createComponentSnapshot(workshop.getLocalBounds(),true,1.f).isValid())return fail("native phrase workshop");
+    juce::ComboBox* creativeSelector=nullptr;juce::ComboBox* articulationSelector=nullptr;
     juce::ComboBox* kindSelector=nullptr;juce::ComboBox* variantSelector=nullptr;juce::Slider* intensity=nullptr;
     for(int i=0;i<workshop.getNumChildComponents();++i){
         if(auto* box=dynamic_cast<juce::ComboBox*>(workshop.getChildComponent(i))){
             if(box->getItemText(0)==utf8("Mélodie"))kindSelector=box;
             if(box->getItemText(0)=="Variante 1")variantSelector=box;
+            if(box->getItemText(0)=="Progressions classiques")creativeSelector=box;
+            if(box->getItemText(0)=="Articulation originale")articulationSelector=box;
         }
         if(auto* slider=dynamic_cast<juce::Slider*>(workshop.getChildComponent(i)))if(slider->getTooltip()==utf8("Intensité des vélocités MIDI"))intensity=slider;
     }
@@ -84,6 +88,14 @@ inline bool runDialogueSmoke(){
     if(workshop.hasBank()||!workshop.currentPhrase().notes.empty())return fail("energy invalidates bank");
     workshop.generateNow();
     if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("bank regeneration");
+    if(!creativeSelector||!articulationSelector)return fail("creative controls");
+    for(int family=1;family<=4;++family)for(int articulation=1;articulation<=3;++articulation){
+        creativeSelector->setSelectedId(family,juce::dontSendNotification);creativeSelector->onChange();
+        articulationSelector->setSelectedId(articulation,juce::dontSendNotification);articulationSelector->onChange();
+        if(workshop.hasBank())return fail("creative invalidation");
+        workshop.generateNow();if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("creative native generation");
+    }
+    std::printf("MUSES CREATIVE UI: 12 profile combinations and regeneration passed\n");
     std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
     for(int i=0;i<workshop.getNumChildComponents();++i){
         auto* a=workshop.getChildComponent(i);if(!a->isVisible())continue;

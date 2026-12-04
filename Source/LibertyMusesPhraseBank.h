@@ -12,10 +12,26 @@ struct PhraseBank{
         return &parts[size_t(kind)][size_t(variant)];
     }
 };
-inline PhraseBank makePhraseBank(int root,bool minor,int energy){
+// Rank predefined diatonic progression families by sustained clip pitches.
+inline int suggestProgressionFamily(int root,bool minor,const ClipFacts& clip){
+    if(root<0||root>11||!clip.available||clip.percussion||clip.notes<3)return 0;
+    double sum=0.;for(double w:clip.durationWeights){if(!std::isfinite(w)||w<0.||w>1.)return 0;sum+=w;}
+    if(std::abs(sum-1.)>1.e-6)return 0;
+    const auto scale=phraseScale(minor);
+    double best=-1.;int selected=0;
+    for(int family=0;family<3;++family){
+        double score=0.;
+        for(int variant=0;variant<3;++variant)for(int degree:phraseProgression(family,variant)){
+            for(int tone=0;tone<3;++tone)score+=clip.durationWeights[size_t((root+scale[size_t((degree+2*tone)%7)])%12)]*(tone==0?1.5:1.);
+        }
+        if(score>best+1.e-9){best=score;selected=family;}
+    }
+    return selected;
+}
+inline PhraseBank makePhraseBank(int root,bool minor,int energy,int family=0,int articulation=0){
     PhraseBank result;
     for(int k=0;k<3;++k)for(int v=0;v<3;++v){
-        auto phrase=generatePhrase({root,minor,PhraseKind(k),v,energy});
+        auto phrase=generatePhrase({root,minor,PhraseKind(k),v,energy,family,articulation});
         if(!validPhrase(phrase))return {};
         result.parts[size_t(k)][size_t(v)]=std::move(phrase);
     }

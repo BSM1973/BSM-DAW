@@ -58,3 +58,6 @@ Préécoute simultanée des trois parties de la variante sélectionnée, panoram
 
 ## v0.2.18–v0.2.19 — insertion multipiste et mix de préécoute
 Insertion des trois parties de la variante sur trois pistes instrument existantes consécutives, sélection de la première piste et confirmation explicite des destinations. Prévalidation intégrale et transaction d’arrangement unique ; aucun changement de piste automatique. Réglages de niveau et inclusion des parties pour la préécoute uniquement (rendu relancé après modification, pas de mixage temps réel). Tests natifs de trois clips, fidélité des notes et Undo/Redo, 21 combinaisons de sélection et gain. Qualification CI et essais physiques ouverts.
+
+## v0.2.20–v0.2.23 — analyse et variations créatives
+Contexte MIDI actif enrichi par étendue, vélocité et durée moyennes, histogramme pondéré par durée. Trois familles de progressions diatoniques avec trois variantes chacune, mode adaptatif facultatif classant ces familles selon les durées du clip, sans inférer une tonalité certaine. Articulations originale, staccato, tenuto. Les paramètres restent explicites, la tonalité choisie par le musicien est préservée. Aucun changement de projet sans confirmation. Tests portables des 3888 parties créatives et 288 classements contextuels, 12 combinaisons UI. Qualification physique et inférence locale restent ouvertes.

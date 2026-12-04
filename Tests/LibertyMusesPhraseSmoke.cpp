@@ -55,6 +55,37 @@ int main(){
         clip.percussion=true;assert(suggestPhraseKeys(clip).empty());
         clip.percussion=false;clip.notes=8;assert(suggestPhraseKeys(clip).empty());++suggestions;
     }
+    int creative=0;
+    for(int root=0;root<12;++root)for(bool minor:{false,true})for(int family=0;family<3;++family)for(int articulation=0;articulation<3;++articulation)for(int energy:{0,100}){
+        const auto bank=makePhraseBank(root,minor,energy,family,articulation);
+        assert(bank.available);
+        const auto scale=phraseScale(minor);
+        for(int v=0;v<3;++v)for(int k=0;k<3;++k){
+            const auto* part=bank.get(k,v);assert(part&&validPhrase(*part));
+            for(const auto& n:part->notes){assert(std::find(scale.begin(),scale.end(),(n.pitch-root+120)%12)!=scale.end());}
+            if(k==1||k==2)for(int bar=0;bar<4;++bar){
+                const auto n=std::find_if(part->notes.begin(),part->notes.end(),[&](const auto& note){return note.tick==bar*3840;});
+                assert(n!=part->notes.end());assert(n->pitch%12==(root+scale[size_t(phraseProgression(family,v)[size_t(bar)])])%12);
+            }
+            if(articulation==1){
+                const auto original=generatePhrase({root,minor,PhraseKind(k),v,energy,family,0});
+                assert(original.notes.size()==part->notes.size());
+                for(size_t i=0;i<part->notes.size();++i)assert(part->notes[i].duration<original.notes[i].duration);
+            }
+            ++creative;
+        }
+    }
+    assert(!makePhraseBank(0,false,65,3,0).available);
+    assert(!makePhraseBank(0,false,65,0,-1).available);
+    int adaptations=0;
+    for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
+        ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;
+        const int chosen=suggestProgressionFamily(root,minor,clip);
+        assert(chosen>=0&&chosen<3&&makePhraseBank(root,minor,65,chosen,0).available);
+        assert(chosen==suggestProgressionFamily(root,minor,clip));
+        clip.percussion=true;assert(suggestProgressionFamily(root,minor,clip)==0);++adaptations;
+    }
+    std::cout<<"MUSES CREATIVE: "<<creative<<" coordinated phrase cases, "<<adaptations<<" deterministic context rankings passed\n";
     std::cout<<"MUSES BANK: "<<banks<<" banks, "<<parts<<" coordinated parts, "<<suggestions<<" scale ranking cases passed\n";
     std::cout<<"MUSES PHRASE: "<<checks<<" deterministic scale, rhythm and duration scenarios passed\n";
 }

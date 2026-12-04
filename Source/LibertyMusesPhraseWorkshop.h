@@ -58,6 +58,12 @@ public:
         energy.setTooltip(utf8("Intensité des vélocités MIDI"));
         energyLabel.setText(utf8("Intensité"),juce::dontSendNotification);addAndMakeVisible(energyLabel);addAndMakeVisible(energy);
         energy.onValueChange=[this]{invalidateBank();};
+        family.addItem("Progressions classiques",1);family.addItem("Progressions cadentielles",2);family.addItem("Progressions modales",3);family.addItem("Adaptation au clip",4);
+        articulation.addItem("Articulation originale",1);articulation.addItem("Staccato",2);articulation.addItem("Tenuto",3);
+        for(auto* box:{&family,&articulation}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);box->onChange=[this]{invalidateBank();};}
+        family.setTooltip(utf8("Adaptation : classement de progressions diatoniques selon les durées des notes du clip actif."));
+        articulation.setTooltip(utf8("Modifie la durée et les accents, sans modifier la tonalité."));
+        family.setItemEnabled(4,context.project.clip.available&&!context.project.clip.percussion&&context.project.clip.notes>=3);
         candidates=suggestPhraseKeys(context.project.clip);
         keySuggestions.setTextWhenNothingSelected(utf8("Gammes compatibles avec le clip"));
         // Include all ties, with the exact membership count; no invented confidence.
@@ -102,7 +108,9 @@ public:
     void generateNow(){
         stopPreview();
         if(!compatible())return;
-        bank=makePhraseBank(root.getSelectedId()-1,mode.getSelectedId()==2,int(energy.getValue()));
+        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
+        const int selectedFamily=family.getSelectedId()==4?suggestProgressionFamily(tonic,minor,context.project.clip):family.getSelectedId()-1;
+        bank=makePhraseBank(tonic,minor,int(energy.getValue()),selectedFamily,articulation.getSelectedId()-1);
         selectBankPart();
     }
     const Phrase& currentPhrase()const noexcept{return phrase;}
@@ -112,7 +120,7 @@ public:
         g.drawText("ARIA / ATLAS - ATELIER MIDI",12,8,getWidth()-24,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
         g.drawFittedText(utf8("4 mesures · 3 parties coordonnées · écoute collective · export MIDI séparé ou multipiste"),12,40,getWidth()-24,36,juce::Justification::centredLeft,2);
-        const auto area=juce::Rectangle<float>(12.f,324.f,float(getWidth()-24),float(std::max(0,getHeight()-430)));
+        const auto area=juce::Rectangle<float>(12.f,358.f,float(getWidth()-24),float(std::max(0,getHeight()-464)));
         g.setColour(juce::Colour(0xff0a131c));g.fillRoundedRectangle(area,4.f);
         if(!validPhrase(phrase)||area.isEmpty())return;
         int low=127,high=0;for(auto n:phrase.notes){low=std::min(low,n.pitch);high=std::max(high,n.pitch);}
@@ -131,6 +139,7 @@ public:
         a.removeFromTop(6);auto second=a.removeFromTop(28);kind.setBounds(second.removeFromLeft(half));second.removeFromLeft(6);variant.setBounds(second);
         a.removeFromTop(6);keySuggestions.setBounds(a.removeFromTop(28));
         a.removeFromTop(6);auto intensity=a.removeFromTop(26);energyLabel.setBounds(intensity.removeFromLeft(76));energy.setBounds(intensity);
+        a.removeFromTop(6);auto creative=a.removeFromTop(28);family.setBounds(creative.removeFromLeft(half));creative.removeFromLeft(6);articulation.setBounds(creative);
         a.removeFromTop(6);auto collective=a.removeFromTop(26);ensemble.setBounds(collective.removeFromLeft(half));collective.removeFromLeft(6);exportAll.setBounds(collective);
         a.removeFromTop(6);auto mix=a.removeFromTop(28);
         for(size_t k=0;k<3;++k){
@@ -174,6 +183,6 @@ private:
         });
     }
     DialogueContext context;Phrase phrase;PhraseBank bank;std::vector<KeyCandidate> candidates;juce::ComboBox keySuggestions;juce::Slider energy;juce::Label energyLabel;bool lastSafe=false;
-    juce::ComboBox root,mode,kind,variant;juce::TextButton generate,save,listen,halt,insert,ensemble,exportAll;InsertPhrase insertPhrase;InsertEnsemble insertEnsemble;juce::TextButton insertAll;std::array<juce::ToggleButton,3> partEnabled;std::array<juce::Slider,3> levels;std::unique_ptr<PhrasePreview> preview;std::function<bool()> safeToPreview;bool playing=false;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
+    juce::ComboBox root,mode,kind,variant,family,articulation;juce::TextButton generate,save,listen,halt,insert,ensemble,exportAll;InsertPhrase insertPhrase;InsertEnsemble insertEnsemble;juce::TextButton insertAll;std::array<juce::ToggleButton,3> partEnabled;std::array<juce::Slider,3> levels;std::unique_ptr<PhrasePreview> preview;std::function<bool()> safeToPreview;bool playing=false;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
 };
 }

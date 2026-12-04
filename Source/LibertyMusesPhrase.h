@@ -5,17 +5,31 @@
 namespace liberty::muses {
 // Four-bar, 4/4, explicit key: never guess a project's key from its notes.
 enum class PhraseKind{Melody,Harmony,Bass};
-struct PhraseSettings{int root=0;bool minor=false;PhraseKind kind=PhraseKind::Melody;int variant=0;int energy=65;};
+struct PhraseSettings{int root=0;bool minor=false;PhraseKind kind=PhraseKind::Melody;int variant=0;int energy=65;int family=0;int articulation=0;};
 struct Phrase{static constexpr int ppq=960,length=15360;std::vector<Note> notes;};
 inline std::array<int,7> phraseScale(bool minor){return minor?std::array<int,7>{0,2,3,5,7,8,10}:std::array<int,7>{0,2,4,5,7,9,11};}
+inline std::array<int,4> phraseProgression(int family,int variant){
+    constexpr int progressions[3][3][4]={
+        {{0,4,5,3},{0,3,1,4},{5,3,0,4}},
+        {{0,5,1,4},{0,1,4,0},{3,0,1,4}},
+        {{0,6,5,3},{5,4,3,0},{0,2,3,4}}
+    };
+    if(family<0||family>2||variant<0||variant>2)return {{0,0,0,0}};
+    const auto& p=progressions[family][variant];return {{p[0],p[1],p[2],p[3]}};
+}
 inline Phrase generatePhrase(PhraseSettings settings){
     Phrase out;
-    if(settings.root<0||settings.root>11||settings.variant<0||settings.variant>2||unsigned(settings.kind)>2)return out;
+    if(settings.root<0||settings.root>11||settings.variant<0||settings.variant>2||unsigned(settings.kind)>2||settings.family<0||settings.family>2||settings.articulation<0||settings.articulation>2)return out;
     const auto scale=phraseScale(settings.minor);const int energy=std::clamp(settings.energy,0,100);
-    constexpr std::array<std::array<int,4>,3> progressions{{{{0,4,5,3}},{{0,3,1,4}},{{5,3,0,4}}}};
-    const auto progression=progressions[size_t(settings.variant)];
+    const auto progression=phraseProgression(settings.family,settings.variant);
     auto degree=[&](int n,int octave){return octave+settings.root+scale[size_t(n%7)]+12*(n/7);};
     auto add=[&](int tick,int pitch,int duration,int accent){
+        const int articulation=settings.articulation;
+        if(articulation==1){duration=std::max(1,duration*55/100);accent+=((tick%960)==0?9:-4);}
+        if(articulation==2){
+            const int slot=settings.kind==PhraseKind::Harmony?(settings.variant==1?1920:3840):settings.kind==PhraseKind::Bass?960:480;
+            duration=slot-30;accent+=((tick%3840)==0?6:-3);
+        }
         out.notes.push_back({tick,pitch,std::clamp(55+energy/3+accent,1,127),duration});
     };
     for(int bar=0;bar<4;++bar){

@@ -49,10 +49,13 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
         if(f.available){
             system+=utf8("; clip MIDI actif seulement, notes jouables : ")+juce::String(f.notes)
                 +utf8("; notes hors grille 1/16 : ")+juce::String(f.offGrid)+utf8("; densité par noire : ")+juce::String(f.density,2)
-                +utf8("; notes supplémentaires aux mêmes instants : ")+juce::String(f.simultaneous);
+                +utf8("; notes supplémentaires aux mêmes instants : ")+juce::String(f.simultaneous)
+                +utf8("; vélocité moyenne : ")+juce::String(f.meanVelocity,1)+utf8("; durée moyenne en noires : ")+juce::String(f.meanDurationBeats,2);
             if(!f.percussion){
                 system+=utf8("; histogramme des classes de hauteur C C# D D# E F F# G G# A A# B : ");
                 for(int n:f.pitchClasses)system+=juce::String(n)+" ";
+                system+=utf8("; étendue MIDI : ")+juce::String(f.lowPitch)+"-"+juce::String(f.highPitch)+utf8("; fractions des durées cumulées par classe : ");
+                for(double weight:f.durationWeights)system+=juce::String(weight,3)+" ";
                 system+=utf8("Ces données ne déterminent pas la tonalité ni les accords du morceau entier.");
             }else system+=utf8("; percussion : aucune analyse harmonique.");
         }else system+=utf8("; aucun clip MIDI actif analysable.");
