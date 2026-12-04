@@ -1,3 +1,4 @@
+#include "LibertyMusesPhrase.h"
 #include "LibertyDeferredUi.h"
 #include "LibertyPrecisionUI.h"
 #define private public
@@ -202,6 +203,30 @@ bool commitConfirmedMusesGroove(const liberty::muses::Groove& groove,int lane,do
     finishArrangementEdit();
     return true;
 }
+bool commitConfirmedMusesPhrase(const liberty::muses::Phrase& phrase,int lane,double start,bool confirmed)
+{
+    if(!confirmed||pendingEdit||!owner.canMusesListen()||owner.getTimeSignatureNumerator()!=4||
+       owner.getTimeSignatureDenominator()!=4||lane<0||lane>=owner.getInstrumentTrackCount()||
+       owner.getMusesKitForLane(lane)||owner.isFolderTrackLocked(owner.getAudioTrackCount()+owner.getMidiTrackCount()+lane)||
+       !std::isfinite(start)||start<0.||start>86400.||!liberty::muses::validPhrase(phrase))return false;
+    const auto bpm=owner.getProjectTempoBpm();
+    if(!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+    const double duration=MidiEngine::tickToSeconds(liberty::muses::Phrase::length,bpm);
+    for(const auto& clip:instrumentClips)
+        if(clip.trackLane==lane&&start<clip.startSeconds+clip.lengthSeconds&&clip.startSeconds<start+duration)return false;
+    if(size_t(lane)<owner.instrumentStepSequencers.size())
+        for(const auto& clip:owner.instrumentStepSequencers[size_t(lane)].timelineClips)
+            if(start<clip.startSeconds+clip.lengthSeconds&&clip.startSeconds<start+duration)return false;
+    if(activeIndex<0&&!owner.midiEngine.getNotesCopy().empty())return false;
+    if(nextClipId<=0||nextClipId>=std::numeric_limits<int>::max()||midiClips.size()+instrumentClips.size()>=16384)return false;
+    std::vector<MidiEngine::NoteEvent> notes;notes.reserve(phrase.notes.size());
+    for(const auto& n:phrase.notes){MidiEngine::NoteEvent note;note.startTick=n.tick;note.lengthTicks=n.duration;note.pitch=uint8_t(n.pitch);note.velocity=uint8_t(n.velocity);note.channel=1;notes.push_back(note);}
+    beginArrangementEdit();
+    if(!commitGeneratedInstrumentNotesToLane(notes,lane,start,duration,false)){
+        auto before=std::move(pendingEdit);pendingEdit.reset();if(before)restoreArrangement(*before);return false;
+    }
+    finishArrangementEdit();return true;
+}
 bool snapshotMusesNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
 {
     if(activeIndex<0||activeInstrument!=instrument)return false;
@@ -334,6 +359,9 @@ bool runMusesArrangementTransactionTests(){
     if(!redoEdits.empty()&&captureArrangement().signature!=original.signature)return fail("undo signature");
     if(!undoArrangement(true)||instrumentClips.size()!=inserted.instruments.size()||undoEdits.size()!=1||!redoEdits.empty())return fail("redo");
     if(captureArrangement().signature!=inserted.signature||kit->createKitXml()->toString()!=kitXml)return fail("redo signature or source kit mutation");
+    const auto phrase=generatePhrase({0,false,PhraseKind::Harmony,0,65});
+    if(commitConfirmedMusesPhrase(phrase,0,16.,true)||commitConfirmedMusesPhrase(phrase,-1,16.,true)||commitConfirmedMusesPhrase(phrase,0,16.,false))return fail("phrase rejects percussion or invalid confirmation");
+    if(captureArrangement().signature!=inserted.signature)return fail("phrase rejection mutated arrangement");
     std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
     return true;
 }
@@ -904,6 +932,10 @@ bool commitLibertySequencerInstrumentClip(MainComponent& o,const std::vector<Mid
 {
     return activeController&&activeController->owns(o)
         ?activeController->commitGeneratedInstrumentNotesToLane(n,lane,s,l,revealEditor):false;
+}
+bool commitLibertyConfirmedMusesPhrase(MainComponent& o,const liberty::muses::Phrase& phrase,int lane,double start,bool confirmed)
+{
+    return activeController&&activeController->owns(o)?activeController->commitConfirmedMusesPhrase(phrase,lane,start,confirmed):false;
 }
 bool commitLibertyConfirmedMusesGroove(MainComponent& o,const liberty::muses::Groove& groove,int lane,double start,bool confirmed)
 {

@@ -329,7 +329,26 @@ public:
                         const bool drums=percussion||std::any_of(notes.begin(),notes.end(),[](const auto& n){return n.channel==10;});
                         facts.clip=liberty::muses::analyzeMusesClip(notes,ticks,drums);
                     }
-                    return facts;});
+                    return facts;},[host](liberty::muses::Phrase phrase,double bpm,juce::Component& anchor){
+                    auto* editor=host.getComponent();if(!editor)return;
+                    const auto notify=[](const juce::String& text){juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"ARIA / ATLAS",text,"OK");};
+                    if(!editor->canMusesListen()||editor->getProjectTempoBpm()!=bpm||editor->getTimeSignatureNumerator()!=4||editor->getTimeSignatureDenominator()!=4){notify(juce::String::fromUTF8("Le tempo, la signature ou le transport a changé. Rouvrez l’atelier."));return;}
+                    const int lane=editor->getSelectedPianoInstrumentLane();
+                    if(lane<0||lane>=editor->getInstrumentTrackCount()||editor->getMusesKitForLane(lane)){notify(juce::String::fromUTF8("Sélectionnez une piste instrument mélodique, sans Drum Sampler."));return;}
+                    const int logical=editor->getAudioTrackCount()+editor->getMidiTrackCount()+lane;
+                    const auto name=editor->getTrackDisplayName(logical);
+                    const auto start=editor->getMusesSnappedInsertionTime();
+                    juce::Component::SafePointer<juce::Component> source(&anchor);
+                    juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"ARIA / ATLAS",juce::String::fromUTF8("Insérer 4 mesures dans la piste ")+name+juce::String::fromUTF8(" à ")+juce::String(start,3)+juce::String::fromUTF8(" s ? Opération annulable."),juce::String::fromUTF8("Insérer"),"Annuler",&anchor,
+                        juce::ModalCallbackFunction::create([host,source,phrase=std::move(phrase),bpm,lane,name,start,notify](int answer){
+                            auto* target=host.getComponent();if(answer!=1||!target||!source||!source->isShowing())return;
+                            if(target->getSelectedPianoInstrumentLane()!=lane||target->getProjectTempoBpm()!=bpm||
+                               target->getTrackDisplayName(target->getAudioTrackCount()+target->getMidiTrackCount()+lane)!=name||
+                               !commitLibertyConfirmedMusesPhrase(*target,phrase,lane,start,true)){
+                                notify(juce::String::fromUTF8("Insertion refusée : destination modifiée, verrouillage, chevauchement ou état incompatible."));return;}
+                            openLibertyMidiEditorInDock(*target);target->repaint();notify(juce::String::fromUTF8("Proposition insérée. Piano Roll ouvert."));
+                        }));
+                });
             }
             musesWindow->setVisible(true);
             musesWindow->toFront(true);

@@ -43,3 +43,6 @@ L'atelier MIDI accessible depuis la conversation génère localement des phrases
 
 ## v0.2.8 — préécoute musicale
 Préécoute synthétique locale des phrases MIDI (pas le son de l’instrument de la piste), rendu PCM stéréo 44,1 kHz sur worker, annulation et arrêt au changement de proposition, fermeture, transport ou monitoring. Aucun changement de projet. Neuf tests PCM supplémentaires. Les étapes v0.2.9–0.2.11 restent ouvertes.
+
+## v0.2.9 — insertion native des phrases
+Insertion confirmée sur la piste instrument mélodique sélectionnée, 4/4, au curseur, refus des kits de batterie, des chevauchements et des pistes verrouillées. Transaction d’arrangement existante avec Undo/Redo. Tests de rejet ajoutés, validation positive native et essai physique restent à approfondir.

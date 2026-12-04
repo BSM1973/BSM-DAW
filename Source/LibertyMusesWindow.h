@@ -9,8 +9,8 @@ namespace liberty::muses {
 class Window final : public juce::DocumentWindow {
 public:
     Window(std::function<TransportSnapshot()> transport,
-           std::function<bool()> animations,juce::AudioDeviceManager& device,std::function<std::shared_ptr<LibertyDrumSampler>()> kitProvider,Panel::InsertRequest insertRequest,std::function<bool()> canListen,std::function<ProjectFacts()> facts={})
-        : juce::DocumentWindow("LIBERTY MUSES",juce::Colour(0xff101821),juce::DocumentWindow::closeButton),preview(device),voice(device),audioDevice(device),safeToListen(std::move(canListen)),selectedKit(kitProvider),projectFacts(std::move(facts)) {
+           std::function<bool()> animations,juce::AudioDeviceManager& device,std::function<std::shared_ptr<LibertyDrumSampler>()> kitProvider,Panel::InsertRequest insertRequest,std::function<bool()> canListen,std::function<ProjectFacts()> facts={},PhraseWorkshop::InsertPhrase insertPhrase={})
+        : juce::DocumentWindow("LIBERTY MUSES",juce::Colour(0xff101821),juce::DocumentWindow::closeButton),preview(device),voice(device),audioDevice(device),safeToListen(std::move(canListen)),selectedKit(kitProvider),projectFacts(std::move(facts)),phraseInsert(std::move(insertPhrase)) {
         auto panel=std::make_unique<Panel>();
         panel->setTransportProvider(std::move(transport));
         panel->setAnimationPreference(std::move(animations));
@@ -43,7 +43,7 @@ private:
         setVisible(false);
         if(!conversation)conversation=std::make_unique<DialogueWindow>(voice,
             [this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent())){auto ctx=p->dialogueContext(bool(selectedKit&&selectedKit()));if(projectFacts)ctx.project=projectFacts();return ctx;}return DialogueContext{};},
-            safeToListen,[this]{setVisible(true);toFront(true);},[this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent()))return p->dialogueReducedMotion();return true;},&audioDevice);
+            safeToListen,[this]{setVisible(true);toFront(true);},[this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent()))return p->dialogueReducedMotion();return true;},&audioDevice,phraseInsert);
         conversation->configure(ctx.muse,speed,question);
         conversation->setVisible(true);conversation->toFront(true);
     }
@@ -59,6 +59,6 @@ private:
     PreviewPlayer preview;
     VoiceEngine voice;
     juce::AudioDeviceManager& audioDevice;std::function<bool()> safeToListen;std::unique_ptr<RecognitionWindow> recognition;
-    std::function<std::shared_ptr<LibertyDrumSampler>()> selectedKit;std::unique_ptr<DialogueWindow> conversation;std::function<ProjectFacts()> projectFacts;
+    std::function<std::shared_ptr<LibertyDrumSampler>()> selectedKit;std::unique_ptr<DialogueWindow> conversation;std::function<ProjectFacts()> projectFacts;PhraseWorkshop::InsertPhrase phraseInsert;
 };
 }

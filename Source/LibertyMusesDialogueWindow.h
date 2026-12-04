@@ -11,8 +11,8 @@ namespace liberty::muses {
 // MUSES controls are hidden before this window becomes active.
 class DialoguePanel final:public juce::Component,private juce::Timer{
 public:
-    DialoguePanel(VoiceEngine& engine,std::function<DialogueContext()> context,std::function<bool()> safe,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr)
-        :voice(engine),getContext(std::move(context)),safeToSpeak(std::move(safe)),reducedMotion(std::move(reduced)),phraseDevice(previewDevice){
+    DialoguePanel(VoiceEngine& engine,std::function<DialogueContext()> context,std::function<bool()> safe,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr,PhraseWorkshop::InsertPhrase insertPhrase={})
+        :voice(engine),getContext(std::move(context)),safeToSpeak(std::move(safe)),reducedMotion(std::move(reduced)),phraseDevice(previewDevice),phraseInsert(std::move(insertPhrase)){
         setOpaque(true);
         historyView.setMultiLine(true);historyView.setReadOnly(true);historyView.setScrollbarsShown(true);addAndMakeVisible(historyView);
         question.setMultiLine(true);question.setInputRestrictions(800);question.setTextToShowWhenEmpty(utf8("Votre question musicale…"),juce::Colour(0xff91a8b7));addAndMakeVisible(question);
@@ -21,7 +21,7 @@ public:
         collective.setButtonText(utf8("Discussion collective (3 MUSES max.)"));addAndMakeVisible(collective);
         collective.onClick=[this]{cancelWork();lastAnswer.clear();renderHistory();resized();refresh();repaint();};
         workshop.setButtonText("Atelier MIDI");addAndMakeVisible(workshop);
-        workshop.onClick=[this]{if(!getContext||future.valid())return;cancelWork();auto ctx=getContext();juce::DialogWindow::LaunchOptions options;options.dialogTitle="LIBERTY MUSES - ATELIER MIDI";options.dialogBackgroundColour=juce::Colour(0xff101821);auto* content=new PhraseWorkshop(std::move(ctx),phraseDevice,safeToSpeak);content->setSize(530,420);options.content.setOwned(content);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
+        workshop.onClick=[this]{if(!getContext||future.valid())return;cancelWork();auto ctx=getContext();juce::DialogWindow::LaunchOptions options;options.dialogTitle="LIBERTY MUSES - ATELIER MIDI";options.dialogBackgroundColour=juce::Colour(0xff101821);auto* content=new PhraseWorkshop(std::move(ctx),phraseDevice,safeToSpeak,phraseInsert);content->setSize(530,420);options.content.setOwned(content);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
         status.setColour(juce::Label::textColourId,juce::Colour(0xffd5e8f4));addAndMakeVisible(status);
         send.onClick=[this]{submit();};cancel.onClick=[this]{cancelWork();setStatus(utf8("Demande annulée."));refresh();};
         clear.onClick=[this]{cancelWork();if(collective.getToggleState())shared.clear(Muse::Luma);else history.clear(muse);lastAnswer.clear();renderHistory();refresh();};
@@ -157,7 +157,7 @@ private:
         stop.setEnabled(voiceStatus.preparing||voiceStatus.playing);
         if(voiceStatus.message.isNotEmpty()&&!busy)status.setText(voiceStatus.message,juce::dontSendNotification);
     }
-    VoiceEngine& voice;std::function<DialogueContext()> getContext;std::function<bool()> safeToSpeak,reducedMotion;juce::AudioDeviceManager* phraseDevice=nullptr;
+    VoiceEngine& voice;std::function<DialogueContext()> getContext;std::function<bool()> safeToSpeak,reducedMotion;juce::AudioDeviceManager* phraseDevice=nullptr;PhraseWorkshop::InsertPhrase phraseInsert;
     FacePose displayed,transitionFrom;Activity lastActivity=Activity::Idle;double avatarStart=juce::Time::getMillisecondCounterHiRes(),transitionAt=avatarStart;
     Muse muse=Muse::Luma,lastSpeaker=Muse::Luma;int speed=100;DialogueHistory history,shared;
     TeamSpeechQueue speechQueue;bool requestGroup=false;juce::ToggleButton collective;
@@ -166,9 +166,9 @@ private:
 };
 class DialogueWindow final:public juce::DocumentWindow{
 public:
-    DialogueWindow(VoiceEngine& voice,std::function<DialogueContext()> ctx,std::function<bool()> safe,std::function<void()> closed,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr)
+    DialogueWindow(VoiceEngine& voice,std::function<DialogueContext()> ctx,std::function<bool()> safe,std::function<void()> closed,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr,PhraseWorkshop::InsertPhrase insertPhrase={})
         :juce::DocumentWindow(utf8("MUSES — CONVERSATION"),juce::Colour(0xff101821),juce::DocumentWindow::closeButton),onClose(std::move(closed)){
-        setUsingNativeTitleBar(true);setContentOwned(new DialoguePanel(voice,std::move(ctx),std::move(safe),std::move(reduced),previewDevice),true);
+        setUsingNativeTitleBar(true);setContentOwned(new DialoguePanel(voice,std::move(ctx),std::move(safe),std::move(reduced),previewDevice,std::move(insertPhrase)),true);
         setResizable(true,false);setResizeLimits(480,460,1000,900);centreWithSize(560,540);
     }
     ~DialogueWindow()override{clearContentComponent();}
