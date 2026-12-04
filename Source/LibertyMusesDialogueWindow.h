@@ -4,6 +4,7 @@
 #include "LibertyMusesVoiceEngine.h"
 #include "LibertyMusesAvatar.h"
 #include "LibertyMusesPhraseWorkshop.h"
+#include "LibertyMusesLocalSettings.h"
 #include <ctime>
 #include <juce_gui_basics/juce_gui_basics.h>
 namespace liberty::muses {
@@ -18,9 +19,11 @@ public:
         question.setMultiLine(true);question.setInputRestrictions(800);question.setTextToShowWhenEmpty(utf8("Votre question musicale…"),juce::Colour(0xff91a8b7));addAndMakeVisible(question);
         send.setButtonText("Dialoguer");cancel.setButtonText("Annuler");clear.setButtonText("Effacer la conversation");speak.setButtonText(utf8("Lire la réponse"));stop.setButtonText("Stop voix");
         for(auto* b:{&send,&cancel,&clear,&speak,&stop})addAndMakeVisible(*b);
-        collective.setButtonText(utf8("Discussion collective (3 MUSES max.)"));addAndMakeVisible(collective);
+        collective.setButtonText(utf8("Collectif (3 MUSES max.)"));addAndMakeVisible(collective);
         collective.onClick=[this]{cancelWork();lastAnswer.clear();renderHistory();resized();refresh();repaint();};
         workshop.setButtonText("Atelier MIDI");addAndMakeVisible(workshop);
+        settings.setButtonText(utf8("Réglages"));addAndMakeVisible(settings);
+        settings.onClick=[this]{cancelWork();juce::DialogWindow::LaunchOptions options;options.dialogTitle=utf8("MUSES — Réglages locaux");options.dialogBackgroundColour=juce::Colour(0xff101821);auto* p=new LocalSettingsPanel();p->setSize(550,490);options.content.setOwned(p);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
         workshop.onClick=[this]{if(!getContext||future.valid())return;cancelWork();auto ctx=getContext();juce::DialogWindow::LaunchOptions options;options.dialogTitle="LIBERTY MUSES - ATELIER MIDI";options.dialogBackgroundColour=juce::Colour(0xff101821);auto* content=new PhraseWorkshop(std::move(ctx),phraseDevice,safeToSpeak,phraseInsert);content->setSize(530,420);options.content.setOwned(content);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
         status.setColour(juce::Label::textColourId,juce::Colour(0xffd5e8f4));addAndMakeVisible(status);
         send.onClick=[this]{submit();};cancel.onClick=[this]{cancelWork();setStatus(utf8("Demande annulée."));refresh();};
@@ -84,7 +87,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(collective.getToggleState()?174:110);
-        auto modeRow=a.removeFromTop(24);workshop.setBounds(modeRow.removeFromRight(112));modeRow.removeFromRight(6);collective.setBounds(modeRow);
+        auto modeRow=a.removeFromTop(24);settings.setBounds(modeRow.removeFromRight(82));modeRow.removeFromRight(6);workshop.setBounds(modeRow.removeFromRight(95));modeRow.removeFromRight(6);collective.setBounds(modeRow);
         status.setBounds(a.removeFromTop(24));a.removeFromTop(5);
         auto bottom=a.removeFromBottom(30);const int third=(bottom.getWidth()-12)/3;
         clear.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);speak.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);stop.setBounds(bottom);
@@ -151,6 +154,7 @@ private:
     void refresh(){
         const bool busy=future.valid(),safe=safeToSpeak&&safeToSpeak();
         send.setEnabled(!busy&&safe&&!question.getText().trim().isEmpty());cancel.setEnabled(busy);
+        settings.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         workshop.setEnabled(!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         question.setEnabled(!busy);clear.setEnabled(!busy);collective.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         speak.setEnabled(!busy&&safe&&!lastAnswer.isEmpty()&&!voiceStatus.preparing&&!voiceStatus.playing);
@@ -161,7 +165,7 @@ private:
     FacePose displayed,transitionFrom;Activity lastActivity=Activity::Idle;double avatarStart=juce::Time::getMillisecondCounterHiRes(),transitionAt=avatarStart;
     Muse muse=Muse::Luma,lastSpeaker=Muse::Luma;int speed=100;DialogueHistory history,shared;
     TeamSpeechQueue speechQueue;bool requestGroup=false;juce::ToggleButton collective;
-    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop;
+    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop,settings;
     std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
 };
 class DialogueWindow final:public juce::DocumentWindow{

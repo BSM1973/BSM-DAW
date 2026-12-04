@@ -13,6 +13,15 @@ inline bool runVoiceEngineSmoke(){
     std::atomic<bool> cancelled{true};
     if(!synthesizeMuse(Muse::Pulse,100,cancelled).cancelled)return fail("cancel before synthesis");
     for(auto id:identities)if(utf8(voiceProfiles[static_cast<size_t>(id.id)].text).isEmpty())return fail("French profile");
+    LocalPreferences prefs;prefs.voices[0]=utf8("Amélie");prefs.voices[4]="Nexus test";prefs.whisperExe="/tmp/whisper-cli";prefs.whisperModel="/tmp/model.bin";
+    const auto decoded=LocalPreferences::decode(prefs.encode());
+    if(decoded.voices!=prefs.voices||decoded.whisperExe!=prefs.whisperExe||decoded.whisperModel!=prefs.whisperModel||LocalPreferences::decode("invalid").voices[0].isNotEmpty())return fail("local preference roundtrip");
+    for(int i=0;i<5;++i){
+        LocalPreferences custom;custom.voices[size_t(i)]=utf8("Voix française ")+juce::String(i);
+        if(LocalPreferences::decode(custom.encode()).voices!=custom.voices)return fail("independent voice preference");
+    }
+    if(LocalPreferences::decode(juce::String::repeatedString("x",32769)).voices[0].isNotEmpty())return fail("bounded settings");
+    std::printf("MUSES SETTINGS: UTF-8 JSON, 5 independent voice preferences, Whisper paths and malformed settings passed\n");
     // Native controls: mock transport for callback wiring only, separate from
     // the real system synthesizer test below. No fictitious production playback.
     int starts=0,stops=0,speed=0;Muse speaker=Muse::Luma;float gain=0.f;VoiceStatus status;

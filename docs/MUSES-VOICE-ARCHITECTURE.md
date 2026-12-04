@@ -46,3 +46,6 @@ Préécoute synthétique locale des phrases MIDI (pas le son de l’instrument d
 
 ## v0.2.9 — insertion native des phrases
 Insertion confirmée sur la piste instrument mélodique sélectionnée, 4/4, au curseur, refus des kits de batterie, des chevauchements et des pistes verrouillées. Transaction d’arrangement existante avec Undo/Redo. Tests de rejet ajoutés, validation positive native et essai physique restent à approfondir.
+
+## v0.2.10 + v0.2.11 — réglages locaux
+Choix individuel du nom exact de la voix française installée, validé lors de la synthèse, sans remplacement silencieux si indisponible. Persistance locale JSON des cinq choix et chemins Whisper, restauration à l’ouverture du microphone. Configuration manuelle des exécutables et modèles ; aucun téléchargement ni installation automatique. llama-server reste à lancer séparément. Tests JSON UTF-8, indépendance des cinq choix, données malformées, géométrie native, sans écrire les préférences utilisateur.

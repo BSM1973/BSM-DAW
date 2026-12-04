@@ -55,8 +55,10 @@ public:
             try{(void)future.get();}catch(...){}
         }
         try{
+            const auto prefs=LocalPreferences::load();const auto index=static_cast<size_t>(speaker);
+            const auto preferred=index<prefs.voices.size()?prefs.voices[index]:juce::String();
             cancel=std::make_shared<std::atomic<bool>>(false);
-            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText)]{return synthesizeMuse(speaker,speed,*flag,text);});
+            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText),preferred]{return synthesizeMuse(speaker,speed,*flag,text,preferred);});
             status.preparing=true;status.message=utf8("Synthèse vocale en cours…");
         }catch(...){status.message=utf8("Impossible de préparer la voix.");}
     }

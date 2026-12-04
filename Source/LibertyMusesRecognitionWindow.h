@@ -26,7 +26,14 @@ public:
         reloadInputs();setStatus(utf8("Configuration locale requise. Aucun envoi réseau."));refresh();
     }
     ~RecognitionPanel()override{stopTimer();cancel();chooser.reset();if(future.valid())future.wait();}
-    void activate(){reloadInputs();startTimerHz(20);refresh();}
+    void activate(){
+        const auto p=LocalPreferences::load();exe=juce::File();model=juce::File();
+        if(juce::File::isAbsolutePath(p.whisperExe))exe=juce::File(p.whisperExe);
+        if(juce::File::isAbsolutePath(p.whisperModel))model=juce::File(p.whisperModel);
+        exeLabel.setText(exe.existsAsFile()?exe.getFileName():utf8("Non configuré"),juce::dontSendNotification);
+        modelLabel.setText(model.existsAsFile()?model.getFileName():utf8("Non configuré"),juce::dontSendNotification);
+        reloadInputs();startTimerHz(20);refresh();
+    }
     void deactivate(){stopTimer();cancel();chooser.reset();refresh();}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff53cddd));g.setFont(18.f);
@@ -65,7 +72,7 @@ private:
                 if(file.existsAsFile()){
                     if(executable){p->exe=file;p->exeLabel.setText(file.getFileName(),juce::dontSendNotification);}
                     else{p->model=file;p->modelLabel.setText(file.getFileName(),juce::dontSendNotification);}
-                    p->pendingCommand=SpokenCommand::None;p->refresh();
+                    auto prefs=LocalPreferences::load();if(executable)prefs.whisperExe=file.getFullPathName();else prefs.whisperModel=file.getFullPathName();if(!prefs.save())p->setStatus(utf8("Chemin choisi, mais enregistrement impossible."));p->pendingCommand=SpokenCommand::None;p->refresh();
                 }
             }
         });

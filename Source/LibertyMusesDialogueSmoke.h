@@ -111,6 +111,15 @@ inline bool runDialogueSmoke(){
             ++freshnessChecks;
         }
     juce::AudioDeviceManager device;VoiceEngine voice(device);
+    LocalSettingsPanel localSettings(LocalPreferences{});
+    localSettings.setSize(550,490);
+    for(int i=0;i<localSettings.getNumChildComponents();++i){
+        const auto* child=localSettings.getChildComponent(i);
+        if(!localSettings.getLocalBounds().contains(child->getBounds())||child->getBounds().isEmpty())return fail("local settings bounds");
+        for(int j=i+1;j<localSettings.getNumChildComponents();++j)
+            if(child->getBounds().intersects(localSettings.getChildComponent(j)->getBounds()))return fail("local settings overlap");
+    }
+    if(!localSettings.createComponentSnapshot(localSettings.getLocalBounds(),true,1.f).isValid())return fail("native local settings render");
     DialoguePanel panel(voice,[&]{return ctx;},[]{return true;},[]{return true;});
     panel.configure(Muse::Pulse,100,utf8("Quel rythme ?"));
     for(auto size:std::array<std::array<int,2>,3>{{{{480,460}},{{560,540}},{{760,650}}}}){

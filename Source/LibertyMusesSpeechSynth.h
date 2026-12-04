@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesFace.h"
+#include "LibertyMusesLocalPreferences.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <atomic>
 #include <memory>
@@ -37,7 +38,7 @@ inline juce::String psEncoded(const juce::String& ascii){
     for(const char* p=ascii.toRawUTF8();*p;++p){bytes.push_back(static_cast<unsigned char>(*p));bytes.push_back(0);}
     return juce::Base64::toBase64(bytes.data(),bytes.size());
 }
-inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel,juce::String spokenText={}){
+inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel,juce::String spokenText={},juce::String preferredVoice={}){
     SpeechRender out;
     const auto i=static_cast<unsigned>(muse);
     if(i>=voiceProfiles.size()){out.error=utf8("Identité vocale invalide.");return out;}
@@ -70,7 +71,8 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     }
     french.sort(true);out.voiceCount=french.size();
     if(french.isEmpty()){out.unavailable=true;out.error=utf8("Installez une voix française dans les réglages macOS.");return out;}
-    out.voice=french[int(i)%french.size()];
+    if(preferredVoice.isNotEmpty()&&!french.contains(preferredVoice)){out.error=utf8("Voix française choisie indisponible.");return out;}
+    out.voice=preferredVoice.isEmpty()?french[int(i)%french.size()]:preferredVoice;
     const auto audio=dir.getChildFile("speech.aiff");
     const auto text=dir.getChildFile("speech.txt");
     if(!text.replaceWithText(spokenText)){out.error=utf8("Texte vocal indisponible.");return out;}
@@ -87,7 +89,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     const auto script=juce::String("$ErrorActionPreference='Stop';try { Add-Type -AssemblyName System.Speech; ")
        +"$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { "
        +"$v=@($s.GetInstalledVoices() | Where-Object {$_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'fr'} | Sort-Object {$_.VoiceInfo.Name}); if($v.Count -eq 0){exit 3}; "
-       +"$n=$v["+juce::String(int(i))+" % $v.Count].VoiceInfo.Name; $s.SelectVoice($n); $s.Rate="+juce::String(std::clamp(profile.rate+(speed-100)/10,-10,10))+"; "
+       +"$wanted=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(preferredVoice)+"')); $n=$v["+juce::String(int(i))+" % $v.Count].VoiceInfo.Name; if($wanted.Length -gt 0){if(-not ($v | Where-Object {$_.VoiceInfo.Name -ceq $wanted})){exit 5}; $n=$wanted}; $s.SelectVoice($n); $s.Rate="+juce::String(std::clamp(profile.rate+(speed-100)/10,-10,10))+"; "
        +"$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(audio.getFullPathName())+"')); "
        +"$m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(meta.getFullPathName())+"')); "
        +"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(spokenText)+"')); "
@@ -102,6 +104,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
 #endif
     if(!waitSpeechProcess(child,cancel,15000)){failure("Synthèse vocale interrompue ou trop longue.");return out;}
 #if JUCE_WINDOWS
+    if(child.getExitCode()==5){out.error=utf8("Voix française choisie indisponible.");return out;}
     if(child.getExitCode()==3){out.unavailable=true;out.error=utf8("Installez une voix française compatible System.Speech dans Windows.");return out;}
     if(child.getExitCode()==0){
         juce::StringArray lines;lines.addLines(meta.loadFileAsString());
