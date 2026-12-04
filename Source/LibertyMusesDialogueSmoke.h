@@ -108,6 +108,48 @@ inline bool runDialogueSmoke(){
     previewCancel.store(false);
     if(renderPhrasePreview(phrase,0.,previewCancel)||renderPhrasePreview(Phrase{},120.,previewCancel))return fail("phrase preview invalid input");
     std::printf("MUSES PHRASE PREVIEW: %d PCM renders, length, peak, stereo, cancellation and invalid inputs passed; physical output not tested\n",previewChecks);
+    const auto coordinated=makePhraseBank(2,true,90);
+    int ensembleChecks=0;size_t maxBuffer=0;double elapsedMs=0.;
+    const auto beginEnsemble=std::chrono::steady_clock::now();
+    for(int variant=0;variant<3;++variant){
+        std::array<Phrase,3> parts;
+        for(int k=0;k<3;++k)parts[size_t(k)]=*coordinated.get(k,variant);
+        for(double bpm:{20.,90.,120.,180.,400.}){
+            auto mix=renderPhraseEnsemble(parts,7,bpm,previewCancel);
+            if(!mix||mix->getNumChannels()!=2||mix->getNumSamples()!=int(std::lround(44100.*960./bpm)))return fail("ensemble duration");
+            bool stereo=false;
+            for(int ch=0;ch<2;++ch){
+                if(mix->getSample(ch,0)!=0.f||mix->getSample(ch,mix->getNumSamples()-1)!=0.f)return fail("ensemble edge");
+                const float peak=mix->getMagnitude(ch,mix->getNumSamples());
+                if(!std::isfinite(peak)||peak<=0.f||peak>.70001f)return fail("ensemble peak");
+                for(int n=0;n<mix->getNumSamples();n+=97){
+                    if(!std::isfinite(mix->getSample(ch,n)))return fail("ensemble finite PCM");
+                    stereo=stereo||std::abs(mix->getSample(0,n)-mix->getSample(1,n))>1.e-5f;
+                }
+            }
+            if(!stereo)return fail("ensemble stereo panorama");
+            maxBuffer=std::max(maxBuffer,size_t(mix->getNumSamples())*2*sizeof(float));++ensembleChecks;
+        }
+        juce::MemoryOutputStream bytes;if(!writeMusesEnsembleMidi(parts,137.5,bytes))return fail("ensemble MIDI write");
+        juce::MemoryInputStream stream(bytes.getData(),bytes.getDataSize(),false);juce::MidiFile file;
+        if(!file.readFrom(stream)||file.getNumTracks()!=4||file.getTimeFormat()!=Phrase::ppq)return fail("ensemble MIDI track inventory");
+        for(int k=0;k<3;++k){
+            const auto* seq=file.getTrack(k+1);int count=0;
+            for(int i=0;i<seq->getNumEvents();++i){
+                const auto& m=seq->getEventPointer(i)->message;
+                if(!m.isNoteOn())continue;
+                if(m.getChannel()!=k+1)return fail("ensemble MIDI channel");
+                const auto it=std::find_if(parts[size_t(k)].notes.begin(),parts[size_t(k)].notes.end(),[&](const auto& n){return n.tick==int(m.getTimeStamp())&&n.pitch==m.getNoteNumber()&&n.velocity==int(m.getVelocity());});
+                if(it==parts[size_t(k)].notes.end())return fail("ensemble MIDI note");++count;
+            }
+            if(count!=int(parts[size_t(k)].notes.size()))return fail("ensemble MIDI count");
+        }
+        previewCancel.store(true);if(renderPhraseEnsemble(parts,7,120.,previewCancel))return fail("ensemble cancellation");previewCancel.store(false);
+        if(renderPhraseEnsemble(parts,0,120.,previewCancel)||renderPhraseEnsemble(parts,8,120.,previewCancel))return fail("ensemble invalid mask");
+        parts[0]={};if(renderPhraseEnsemble(parts,7,120.,previewCancel))return fail("ensemble invalid part");
+    }
+    elapsedMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-beginEnsemble).count();
+    std::printf("MUSES ENSEMBLE: %d PCM renders, 3 multitrack MIDI round trips, cancellation; elapsed_ms=%.3f peak_single_pcm_bytes=%zu; physical playback not tested\n",ensembleChecks,elapsedMs,maxBuffer);
     // Real sample blocks drive acoustic shapes. These are test signals,
     // not phoneme ground truth or a physical playback test.
     juce::AudioBuffer<float> pcm(2,960);
