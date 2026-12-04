@@ -77,6 +77,21 @@ int main(){
     }
     assert(!makePhraseBank(0,false,65,3,0).available);
     assert(!makePhraseBank(0,false,65,0,-1).available);
+    // Exercise actual clip analysis, not only manually populated facts.
+    struct TestNote{std::int64_t startTick,lengthTicks;int pitch,velocity;bool muted;int probability;};
+    const std::vector<TestNote> contextNotes{{0,240,60,100,false,100},{0,240,64,100,false,100},{0,240,67,100,false,100},{241,120,62,80,false,100},{480,120,61,80,true,100},{480,120,127,100,false,0},{480,120,0,0,false,100}};
+    const auto context=analyzeMusesClip(contextNotes,960,false);
+    assert(context.available&&context.notes==4&&context.offGrid==1&&context.simultaneous==2&&context.density==4.);
+    assert(context.lowPitch==60&&context.highPitch==67&&context.meanVelocity==95.);
+    assert(std::abs(context.meanDurationBeats-.21875)<1.e-9&&std::abs(context.durationWeights[0]-2./7.)<1.e-9);
+    double weightSum=0.;for(double w:context.durationWeights)weightSum+=w;assert(std::abs(weightSum-1.)<1.e-9);
+    const auto percussionContext=analyzeMusesClip(contextNotes,960,true);
+    assert(percussionContext.available&&percussionContext.meanVelocity==95.&&percussionContext.meanDurationBeats==context.meanDurationBeats);
+    for(double w:percussionContext.durationWeights)assert(w==0.);
+    auto invalidContext=contextNotes;invalidContext[0].pitch=-1;assert(!analyzeMusesClip(invalidContext,960,false).available);
+    invalidContext=contextNotes;invalidContext[0].lengthTicks=961;assert(!analyzeMusesClip(invalidContext,960,false).available);
+    const auto singleContext=analyzeMusesClip(std::vector<TestNote>{{0,1,127,1,false,100}},960,false);
+    assert(singleContext.available&&singleContext.lowPitch==127&&singleContext.highPitch==127&&singleContext.durationWeights[7]==1.);
     int adaptations=0;
     for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
         ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;

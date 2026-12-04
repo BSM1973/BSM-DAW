@@ -11,17 +11,28 @@ struct ClipFacts{
     int notes=0,offGrid=0,simultaneous=0;
     double density=0.;
     std::array<int,12> pitchClasses{};
+    int lowPitch=0,highPitch=0;
+    double meanVelocity=0.,meanDurationBeats=0.;
+    std::array<double,12> durationWeights{};
 };
 template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_t lengthTicks,bool percussion){
     ClipFacts out;out.percussion=percussion;
     if(lengthTicks<=0||source.empty()||source.size()>512)return out;
     std::vector<std::int64_t> onsets;onsets.reserve(source.size());
+    double totalVelocity=0.,totalDuration=0.;
     for(const auto& n:source){
         if(n.muted||n.probability==0||n.velocity==0)continue;
         if(n.startTick<0||n.startTick>=lengthTicks||n.lengthTicks<1||n.lengthTicks>lengthTicks-n.startTick||int(n.pitch)<0||n.pitch>127)return {};
         ++out.notes;
+        totalVelocity+=double(n.velocity);totalDuration+=double(n.lengthTicks);
         if(n.startTick%240!=0)++out.offGrid;
-        if(!percussion)++out.pitchClasses[n.pitch%12];
+        if(!percussion){
+            const int pitch=int(n.pitch);
+            ++out.pitchClasses[pitch%12];
+            out.durationWeights[pitch%12]+=double(n.lengthTicks);
+            if(out.notes==1)out.lowPitch=out.highPitch=pitch;
+            else {out.lowPitch=std::min(out.lowPitch,pitch);out.highPitch=std::max(out.highPitch,pitch);}
+        }
         onsets.push_back(n.startTick);
     }
     if(!out.notes)return out;
