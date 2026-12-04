@@ -348,6 +348,29 @@ public:
                                 notify(juce::String::fromUTF8("Insertion refusée : destination modifiée, verrouillage, chevauchement ou état incompatible."));return;}
                             openLibertyMidiEditorInDock(*target);target->repaint();notify(juce::String::fromUTF8("Proposition insérée. Piano Roll ouvert."));
                         }));
+                },[host](std::vector<liberty::muses::Phrase> parts,double bpm,juce::Component& anchor){
+                    auto* editor=host.getComponent();if(!editor)return;
+                    const auto notify=[](const juce::String& text){juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"MUSES",text,"OK");};
+                    const int first=editor->getSelectedPianoInstrumentLane();
+                    if(first<0||first>editor->getInstrumentTrackCount()-3||!editor->canMusesListen()||editor->getProjectTempoBpm()!=bpm){
+                        notify(juce::String::fromUTF8("Sélectionnez la première de trois pistes instrument existantes, transport arrêté et tempo inchangé."));return;}
+                    std::array<juce::String,3> names;
+                    const int offset=editor->getAudioTrackCount()+editor->getMidiTrackCount();
+                    for(int k=0;k<3;++k){
+                        if(editor->getMusesKitForLane(first+k)){notify(juce::String::fromUTF8("Les trois pistes doivent être mélodiques."));return;}
+                        names[size_t(k)]=editor->getTrackDisplayName(offset+first+k);
+                    }
+                    const auto start=editor->getMusesSnappedInsertionTime();
+                    juce::Component::SafePointer<juce::Component> source(&anchor);
+                    juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"MUSES",juce::String::fromUTF8("Insérer les trois parties (4 mesures) à ")+juce::String(start,3)+juce::String::fromUTF8(" s ?\nMélodie : ")+names[0]+"\nAccords : "+names[1]+"\nBasse : "+names[2]+juce::String::fromUTF8("\nUne seule opération annulable."),juce::String::fromUTF8("Insérer"),"Annuler",&anchor,
+                        juce::ModalCallbackFunction::create([host,source,parts=std::move(parts),bpm,first,names,start,notify](int answer){
+                            auto* target=host.getComponent();if(answer!=1||!target||!source||!source->isShowing())return;
+                            if(target->getSelectedPianoInstrumentLane()!=first||target->getProjectTempoBpm()!=bpm||first>target->getInstrumentTrackCount()-3){notify(juce::String::fromUTF8("Destination modifiée."));return;}
+                            const int offset=target->getAudioTrackCount()+target->getMidiTrackCount();
+                            for(int k=0;k<3;++k)if(target->getTrackDisplayName(offset+first+k)!=names[size_t(k)]){notify(juce::String::fromUTF8("Destination modifiée."));return;}
+                            if(!commitLibertyConfirmedMusesEnsemble(*target,parts,first,start,true)){notify(juce::String::fromUTF8("Insertion refusée. Vérifiez les pistes, la signature et les chevauchements."));return;}
+                            openLibertyMidiEditorInDock(*target);target->repaint();notify(juce::String::fromUTF8("Trois parties insérées. Une seule annulation restaure le projet."));
+                        }));
                 });
             }
             musesWindow->setVisible(true);

@@ -9,7 +9,7 @@ public:
     explicit PhrasePreview(juce::AudioDeviceManager& d):device(d){}
     ~PhrasePreview(){stop();if(job.valid())job.wait();}
     bool play(Phrase phrase,double bpm){return playEnsemble({std::move(phrase),Phrase{},Phrase{}},1,bpm);}
-    bool playEnsemble(std::array<Phrase,3> parts,unsigned mask,double bpm){
+    bool playEnsemble(std::array<Phrase,3> parts,unsigned mask,double bpm,std::array<float,3> levels={{1.f,1.f,1.f}}){
         stop();
         if(!ready()||mask==0||mask>7||!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
         for(size_t i=0;i<parts.size();++i)if((mask&(1u<<i))&&!validPhrase(parts[i]))return false;
@@ -19,7 +19,7 @@ public:
         }
         try{
             flag=std::make_shared<std::atomic<bool>>(false);
-            job=std::async(std::launch::async,[parts=std::move(parts),mask,bpm,c=flag]{return renderPhraseEnsemble(parts,mask,bpm,*c);});
+            job=std::async(std::launch::async,[parts=std::move(parts),mask,bpm,levels,c=flag]{return renderPhraseEnsemble(parts,mask,bpm,*c,levels);});
             pending=true;return true;
         }catch(...){stop();return false;}
     }

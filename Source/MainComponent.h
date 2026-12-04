@@ -28,6 +28,7 @@ bool commitLibertySequencerInstrumentClip(MainComponent&, const std::vector<Midi
                                           int, double, double, bool revealEditor = true);
 namespace liberty::muses { struct Groove; }
 namespace liberty::muses { struct Phrase; }
+bool commitLibertyConfirmedMusesEnsemble(MainComponent&,const std::vector<liberty::muses::Phrase>&,int,double,bool);
 bool commitLibertyConfirmedMusesPhrase(MainComponent&,const liberty::muses::Phrase&,int,double,bool);
 bool commitLibertyConfirmedMusesGroove(MainComponent&,const liberty::muses::Groove&,int lane,double start,bool confirmed);
 bool snapshotLibertyActiveMusesNotes(MainComponent&,bool instrument,int lane,std::vector<MidiEngine::NoteEvent>&,std::int64_t&);

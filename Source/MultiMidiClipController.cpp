@@ -227,6 +227,39 @@ bool commitConfirmedMusesPhrase(const liberty::muses::Phrase& phrase,int lane,do
     }
     finishArrangementEdit();return true;
 }
+bool commitConfirmedMusesEnsemble(const std::vector<liberty::muses::Phrase>& parts,int first,double start,bool confirmed)
+{
+    if(!confirmed||parts.size()!=3||pendingEdit||!owner.canMusesListen()||owner.getTimeSignatureNumerator()!=4||
+       owner.getTimeSignatureDenominator()!=4||first<0||first>owner.getInstrumentTrackCount()-3||
+       !std::isfinite(start)||start<0.||start>86400.)return false;
+    const auto bpm=owner.getProjectTempoBpm();
+    if(!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+    const double duration=MidiEngine::tickToSeconds(liberty::muses::Phrase::length,bpm);
+    if(activeIndex<0&&!owner.midiEngine.getNotesCopy().empty())return false;
+    if(nextClipId<=0||nextClipId>std::numeric_limits<int>::max()-3||midiClips.size()+instrumentClips.size()>16381)return false;
+    std::array<std::vector<MidiEngine::NoteEvent>,3> prepared;
+    for(int k=0;k<3;++k){
+        const int lane=first+k;
+        if(!liberty::muses::validPhrase(parts[size_t(k)])||owner.getMusesKitForLane(lane)||
+           owner.isFolderTrackLocked(owner.getAudioTrackCount()+owner.getMidiTrackCount()+lane))return false;
+        for(const auto& clip:instrumentClips)
+            if(clip.trackLane==lane&&start<clip.startSeconds+clip.lengthSeconds&&clip.startSeconds<start+duration)return false;
+        if(size_t(lane)<owner.instrumentStepSequencers.size())
+            for(const auto& clip:owner.instrumentStepSequencers[size_t(lane)].timelineClips)
+                if(start<clip.startSeconds+clip.lengthSeconds&&clip.startSeconds<start+duration)return false;
+        auto& notes=prepared[size_t(k)];notes.reserve(parts[size_t(k)].notes.size());
+        for(const auto& n:parts[size_t(k)].notes){
+            MidiEngine::NoteEvent note;note.startTick=n.tick;note.lengthTicks=n.duration;note.pitch=uint8_t(n.pitch);note.velocity=uint8_t(n.velocity);note.channel=1;notes.push_back(note);
+        }
+    }
+    // Preserve current editor notes before replacing the active clip.
+    syncActiveClip();
+    beginArrangementEdit();
+    for(int k=0;k<3;++k)if(!commitGeneratedInstrumentNotesToLane(prepared[size_t(k)],first+k,start,duration,false)){
+        auto before=std::move(pendingEdit);pendingEdit.reset();if(before)restoreArrangement(*before);return false;
+    }
+    finishArrangementEdit();return true;
+}
 bool snapshotMusesNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
 {
     if(activeIndex<0||activeInstrument!=instrument)return false;
@@ -335,6 +368,7 @@ bool runMusesArrangementTransactionTests(){
     if(!kit->loadFactoryKit(0))return fail("kit fixture");
     owner.audioEngine.setDrumSampler(kit);owner.audioEngine.setDrumSamplerTrack(0);
     owner.applyTempoBpm(120.);
+    while(owner.getInstrumentTrackCount()<4)if(owner.addInstrumentTrack()<0)return fail("ensemble fixture tracks");
     const auto groove=generateGroove(Style::Rock,Variation::Essential,65,20,123);
     const auto plan=prepareProjectKitGroove(*kit,groove,120.);
     if(!plan)return fail("kit route");
@@ -362,6 +396,21 @@ bool runMusesArrangementTransactionTests(){
     const auto phrase=generatePhrase({0,false,PhraseKind::Harmony,0,65});
     if(commitConfirmedMusesPhrase(phrase,0,16.,true)||commitConfirmedMusesPhrase(phrase,-1,16.,true)||commitConfirmedMusesPhrase(phrase,0,16.,false))return fail("phrase rejects percussion or invalid confirmation");
     if(captureArrangement().signature!=inserted.signature)return fail("phrase rejection mutated arrangement");
+    std::vector<Phrase> parts{generatePhrase({0,false,PhraseKind::Melody,0,65}),phrase,generatePhrase({0,false,PhraseKind::Bass,0,65})};
+    if(commitConfirmedMusesEnsemble(parts,1,16.,false)||commitConfirmedMusesEnsemble(parts,0,16.,true)||
+       commitConfirmedMusesEnsemble(parts,owner.getInstrumentTrackCount()-2,16.,true))return fail("ensemble invalid destinations");
+    auto invalid=parts;invalid[1]={};
+    if(commitConfirmedMusesEnsemble(invalid,1,16.,true)||captureArrangement().signature!=inserted.signature||undoEdits.size()!=1)return fail("ensemble validation atomicity");
+    if(!commitConfirmedMusesEnsemble(parts,1,16.,true)||instrumentClips.size()!=inserted.instruments.size()+3||undoEdits.size()!=2)return fail("ensemble native commit");
+    for(size_t k=0;k<3;++k){
+        const auto& clip=instrumentClips[inserted.instruments.size()+k];
+        if(clip.trackLane!=int(k)+1||clip.startSeconds!=16.||clip.lengthSeconds!=8.||clip.notes.size()!=parts[k].notes.size())return fail("ensemble clip identity");
+        for(size_t i=0;i<clip.notes.size();++i){const auto& a=clip.notes[i];const auto& n=parts[k].notes[i];if(a.startTick!=n.tick||a.lengthTicks!=n.duration||a.pitch!=n.pitch||a.velocity!=n.velocity||a.channel!=1)return fail("ensemble MIDI fidelity");}
+    }
+    const auto ensembleState=captureArrangement();
+    if(commitConfirmedMusesEnsemble(parts,1,20.,true)||captureArrangement().signature!=ensembleState.signature)return fail("ensemble overlap");
+    if(!undoArrangement(false)||captureArrangement().signature!=inserted.signature||!undoArrangement(true)||captureArrangement().signature!=ensembleState.signature)return fail("ensemble atomic undo redo");
+    std::printf("MUSES MULTITRACK: 3 real clips, MIDI fidelity, rejected overlaps, atomic undo and redo passed\n");
     std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
     return true;
 }
@@ -932,6 +981,10 @@ bool commitLibertySequencerInstrumentClip(MainComponent& o,const std::vector<Mid
 {
     return activeController&&activeController->owns(o)
         ?activeController->commitGeneratedInstrumentNotesToLane(n,lane,s,l,revealEditor):false;
+}
+bool commitLibertyConfirmedMusesEnsemble(MainComponent& o,const std::vector<liberty::muses::Phrase>& parts,int first,double start,bool confirmed)
+{
+    return activeController&&activeController->owns(o)?activeController->commitConfirmedMusesEnsemble(parts,first,start,confirmed):false;
 }
 bool commitLibertyConfirmedMusesPhrase(MainComponent& o,const liberty::muses::Phrase& phrase,int lane,double start,bool confirmed)
 {

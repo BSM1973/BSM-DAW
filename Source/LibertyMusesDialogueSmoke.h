@@ -64,7 +64,7 @@ inline bool runDialogueSmoke(){
     for(int i=0;i<seq->getNumEvents();++i){const auto& msg=seq->getEventPointer(i)->message;if(msg.isNoteOn())++on;else if(msg.isNoteOff())++off;}
     if(on!=int(phrase.notes.size())||off!=on)return fail("phrase MIDI note inventory");
     DialogueContext workshopContext=ctx;workshopContext.project.numerator=4;workshopContext.project.denominator=4;
-    PhraseWorkshop workshop(workshopContext);workshop.setSize(530,420);workshop.generateNow();
+    PhraseWorkshop workshop(workshopContext);workshop.setSize(620,520);workshop.generateNow();
     if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase())||!workshop.createComponentSnapshot(workshop.getLocalBounds(),true,1.f).isValid())return fail("native phrase workshop");
     juce::ComboBox* kindSelector=nullptr;juce::ComboBox* variantSelector=nullptr;juce::Slider* intensity=nullptr;
     for(int i=0;i<workshop.getNumChildComponents();++i){
@@ -72,7 +72,7 @@ inline bool runDialogueSmoke(){
             if(box->getItemText(0)==utf8("Mélodie"))kindSelector=box;
             if(box->getItemText(0)=="Variante 1")variantSelector=box;
         }
-        if(auto* slider=dynamic_cast<juce::Slider*>(workshop.getChildComponent(i)))intensity=slider;
+        if(auto* slider=dynamic_cast<juce::Slider*>(workshop.getChildComponent(i)))if(slider->getTooltip()==utf8("Intensité des vélocités MIDI"))intensity=slider;
     }
     if(!kindSelector||!variantSelector||!intensity)return fail("bank controls");
     for(int k=1;k<=3;++k)for(int v=1;v<=3;++v){
@@ -130,6 +130,14 @@ inline bool runDialogueSmoke(){
             if(!stereo)return fail("ensemble stereo panorama");
             maxBuffer=std::max(maxBuffer,size_t(mix->getNumSamples())*2*sizeof(float));++ensembleChecks;
         }
+        for(unsigned mask=1;mask<=7;++mask){
+            auto a=renderPhraseEnsemble(parts,mask,180.,previewCancel,{{1.f,1.f,1.f}});
+            auto b=renderPhraseEnsemble(parts,mask,180.,previewCancel,{{.25f,.25f,.25f}});
+            if(!a||!b)return fail("preview mixer masks");
+            for(int ch=0;ch<2;++ch)for(int n=0;n<a->getNumSamples();n+=127)
+                if(std::abs(a->getSample(ch,n)*.25f-b->getSample(ch,n))>1.e-5f)return fail("preview mixer gain");
+        }
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{0.f,0.f,0.f}})||renderPhraseEnsemble(parts,7,120.,previewCancel,{{1.f,-1.f,1.f}}))return fail("invalid mixer levels");
         juce::MemoryOutputStream bytes;if(!writeMusesEnsembleMidi(parts,137.5,bytes))return fail("ensemble MIDI write");
         juce::MemoryInputStream stream(bytes.getData(),bytes.getDataSize(),false);juce::MidiFile file;
         if(!file.readFrom(stream)||file.getNumTracks()!=4||file.getTimeFormat()!=Phrase::ppq)return fail("ensemble MIDI track inventory");
