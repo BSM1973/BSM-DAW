@@ -28,6 +28,8 @@ inline bool runDialogueSmoke(){
     const auto drums=analyzeMusesClip(notes,960,true);
     if(!drums.available||!drums.percussion||std::any_of(drums.pitchClasses.begin(),drums.pitchClasses.end(),[](int n){return n!=0;}))return fail("percussion harmonic exclusion");
     if(analyzeMusesClip(notes,0,false).available)return fail("invalid clip");
+    auto invalidNotes=notes;invalidNotes[0].lengthTicks=961;if(analyzeMusesClip(invalidNotes,960,false).available)return fail("out of range note duration");
+    invalidNotes=notes;invalidNotes[0].pitch=-1;if(analyzeMusesClip(invalidNotes,960,false).available)return fail("negative MIDI pitch");
     ctx.project={true,2,3,4,7,8,3,1,facts};
     const auto enriched=dialogueRequest(ctx,{},utf8("Analyse musicale"));
     if(!enriched.contains("7/8")||!enriched.contains("2/3/4")||!enriched.contains("4.00")||!enriched.contains("1/16"))return fail("project context serialization");
@@ -63,7 +65,26 @@ inline bool runDialogueSmoke(){
     if(on!=int(phrase.notes.size())||off!=on)return fail("phrase MIDI note inventory");
     DialogueContext workshopContext=ctx;workshopContext.project.numerator=4;workshopContext.project.denominator=4;
     PhraseWorkshop workshop(workshopContext);workshop.setSize(530,420);workshop.generateNow();
-    if(!validPhrase(workshop.currentPhrase())||!workshop.createComponentSnapshot(workshop.getLocalBounds(),true,1.f).isValid())return fail("native phrase workshop");
+    if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase())||!workshop.createComponentSnapshot(workshop.getLocalBounds(),true,1.f).isValid())return fail("native phrase workshop");
+    juce::ComboBox* kindSelector=nullptr;juce::ComboBox* variantSelector=nullptr;juce::Slider* intensity=nullptr;
+    for(int i=0;i<workshop.getNumChildComponents();++i){
+        if(auto* box=dynamic_cast<juce::ComboBox*>(workshop.getChildComponent(i))){
+            if(box->getItemText(0)==utf8("Mélodie"))kindSelector=box;
+            if(box->getItemText(0)=="Variante 1")variantSelector=box;
+        }
+        if(auto* slider=dynamic_cast<juce::Slider*>(workshop.getChildComponent(i)))intensity=slider;
+    }
+    if(!kindSelector||!variantSelector||!intensity)return fail("bank controls");
+    for(int k=1;k<=3;++k)for(int v=1;v<=3;++v){
+        kindSelector->setSelectedId(k,juce::dontSendNotification);kindSelector->onChange();
+        variantSelector->setSelectedId(v,juce::dontSendNotification);variantSelector->onChange();
+        if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("retained bank selection");
+    }
+    intensity->setValue(90,juce::dontSendNotification);intensity->onValueChange();
+    if(workshop.hasBank()||!workshop.currentPhrase().notes.empty())return fail("energy invalidates bank");
+    workshop.generateNow();
+    if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("bank regeneration");
+    std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
     for(int i=0;i<workshop.getNumChildComponents();++i){
         auto* a=workshop.getChildComponent(i);if(!a->isVisible())continue;
         if(a->getBounds().isEmpty()||!workshop.getLocalBounds().contains(a->getBounds()))return fail("phrase workshop bounds");

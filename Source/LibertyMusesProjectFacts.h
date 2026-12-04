@@ -18,7 +18,7 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
     std::vector<std::int64_t> onsets;onsets.reserve(source.size());
     for(const auto& n:source){
         if(n.muted||n.probability==0||n.velocity==0)continue;
-        if(n.startTick<0||n.startTick>=lengthTicks||n.lengthTicks<1||n.pitch>127)return {};
+        if(n.startTick<0||n.startTick>=lengthTicks||n.lengthTicks<1||n.lengthTicks>lengthTicks-n.startTick||int(n.pitch)<0||n.pitch>127)return {};
         ++out.notes;
         if(n.startTick%240!=0)++out.offGrid;
         if(!percussion)++out.pitchClasses[n.pitch%12];

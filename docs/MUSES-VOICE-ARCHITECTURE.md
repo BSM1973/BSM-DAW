@@ -49,3 +49,6 @@ Insertion confirmée sur la piste instrument mélodique sélectionnée, 4/4, au 
 
 ## v0.2.10 + v0.2.11 — réglages locaux
 Choix individuel du nom exact de la voix française installée, validé lors de la synthèse, sans remplacement silencieux si indisponible. Persistance locale JSON des cinq choix et chemins Whisper, restauration à l’ouverture du microphone. Configuration manuelle des exécutables et modèles ; aucun téléchargement ni installation automatique. llama-server reste à lancer séparément. Tests JSON UTF-8, indépendance des cinq choix, données malformées, géométrie native, sans écrire les préférences utilisateur.
+
+## v0.2.12 + v0.2.13 + v0.2.14 — atelier collaboratif
+Neuf propositions retenues, réparties en trois arrangements de trois parties cohérentes. Sélection immédiate par partie et variante, intensité de vélocité explicite. Gammes candidates classées par appartenance des notes du clip MIDI actif, jamais présentées comme une tonalité certaine ; toutes les égalités conservées. Aucune modification du projet sans confirmation. Les parties restent préécoutées, exportées et insérées individuellement. Tests de cohérence accords/basse, banques et suggestions, contrôles natifs. Les notes MIDI hors limites sont rejetées dans l’analyse contextuelle. L’inférence réelle et les essais physiques restent ouverts.
