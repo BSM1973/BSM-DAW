@@ -12,11 +12,15 @@ struct PhraseBank{
         return &parts[size_t(kind)][size_t(variant)];
     }
 };
+// Only use a normalized, finite distribution from a bounded melodic clip.
+inline bool hasWeightedMusesContext(const ClipFacts& clip) noexcept {
+    if(!clip.available||clip.percussion||clip.notes<3||clip.notes>512)return false;
+    double sum=0.;for(double w:clip.durationWeights){if(!std::isfinite(w)||w<0.||w>1.)return false;sum+=w;}
+    return std::abs(sum-1.)<=1.e-6;
+}
 // Rank predefined diatonic progression families by sustained clip pitches.
 inline int suggestProgressionFamily(int root,bool minor,const ClipFacts& clip){
-    if(root<0||root>11||!clip.available||clip.percussion||clip.notes<3)return 0;
-    double sum=0.;for(double w:clip.durationWeights){if(!std::isfinite(w)||w<0.||w>1.)return 0;sum+=w;}
-    if(std::abs(sum-1.)>1.e-6)return 0;
+    if(root<0||root>11||!hasWeightedMusesContext(clip))return 0;
     const auto scale=phraseScale(minor);
     double best=-1.;int selected=0;
     for(int family=0;family<3;++family){
@@ -37,7 +41,7 @@ inline PhraseBank makePhraseBank(int root,bool minor,int energy,int family=0,int
     }
     result.available=true;return result;
 }
-struct KeyCandidate{int root=0;bool minor=false;int covered=0,total=0;};
+struct KeyCandidate{int root=0;bool minor=false;int covered=0,total=0;double durationCoverage=0.;};
 inline std::vector<KeyCandidate> suggestPhraseKeys(const ClipFacts& clip){
     if(!clip.available||clip.percussion||clip.notes<3||clip.notes>512)return {};
     int total=0,distinct=0;
@@ -46,14 +50,22 @@ inline std::vector<KeyCandidate> suggestPhraseKeys(const ClipFacts& clip){
         total+=count;if(count>0)++distinct;
     }
     if(total!=clip.notes||distinct<3)return {};
+    bool weighted=hasWeightedMusesContext(clip);
+    for(size_t pc=0;pc<12;++pc)if(clip.pitchClasses[pc]==0&&clip.durationWeights[pc]>0.)weighted=false;
     std::vector<KeyCandidate> result;
     for(int root=0;root<12;++root)for(bool minor:{false,true}){
-        int covered=0;
-        for(int pitch:phraseScale(minor))covered+=clip.pitchClasses[size_t((root+pitch)%12)];
-        // This is a scale-membership score, NOT a key detection probability.
-        result.push_back({root,minor,covered,total});
+        int covered=0;double durationCoverage=0.;
+        for(int pitch:phraseScale(minor)){
+            const auto pc=size_t((root+pitch)%12);covered+=clip.pitchClasses[pc];
+            if(weighted)durationCoverage+=clip.durationWeights[pc];
+        }
+        // Membership is primary; rounded sustained-note coverage breaks ties, not a key probability.
+        result.push_back({root,minor,covered,total,std::clamp(durationCoverage,0.,1.)});
     }
-    std::stable_sort(result.begin(),result.end(),[](auto a,auto b){return a.covered>b.covered;});
+    std::stable_sort(result.begin(),result.end(),[](auto a,auto b){
+        if(a.covered!=b.covered)return a.covered>b.covered;
+        return std::llround(a.durationCoverage*1000000.)>std::llround(b.durationCoverage*1000000.);
+    });
     return result;
 }
 }

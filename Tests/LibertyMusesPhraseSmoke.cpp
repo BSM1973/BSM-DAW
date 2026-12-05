@@ -92,6 +92,25 @@ int main(){
     invalidContext=contextNotes;invalidContext[0].lengthTicks=961;assert(!analyzeMusesClip(invalidContext,960,false).available);
     const auto singleContext=analyzeMusesClip(std::vector<TestNote>{{0,1,127,1,false,100}},960,false);
     assert(singleContext.available&&singleContext.lowPitch==127&&singleContext.highPitch==127&&singleContext.durationWeights[7]==1.);
+    // Reject malformed active note data and bound adaptive analysis.
+    auto badVelocity=contextNotes;badVelocity[0].velocity=128;assert(!analyzeMusesClip(badVelocity,960,false).available);
+    badVelocity[0].velocity=-1;assert(!analyzeMusesClip(badVelocity,960,false).available);
+    auto badProbability=contextNotes;badProbability[0].probability=101;assert(!analyzeMusesClip(badProbability,960,false).available);
+    badProbability[0].probability=-1;assert(!analyzeMusesClip(badProbability,960,false).available);
+    assert(hasWeightedMusesContext(context));assert(!hasWeightedMusesContext(percussionContext));
+    auto malformed=context;malformed.notes=513;assert(!hasWeightedMusesContext(malformed));
+    malformed=context;malformed.durationWeights[0]=-1.;assert(!hasWeightedMusesContext(malformed));
+    // Chromatic sample: equal note counts across all scales, sustained notes decide ties.
+    std::vector<TestNote> chromatic;
+    for(int pc=0;pc<12;++pc)chromatic.push_back({0,pc==1?900:60,60+pc,80,false,100});
+    const auto chromaticFacts=analyzeMusesClip(chromatic,960,false);
+    const auto ranked=suggestPhraseKeys(chromaticFacts);assert(ranked.size()==24);
+    assert(ranked.front().covered==7&&ranked.back().covered==7);
+    assert(ranked.front().durationCoverage>ranked.back().durationCoverage);
+    for(size_t i=1;i<ranked.size();++i)assert(ranked[i-1].durationCoverage+1.e-9>=ranked[i].durationCoverage);
+    auto unweighted=chromaticFacts;unweighted.durationWeights.fill(0.);
+    const auto fallback=suggestPhraseKeys(unweighted);assert(fallback.size()==24&&fallback.front().root==0&&!fallback.front().minor);
+    for(const auto& key:fallback)assert(key.durationCoverage==0.);
     int adaptations=0;
     for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
         ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;

@@ -23,6 +23,7 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
     for(const auto& n:source){
         if(n.muted||n.probability==0||n.velocity==0)continue;
         if(n.startTick<0||n.startTick>=lengthTicks||n.lengthTicks<1||n.lengthTicks>lengthTicks-n.startTick||int(n.pitch)<0||n.pitch>127)return {};
+        if(int(n.velocity)<1||int(n.velocity)>127||int(n.probability)<1||int(n.probability)>100)return {};
         ++out.notes;
         totalVelocity+=double(n.velocity);totalDuration+=double(n.lengthTicks);
         if(n.startTick%240!=0)++out.offGrid;

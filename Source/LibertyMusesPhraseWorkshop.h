@@ -63,7 +63,7 @@ public:
         for(auto* box:{&family,&articulation}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);box->onChange=[this]{invalidateBank();};}
         family.setTooltip(utf8("Adaptation : classement de progressions diatoniques selon les durées des notes du clip actif."));
         articulation.setTooltip(utf8("Modifie la durée et les accents, sans modifier la tonalité."));
-        family.setItemEnabled(4,context.project.clip.available&&!context.project.clip.percussion&&context.project.clip.notes>=3);
+        family.setItemEnabled(4,hasWeightedMusesContext(context.project.clip));
         candidates=suggestPhraseKeys(context.project.clip);
         keySuggestions.setTextWhenNothingSelected(utf8("Gammes compatibles avec le clip"));
         // Include all ties, with the exact membership count; no invented confidence.
@@ -73,7 +73,7 @@ public:
         }
         addAndMakeVisible(keySuggestions);
         keySuggestions.setEnabled(!candidates.empty());
-        keySuggestions.setTooltip(utf8("Nombre de notes appartenant à la gamme, pas une détection certaine de tonalité."));
+        keySuggestions.setTooltip(utf8("Nombre de notes appartenant à la gamme. En cas d’égalité, priorité aux notes tenues plus longtemps. Pas une détection certaine de tonalité."));
         keySuggestions.onChange=[this]{
             const int index=keySuggestions.getSelectedId()-1;
             if(index<0||index>=int(candidates.size()))return;
