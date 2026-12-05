@@ -1,4 +1,5 @@
 #include "LibertyMusesPhraseBank.h"
+#include "LibertyMusesSong.h"
 #include <cassert>
 #include <iostream>
 using namespace liberty::muses;
@@ -211,6 +212,28 @@ int main(){
     assert(!makePhraseBank(0,false,65,0,0,true,MusesStyle::Pop,true).available);
     assert(!validPhrase(makeMusesCounterpoint({},0,false,0,0)));
     std::cout<<"MUSES COMPOSITION: "<<compositionParts<<" parts, "<<counterpoints<<" counterpoints passed\n";
+    int songs=0;
+    for(int root=0;root<12;++root)for(bool minor:{false,true})for(int family=0;family<3;++family)
+    for(int articulation=0;articulation<3;++articulation)for(int energy:{0,100})for(bool bridge:{false,true}){
+        const auto song=makeMusesSong(root,minor,energy,family,articulation,bridge);
+        const auto repeat=makeMusesSong(root,minor,energy,family,articulation,bridge);
+        assert(validMusesSong(song)&&validMusesSong(repeat)&&song.bars==(bridge?20:16));
+        const auto scale=phraseScale(minor);
+        for(size_t k=0;k<song.tracks.size();++k){
+            const auto& notes=song.tracks[k];const auto& other=repeat.tracks[k];assert(notes.size()==other.size());
+            for(size_t i=0;i<notes.size();++i){
+                const auto& n=notes[i];const auto& m=other[i];
+                assert(n.tick==m.tick&&n.pitch==m.pitch&&n.duration==m.duration&&n.velocity==m.velocity);
+                assert(std::find(scale.begin(),scale.end(),(n.pitch-root+120)%12)!=scale.end());
+                assert(n.tick+n.duration<=(n.tick/Phrase::length+1)*Phrase::length);
+                if(k==3)assert(n.tick>=Phrase::length&&n.tick<(song.bars/4-1)*Phrase::length);
+            }
+        }
+        ++songs;
+    }
+    assert(!validMusesSong(makeMusesSong(-1,false,65,0,0,false)));
+    auto broken=makeMusesSong(0,false,65,0,0,false);broken.tracks[0][0].duration=broken.bars*3840+1;assert(!validMusesSong(broken));
+    std::cout<<"MUSES SONG: "<<songs<<" deterministic multitrack arrangements passed\n";
     int adaptations=0;
     for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
         ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;

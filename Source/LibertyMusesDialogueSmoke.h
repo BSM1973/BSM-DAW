@@ -95,6 +95,29 @@ inline bool runDialogueSmoke(){
         if(workshop.hasBank())return fail("creative invalidation");
         workshop.generateNow();if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("creative native generation");
     }
+    kindSelector->setSelectedId(4,juce::dontSendNotification);kindSelector->onChange();
+    if(!validPhrase(workshop.currentPhrase())||workshop.currentPhrase().notes.size()>8)return fail("native counterpoint selection");
+    for(bool bridge:{false,true}){
+        const auto song=makeMusesSong(2,true,65,1,0,bridge);
+        juce::MemoryOutputStream bytes;
+        if(!writeMusesSongMidi(song,137.5,bytes))return fail("song MIDI export");
+        juce::MemoryInputStream stream(bytes.getData(),bytes.getDataSize(),false);juce::MidiFile file;
+        if(!file.readFrom(stream)||file.getNumTracks()!=5||file.getTimeFormat()!=Phrase::ppq)return fail("song MIDI track inventory");
+        for(int k=0;k<4;++k){
+            const auto* seq=file.getTrack(k+1);size_t on=0,off=0;
+            for(int i=0;i<seq->getNumEvents();++i){
+                const auto& m=seq->getEventPointer(i)->message;
+                if(m.isNoteOn()){
+                    if(m.getChannel()!=k+1)return fail("song MIDI channel");
+                    const auto& notes=song.tracks[size_t(k)];
+                    if(std::none_of(notes.begin(),notes.end(),[&](const auto& n){return n.tick==int(m.getTimeStamp())&&n.pitch==m.getNoteNumber()&&n.velocity==int(m.getVelocity());}))return fail("song MIDI note");
+                    ++on;
+                }else if(m.isNoteOff())++off;
+            }
+            if(on!=song.tracks[size_t(k)].size()||off!=on)return fail("song MIDI note count");
+        }
+    }
+    std::printf("MUSES SONG: native counterpoint and 16/20 bar MIDI export passed\n");
     std::printf("MUSES CREATIVE UI: 27 profile combinations and regeneration passed\n");
     std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
     for(int i=0;i<workshop.getNumChildComponents();++i){

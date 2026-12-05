@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesPhraseBank.h"
+#include "LibertyMusesSong.h"
 #include "LibertyMusesPhrasePreview.h"
 #include "LibertyMusesDialogue.h"
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -38,6 +39,30 @@ inline bool writeMusesEnsembleMidi(const std::array<Phrase,3>& parts,double bpm,
     }
     return file.writeTo(out,1);
 }
+inline bool writeMusesSongMidi(const MusesSong& song,double bpm,juce::OutputStream& out){
+    if(!validMusesSong(song)||!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+    juce::MidiFile file;file.setTicksPerQuarterNote(Phrase::ppq);
+    juce::MidiMessageSequence conductor;
+    auto tempo=juce::MidiMessage::tempoMetaEvent(int(std::lround(60000000./bpm)));tempo.setTimeStamp(0.);conductor.addEvent(tempo);
+    auto meter=juce::MidiMessage::timeSignatureMetaEvent(4,4);meter.setTimeStamp(0.);conductor.addEvent(meter);
+    auto end=juce::MidiMessage::endOfTrack();end.setTimeStamp(song.bars*3840);conductor.addEvent(end);
+    constexpr const char* sections[]={"Intro","Couplet","Refrain","Pont","Outro"};
+    for(int i=0;i<song.bars/4;++i){
+        auto marker=juce::MidiMessage::textMetaEvent(6,sections[song.bars==16&&i==3?4:i]);marker.setTimeStamp(i*Phrase::length);conductor.addEvent(marker);
+    }
+    file.addTrack(conductor);
+    constexpr const char* names[]={"ARIA Melody","ARIA Harmony","ATLAS Bass","ARIA Counterpoint"};
+    for(size_t k=0;k<song.tracks.size();++k){
+        juce::MidiMessageSequence track;
+        auto name=juce::MidiMessage::textMetaEvent(3,names[k]);name.setTimeStamp(0.);track.addEvent(name);
+        for(const auto& n:song.tracks[k]){
+            auto on=juce::MidiMessage::noteOn(int(k)+1,n.pitch,juce::uint8(n.velocity));on.setTimeStamp(n.tick);track.addEvent(on);
+            auto off=juce::MidiMessage::noteOff(int(k)+1,n.pitch);off.setTimeStamp(n.tick+n.duration);track.addEvent(off);
+        }
+        track.addEvent(end);track.updateMatchedPairs();file.addTrack(track);
+    }
+    return file.writeTo(out,1);
+}
 class PhraseWorkshop final:public juce::Component,private juce::Timer{
 public:
     using InsertPhrase=std::function<void(Phrase,double,juce::Component&)>;
@@ -48,7 +73,7 @@ public:
         const juce::StringArray roots{"Do","Do#",utf8("Ré"),utf8("Ré#"),"Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"};
         for(int i=0;i<roots.size();++i)root.addItem(roots[i],i+1);
         mode.addItem("Majeur",1);mode.addItem("Mineur naturel",2);
-        kind.addItem(utf8("Mélodie"),1);kind.addItem("Accords",2);kind.addItem("Basse",3);
+        kind.addItem(utf8("Mélodie"),1);kind.addItem("Accords",2);kind.addItem("Basse",3);kind.addItem("Contrechant",4);
         for(int i=0;i<3;++i)variant.addItem(juce::String("Variante ")+juce::String(i+1),i+1);
         for(auto* box:{&root,&mode,&kind,&variant}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);}
         root.onChange=mode.onChange=[this]{invalidateBank();};
@@ -102,6 +127,11 @@ public:
             levels[k].setTextBoxStyle(juce::Slider::TextBoxRight,false,40,20);levels[k].setTooltip(utf8("Niveau de préécoute uniquement"));
             levels[k].onValueChange=[this]{stopPreview();refresh();};addAndMakeVisible(levels[k]);
         }
+        songStructure.addItem("16 mesures : Intro / Couplet / Refrain / Outro",1);
+        songStructure.addItem("20 mesures : avec pont",2);
+        songStructure.setSelectedId(1,juce::dontSendNotification);addAndMakeVisible(songStructure);
+        songExport.setButtonText("Exporter morceau MIDI");addAndMakeVisible(songExport);
+        songExport.onClick=[this]{exportSongMidi();};
         startTimerHz(20);refresh();
     }
     ~PhraseWorkshop()override{stopTimer();stopPreview();}
@@ -113,6 +143,8 @@ public:
         const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile>=5?(profile==7?1:profile==8?2:0):profile-1;
         const auto style=profile==9?MusesStyle::Soul:profile>=6?MusesStyle(profile-5):MusesStyle::Original;
         bank=makePhraseBank(tonic,minor,int(energy.getValue()),selectedFamily,articulation.getSelectedId()-1,profile>=4,style,profile==9);
+        counterpoints={};
+        if(bank.available)for(int v=0;v<3;++v)counterpoints[size_t(v)]=makeMusesCounterpoint(*bank.get(0,v),tonic,minor,selectedFamily,v);
         selectBankPart();
     }
     const Phrase& currentPhrase()const noexcept{return phrase;}
@@ -148,6 +180,7 @@ public:
             auto item=mix.removeFromLeft(k==2?mix.getWidth():(getWidth()-36)/3);
             partEnabled[k].setBounds(item.removeFromLeft(60));levels[k].setBounds(item.reduced(2,0));if(k<2)mix.removeFromLeft(6);
         }
+        a.removeFromTop(6);auto songRow=a.removeFromTop(28);songExport.setBounds(songRow.removeFromRight(190));songRow.removeFromRight(6);songStructure.setBounds(songRow);
         auto bottom=a.removeFromBottom(30);const int quarter=(bottom.getWidth()-18)/4;
         generate.setBounds(bottom.removeFromLeft(quarter));bottom.removeFromLeft(6);listen.setBounds(bottom.removeFromLeft(quarter));bottom.removeFromLeft(6);halt.setBounds(bottom.removeFromLeft(quarter));bottom.removeFromLeft(6);save.setBounds(bottom);
         status.setBounds(12,getHeight()-106,getWidth()-24,24);this->insert.setBounds(12,getHeight()-78,half,30);insertAll.setBounds(18+half,getHeight()-78,half,30);
@@ -158,17 +191,37 @@ private:
     std::array<Phrase,3> selectedParts()const{
         std::array<Phrase,3> parts;for(int k=0;k<3;++k)if(const auto* p=bank.get(k,variant.getSelectedId()-1))parts[size_t(k)]=*p;return parts;
     }
-    void invalidateBank(){stopPreview();bank={};phrase={};refresh();repaint();}
-    void selectBankPart(){stopPreview();const auto* selected=bank.get(kind.getSelectedId()-1,variant.getSelectedId()-1);phrase=selected?*selected:Phrase{};refresh();repaint();}
+    void invalidateBank(){stopPreview();bank={};counterpoints={};phrase={};refresh();repaint();}
+    void selectBankPart(){stopPreview();const int v=variant.getSelectedId()-1;const auto* selected=kind.getSelectedId()==4&&bank.available&&v>=0&&v<3?&counterpoints[size_t(v)]:bank.get(kind.getSelectedId()-1,v);phrase=selected?*selected:Phrase{};refresh();repaint();}
     void stopPreview(){if(preview)preview->stop();playing=false;}
     void timerCallback()override{const bool was=playing;const bool safe=isShowing()&&safeToPreview&&safeToPreview();if(!safe){if(playing)stopPreview();}else if(preview&&playing)playing=preview->poll();if(was!=playing||safe!=lastSafe){lastSafe=safe;refresh();}}
     bool compatible()const{return context.project.available&&context.project.numerator==4&&context.project.denominator==4&&std::isfinite(context.bpm)&&context.bpm>=20.&&context.bpm<=400.;}
     void refresh(){
-        generate.setEnabled(compatible());save.setEnabled(compatible()&&validPhrase(phrase));
+        generate.setEnabled(compatible());songExport.setEnabled(compatible());save.setEnabled(compatible()&&validPhrase(phrase));
         ensemble.setEnabled(bool(preview)&&safeToPreview&&safeToPreview()&&bank.available&&auditionMask()!=0&&!playing);exportAll.setEnabled(compatible()&&bank.available);
         listen.setEnabled(bool(preview)&&safeToPreview&&safeToPreview()&&validPhrase(phrase)&&!playing);halt.setEnabled(playing);insert.setEnabled(bool(insertPhrase)&&compatible()&&validPhrase(phrase)&&safeToPreview&&safeToPreview()&&!playing);
         insertAll.setEnabled(bool(insertEnsemble)&&compatible()&&bank.available&&safeToPreview&&safeToPreview()&&!playing);
-        status.setText(!compatible()?utf8("Projet 4/4 et tempo valide requis."):validPhrase(phrase)?utf8("9 propositions · ")+juce::String(int(phrase.notes.size()))+utf8(" notes · ")+juce::String(context.bpm,2)+" BPM":utf8("Choisissez une tonalité et générez une proposition."),juce::dontSendNotification);
+        status.setText(!compatible()?utf8("Projet 4/4 et tempo valide requis."):validPhrase(phrase)?utf8("Propositions · ")+juce::String(int(phrase.notes.size()))+utf8(" notes · ")+juce::String(context.bpm,2)+" BPM":utf8("Choisissez une tonalité et générez une proposition."),juce::dontSendNotification);
+    }
+    void exportSongMidi(){
+        if(!compatible())return;
+        stopPreview();refresh();
+        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
+        const int profile=family.getSelectedId();
+        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
+        const auto song=makeMusesSong(tonic,minor,int(energy.getValue()),selectedFamily,articulation.getSelectedId()-1,songStructure.getSelectedId()==2);
+        if(!validMusesSong(song)){status.setText(utf8("Morceau indisponible."),juce::dontSendNotification);return;}
+        const auto bpm=context.bpm;
+        chooser=std::make_unique<juce::FileChooser>(utf8("Exporter le morceau MIDI"),juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Liberty-MUSES-Song.mid"),"*.mid");
+        juce::Component::SafePointer<PhraseWorkshop> safe(this);
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe,song,bpm](const juce::FileChooser& f){
+            auto* p=safe.getComponent();if(!p)return;
+            auto file=f.getResult();if(file==juce::File{})return;
+            if(!file.hasFileExtension("mid")&&!file.hasFileExtension("midi")){p->status.setText(utf8("Extension .mid ou .midi requise."),juce::dontSendNotification);return;}
+            juce::MemoryOutputStream bytes;
+            const bool ok=writeMusesSongMidi(song,bpm,bytes)&&file.replaceWithData(bytes.getData(),bytes.getDataSize());
+            p->status.setText(ok?utf8("Morceau MIDI exporté : 4 pistes."):utf8("Échec de l’export MIDI."),juce::dontSendNotification);
+        });
     }
     void exportMidi(bool all=false){
         if(!compatible()||(all?!bank.available:!validPhrase(phrase)))return;
@@ -184,7 +237,7 @@ private:
             p->status.setText(ok?utf8("MIDI exporté. Importez-le dans votre projet."):utf8("Échec de l’export MIDI."),juce::dontSendNotification);
         });
     }
-    DialogueContext context;Phrase phrase;PhraseBank bank;std::vector<KeyCandidate> candidates;juce::ComboBox keySuggestions;juce::Slider energy;juce::Label energyLabel;bool lastSafe=false;
+    DialogueContext context;Phrase phrase;PhraseBank bank;std::array<Phrase,3> counterpoints;juce::ComboBox songStructure;juce::TextButton songExport;std::vector<KeyCandidate> candidates;juce::ComboBox keySuggestions;juce::Slider energy;juce::Label energyLabel;bool lastSafe=false;
     juce::ComboBox root,mode,kind,variant,family,articulation;juce::TextButton generate,save,listen,halt,insert,ensemble,exportAll;InsertPhrase insertPhrase;InsertEnsemble insertEnsemble;juce::TextButton insertAll;std::array<juce::ToggleButton,3> partEnabled;std::array<juce::Slider,3> levels;std::unique_ptr<PhrasePreview> preview;std::function<bool()> safeToPreview;bool playing=false;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
 };
 }
