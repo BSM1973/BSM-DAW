@@ -58,10 +58,10 @@ public:
         energy.setTooltip(utf8("Intensité des vélocités MIDI"));
         energyLabel.setText(utf8("Intensité"),juce::dontSendNotification);addAndMakeVisible(energyLabel);addAndMakeVisible(energy);
         energy.onValueChange=[this]{invalidateBank();};
-        family.addItem("Progressions classiques",1);family.addItem("Progressions cadentielles",2);family.addItem("Progressions modales",3);family.addItem("Adaptation au clip",4);family.addItem(utf8("Écriture intelligente"),5);family.addItem("Pop",6);family.addItem("Soul",7);family.addItem("Ambient",8);
+        family.addItem("Progressions classiques",1);family.addItem("Progressions cadentielles",2);family.addItem("Progressions modales",3);family.addItem("Adaptation au clip",4);family.addItem(utf8("Écriture intelligente"),5);family.addItem("Pop",6);family.addItem("Soul",7);family.addItem("Ambient",8);family.addItem("Composition",9);
         articulation.addItem("Articulation originale",1);articulation.addItem("Staccato",2);articulation.addItem("Tenuto",3);
         for(auto* box:{&family,&articulation}){addAndMakeVisible(*box);box->setSelectedId(1,juce::dontSendNotification);box->onChange=[this]{invalidateBank();};}
-        family.setTooltip(utf8("Adaptation au clip, écriture intelligente ou profils Pop, Soul et Ambient. Les styles modifient accords, phrasé et accents."));
+        family.setTooltip(utf8("Adaptation au clip, écriture intelligente ou profils Pop, Soul, Ambient et Composition. Les styles modifient accords, phrasé et accents."));
         articulation.setTooltip(utf8("Modifie la durée et les accents, sans modifier la tonalité."));
         family.setItemEnabled(4,hasWeightedMusesContext(context.project.clip));
         candidates=suggestPhraseKeys(context.project.clip);
@@ -111,8 +111,8 @@ public:
         const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
         const int profile=family.getSelectedId();
         const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile>=5?(profile==7?1:profile==8?2:0):profile-1;
-        const auto style=profile>=6?MusesStyle(profile-5):MusesStyle::Original;
-        bank=makePhraseBank(tonic,minor,int(energy.getValue()),selectedFamily,articulation.getSelectedId()-1,profile>=4,style);
+        const auto style=profile==9?MusesStyle::Soul:profile>=6?MusesStyle(profile-5):MusesStyle::Original;
+        bank=makePhraseBank(tonic,minor,int(energy.getValue()),selectedFamily,articulation.getSelectedId()-1,profile>=4,style,profile==9);
         selectBankPart();
     }
     const Phrase& currentPhrase()const noexcept{return phrase;}

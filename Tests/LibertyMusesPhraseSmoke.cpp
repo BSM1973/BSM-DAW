@@ -169,6 +169,48 @@ int main(){
     }
     assert(!makePhraseBank(0,false,65,0,0,true,MusesStyle(99)).available);
     std::cout<<"MUSES STYLE: "<<styledParts<<" coordinated deterministic style parts passed\n";
+    int compositionParts=0,counterpoints=0;
+    for(int root=0;root<12;++root)for(bool minor:{false,true})for(int family=0;family<3;++family)
+    for(int articulation=0;articulation<3;++articulation)for(int energy:{0,100}){
+        const auto bank=makePhraseBank(root,minor,energy,family,articulation,true,MusesStyle::Soul,true);
+        const auto repeat=makePhraseBank(root,minor,energy,family,articulation,true,MusesStyle::Soul,true);
+        assert(bank.available&&repeat.available);
+        const auto scale=phraseScale(minor);
+        for(int v=0;v<3;++v){
+            const auto progression=phraseProgression(family,v);
+            for(int k=0;k<3;++k){
+                const auto* part=bank.get(k,v);const auto* other=repeat.get(k,v);assert(part&&other&&validPhrase(*part));
+                assert(part->notes.size()==other->notes.size());
+                for(size_t i=0;i<part->notes.size();++i){
+                    const auto& n=part->notes[i];const auto& m=other->notes[i];
+                    assert(n.tick==m.tick&&n.pitch==m.pitch&&n.duration==m.duration&&n.velocity==m.velocity);
+                    assert(std::find(scale.begin(),scale.end(),(n.pitch-root+120)%12)!=scale.end());
+                    assert(n.tick+n.duration<=((n.tick/3840)+1)*3840);
+                    if(k!=1&&i+1<part->notes.size())assert(n.tick+n.duration<=part->notes[i+1].tick);
+                }
+                if(k==1){
+                    assert(part->notes.size()==size_t((v==1?8:4)*5));
+                    for(int bar=0;bar<4;++bar){
+                        const int ninth=scale[size_t((progression[size_t(bar)]+8)%7)];
+                        assert(std::any_of(part->notes.begin(),part->notes.end(),[&](const auto& n){return n.tick==bar*3840&&(n.pitch-root+120)%12==ninth;}));
+                    }
+                }
+                ++compositionParts;
+            }
+            const auto answer=makeMusesCounterpoint(*bank.get(0,v),root,minor,family,v);
+            assert(validPhrase(answer)&&answer.notes.size()<=8);
+            for(const auto& n:answer.notes){
+                assert(n.tick%960==0&&n.pitch>=48&&n.pitch<=67);
+                assert(std::find(scale.begin(),scale.end(),(n.pitch-root+120)%12)!=scale.end());
+            }
+            ++counterpoints;
+        }
+        const auto plan=makeMusesSongPlan(energy);
+        for(size_t i=0;i<plan.size();++i){assert(plan[i].startBar==int(i)*4&&plan[i].variant>=0&&plan[i].variant<3&&plan[i].energy>=0&&plan[i].energy<=100);}
+    }
+    assert(!makePhraseBank(0,false,65,0,0,true,MusesStyle::Pop,true).available);
+    assert(!validPhrase(makeMusesCounterpoint({},0,false,0,0)));
+    std::cout<<"MUSES COMPOSITION: "<<compositionParts<<" parts, "<<counterpoints<<" counterpoints passed\n";
     int adaptations=0;
     for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
         ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;

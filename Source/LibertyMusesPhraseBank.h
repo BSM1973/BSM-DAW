@@ -1,6 +1,7 @@
 #pragma once
 #include "LibertyMusesPhrase.h"
 #include "LibertyMusesStyle.h"
+#include "LibertyMusesComposition.h"
 #include "LibertyMusesProjectFacts.h"
 namespace liberty::muses {
 // Each column is an arrangement of three separate parts sharing one progression.
@@ -33,12 +34,13 @@ inline int suggestProgressionFamily(int root,bool minor,const ClipFacts& clip){
     }
     return selected;
 }
-inline PhraseBank makePhraseBank(int root,bool minor,int energy,int family=0,int articulation=0,bool intelligent=false,MusesStyle style=MusesStyle::Original){
+inline PhraseBank makePhraseBank(int root,bool minor,int energy,int family=0,int articulation=0,bool intelligent=false,MusesStyle style=MusesStyle::Original,bool composition=false){
     PhraseBank result;
-    if(!validMusesStyle(style))return result;
+    if(!validMusesStyle(style)||(composition&&style!=MusesStyle::Soul))return result;
     for(int k=0;k<3;++k)for(int v=0;v<3;++v){
         auto phrase=generatePhrase({root,minor,PhraseKind(k),v,energy,family,articulation,intelligent});
         if(style!=MusesStyle::Original)phrase=styleMusesPhrase(std::move(phrase),root,minor,PhraseKind(k),family,v,style);
+        if(composition)phrase=composeMusesPart(std::move(phrase),root,minor,PhraseKind(k),family,v);
         if(!validPhrase(phrase))return {};
         result.parts[size_t(k)][size_t(v)]=std::move(phrase);
     }
