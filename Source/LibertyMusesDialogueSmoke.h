@@ -89,13 +89,13 @@ inline bool runDialogueSmoke(){
     workshop.generateNow();
     if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("bank regeneration");
     if(!creativeSelector||!articulationSelector)return fail("creative controls");
-    for(int family=1;family<=4;++family)for(int articulation=1;articulation<=3;++articulation){
+    for(int family=1;family<=5;++family)for(int articulation=1;articulation<=3;++articulation){
         creativeSelector->setSelectedId(family,juce::dontSendNotification);creativeSelector->onChange();
         articulationSelector->setSelectedId(articulation,juce::dontSendNotification);articulationSelector->onChange();
         if(workshop.hasBank())return fail("creative invalidation");
         workshop.generateNow();if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("creative native generation");
     }
-    std::printf("MUSES CREATIVE UI: 12 profile combinations and regeneration passed\n");
+    std::printf("MUSES CREATIVE UI: 15 profile combinations and regeneration passed\n");
     std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
     for(int i=0;i<workshop.getNumChildComponents();++i){
         auto* a=workshop.getChildComponent(i);if(!a->isVisible())continue;

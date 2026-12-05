@@ -111,6 +111,36 @@ int main(){
     auto unweighted=chromaticFacts;unweighted.durationWeights.fill(0.);
     const auto fallback=suggestPhraseKeys(unweighted);assert(fallback.size()==24&&fallback.front().root==0&&!fallback.front().minor);
     for(const auto& key:fallback)assert(key.durationCoverage==0.);
+    int intelligentParts=0;
+    for(int root=0;root<12;++root)for(bool minor:{false,true})for(int family=0;family<3;++family)for(int articulation=0;articulation<3;++articulation)for(int energy:{0,100}){
+        const auto bank=makePhraseBank(root,minor,energy,family,articulation,true);
+        const auto repeat=makePhraseBank(root,minor,energy,family,articulation,true);
+        assert(bank.available&&repeat.available);
+        const auto scale=phraseScale(minor);
+        for(int v=0;v<3;++v)for(int k=0;k<3;++k){
+            const auto* part=bank.get(k,v);const auto* again=repeat.get(k,v);assert(part&&again&&validPhrase(*part));
+            assert(part->notes.size()==again->notes.size());
+            const auto progression=phraseProgression(family,v);
+            bool syncopated=false;
+            for(size_t i=0;i<part->notes.size();++i){
+                const auto& n=part->notes[i];const auto& m=again->notes[i];
+                assert(n.tick==m.tick&&n.pitch==m.pitch&&n.duration==m.duration&&n.velocity==m.velocity);
+                assert(std::find(scale.begin(),scale.end(),(n.pitch-root+120)%12)!=scale.end());
+                assert(n.tick%480==0);
+                const int bar=n.tick/3840,degree=progression[size_t(bar)],pc=(n.pitch-root+120)%12;
+                if(k==1||(k==0&&(n.tick%960==0||n.tick%3840==3360))){
+                    assert(pc==scale[size_t(degree)]||pc==scale[size_t((degree+2)%7)]||pc==scale[size_t((degree+4)%7)]);
+                }
+                if(k==2&&n.tick%3840==0)assert(pc==scale[size_t(degree)]);
+                if(k==2&&n.tick%960!=0)syncopated=true;
+                if(k==2&&i+1<part->notes.size())assert(n.tick+n.duration<=part->notes[i+1].tick);
+            }
+            if(k==2)assert(syncopated);
+            ++intelligentParts;
+        }
+    }
+    assert((closestMusesVoicing({{55,59,62}},{{60,64,67}})==std::array<int,3>{{59,62,67}}));
+    std::cout<<"MUSES INTELLIGENT: "<<intelligentParts<<" deterministic coordinated parts passed\n";
     int adaptations=0;
     for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
         ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;

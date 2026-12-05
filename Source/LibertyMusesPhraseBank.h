@@ -32,10 +32,10 @@ inline int suggestProgressionFamily(int root,bool minor,const ClipFacts& clip){
     }
     return selected;
 }
-inline PhraseBank makePhraseBank(int root,bool minor,int energy,int family=0,int articulation=0){
+inline PhraseBank makePhraseBank(int root,bool minor,int energy,int family=0,int articulation=0,bool intelligent=false){
     PhraseBank result;
     for(int k=0;k<3;++k)for(int v=0;v<3;++v){
-        auto phrase=generatePhrase({root,minor,PhraseKind(k),v,energy,family,articulation});
+        auto phrase=generatePhrase({root,minor,PhraseKind(k),v,energy,family,articulation,intelligent});
         if(!validPhrase(phrase))return {};
         result.parts[size_t(k)][size_t(v)]=std::move(phrase);
     }
