@@ -1,6 +1,7 @@
 #pragma once
 #include "LibertyMusesPhraseBank.h"
 #include "LibertyMusesSong.h"
+#include "LibertyMusesSongEditor.h"
 #include "LibertyMusesPhrasePreview.h"
 #include "LibertyMusesDialogue.h"
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -56,6 +57,28 @@ inline bool writeMusesSongMidi(const MusesSong& song,double bpm,juce::OutputStre
         juce::MidiMessageSequence track;
         auto name=juce::MidiMessage::textMetaEvent(3,names[k]);name.setTimeStamp(0.);track.addEvent(name);
         for(const auto& n:song.tracks[k]){
+            auto on=juce::MidiMessage::noteOn(int(k)+1,n.pitch,juce::uint8(n.velocity));on.setTimeStamp(n.tick);track.addEvent(on);
+            auto off=juce::MidiMessage::noteOff(int(k)+1,n.pitch);off.setTimeStamp(n.tick+n.duration);track.addEvent(off);
+        }
+        track.addEvent(end);track.updateMatchedPairs();file.addTrack(track);
+    }
+    return file.writeTo(out,1);
+}
+inline bool writeMusesCustomSongMidi(const CustomSong& song,const SongMix& mix,double bpm,juce::OutputStream& out){
+    if(!validCustomSong(song)||!validSongMix(mix)||!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+    const auto parts=renderSongMixMidi(song,mix);
+    juce::MidiFile file;file.setTicksPerQuarterNote(Phrase::ppq);juce::MidiMessageSequence conductor;
+    auto tempo=juce::MidiMessage::tempoMetaEvent(int(std::lround(60000000./bpm)));tempo.setTimeStamp(0.);conductor.addEvent(tempo);
+    auto meter=juce::MidiMessage::timeSignatureMetaEvent(4,4);meter.setTimeStamp(0.);conductor.addEvent(meter);
+    int offset=0;for(const auto& section:song.sections){
+        auto marker=juce::MidiMessage::textMetaEvent(6,songRoleName(section.role));marker.setTimeStamp(offset);conductor.addEvent(marker);offset+=section.bars*3840;
+    }
+    auto end=juce::MidiMessage::endOfTrack();end.setTimeStamp(song.bars*3840);conductor.addEvent(end);file.addTrack(conductor);
+    constexpr const char* names[]={"ARIA Melody","ARIA Harmony","ATLAS Bass","ARIA Counterpoint"};
+    for(size_t k=0;k<parts.size();++k){
+        juce::MidiMessageSequence track;
+        auto name=juce::MidiMessage::textMetaEvent(3,names[k]);name.setTimeStamp(0.);track.addEvent(name);
+        for(const auto& n:parts[k]){
             auto on=juce::MidiMessage::noteOn(int(k)+1,n.pitch,juce::uint8(n.velocity));on.setTimeStamp(n.tick);track.addEvent(on);
             auto off=juce::MidiMessage::noteOff(int(k)+1,n.pitch);off.setTimeStamp(n.tick+n.duration);track.addEvent(off);
         }
@@ -130,8 +153,8 @@ public:
         songStructure.addItem("16 mesures : Intro / Couplet / Refrain / Outro",1);
         songStructure.addItem("20 mesures : avec pont",2);
         songStructure.setSelectedId(1,juce::dontSendNotification);addAndMakeVisible(songStructure);
-        songExport.setButtonText("Exporter morceau MIDI");addAndMakeVisible(songExport);
-        songExport.onClick=[this]{exportSongMidi();};
+        songExport.setButtonText(utf8("Éditer le morceau"));addAndMakeVisible(songExport);
+        songExport.onClick=[this]{openSongEditor();};
         startTimerHz(20);refresh();
     }
     ~PhraseWorkshop()override{stopTimer();stopPreview();}
@@ -203,23 +226,37 @@ private:
         insertAll.setEnabled(bool(insertEnsemble)&&compatible()&&bank.available&&safeToPreview&&safeToPreview()&&!playing);
         status.setText(!compatible()?utf8("Projet 4/4 et tempo valide requis."):validPhrase(phrase)?utf8("Propositions · ")+juce::String(int(phrase.notes.size()))+utf8(" notes · ")+juce::String(context.bpm,2)+" BPM":utf8("Choisissez une tonalité et générez une proposition."),juce::dontSendNotification);
     }
-    void exportSongMidi(){
+    void openSongEditor(){
+        if(!compatible())return;
+        stopPreview();refresh();
+        juce::Component::SafePointer<PhraseWorkshop> safe(this);
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle=utf8("MUSES — Structure du morceau");
+        options.dialogBackgroundColour=juce::Colour(0xff101821);
+        options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;
+        options.componentToCentreAround=this;
+        options.content.setOwned(new MusesSongEditor(int(energy.getValue()),songStructure.getSelectedId()==2,[safe](SongSections sections,SongMix mix){
+            if(auto* p=safe.getComponent())p->exportCustomSongMidi(std::move(sections),mix);
+        }));
+        options.launchAsync();
+    }
+    void exportCustomSongMidi(SongSections sections,SongMix mix){
         if(!compatible())return;
         stopPreview();refresh();
         const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
         const int profile=family.getSelectedId();
         const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
-        const auto song=makeMusesSong(tonic,minor,int(energy.getValue()),selectedFamily,articulation.getSelectedId()-1,songStructure.getSelectedId()==2);
-        if(!validMusesSong(song)){status.setText(utf8("Morceau indisponible."),juce::dontSendNotification);return;}
+        const auto song=makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections);
+        if(!validCustomSong(song)||!validSongMix(mix)){status.setText(utf8("Morceau indisponible."),juce::dontSendNotification);return;}
         const auto bpm=context.bpm;
         chooser=std::make_unique<juce::FileChooser>(utf8("Exporter le morceau MIDI"),juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Liberty-MUSES-Song.mid"),"*.mid");
         juce::Component::SafePointer<PhraseWorkshop> safe(this);
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe,song,bpm](const juce::FileChooser& f){
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe,song,mix,bpm](const juce::FileChooser& f){
             auto* p=safe.getComponent();if(!p)return;
             auto file=f.getResult();if(file==juce::File{})return;
             if(!file.hasFileExtension("mid")&&!file.hasFileExtension("midi")){p->status.setText(utf8("Extension .mid ou .midi requise."),juce::dontSendNotification);return;}
             juce::MemoryOutputStream bytes;
-            const bool ok=writeMusesSongMidi(song,bpm,bytes)&&file.replaceWithData(bytes.getData(),bytes.getDataSize());
+            const bool ok=writeMusesCustomSongMidi(song,mix,bpm,bytes)&&file.replaceWithData(bytes.getData(),bytes.getDataSize());
             p->status.setText(ok?utf8("Morceau MIDI exporté : 4 pistes."):utf8("Échec de l’export MIDI."),juce::dontSendNotification);
         });
     }

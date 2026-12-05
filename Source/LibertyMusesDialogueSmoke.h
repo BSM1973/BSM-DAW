@@ -117,7 +117,34 @@ inline bool runDialogueSmoke(){
             if(on!=song.tracks[size_t(k)].size()||off!=on)return fail("song MIDI note count");
         }
     }
-    std::printf("MUSES SONG: native counterpoint and 16/20 bar MIDI export passed\n");
+    MusesSongEditor editor(65,true,[](SongSections,SongMix){});
+    auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
+    const auto custom=makeCustomSong(2,true,1,0,customPlan);
+    SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
+    juce::MemoryOutputStream customBytes;
+    if(!writeMusesCustomSongMidi(custom,customMix,137.5,customBytes))return fail("custom song MIDI write");
+    juce::MemoryInputStream customStream(customBytes.getData(),customBytes.getDataSize(),false);juce::MidiFile customFile;
+    if(!customFile.readFrom(customStream)||customFile.getNumTracks()!=5||customFile.getTimeFormat()!=Phrase::ppq)return fail("custom song MIDI tracks");
+    const auto mixed=renderSongMixMidi(custom,customMix);
+    for(int k=0;k<4;++k){
+        const auto* seq=customFile.getTrack(k+1);size_t on=0,off=0;
+        for(int i=0;i<seq->getNumEvents();++i){
+            const auto& m=seq->getEventPointer(i)->message;
+            if(m.isNoteOn()){
+                const auto& notes=mixed[size_t(k)];
+                if(m.getChannel()!=k+1||std::none_of(notes.begin(),notes.end(),[&](const auto& n){return n.tick==int(m.getTimeStamp())&&n.pitch==m.getNoteNumber()&&n.velocity==int(m.getVelocity());}))return fail("custom song mix MIDI event");
+                ++on;
+            }else if(m.isNoteOff())++off;
+        }
+        if(on!=mixed[size_t(k)].size()||off!=on)return fail("custom song mix MIDI count");
+    }
+    for(int i=0;i<editor.getNumChildComponents();++i){
+        auto* a=editor.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!editor.getLocalBounds().contains(a->getBounds()))return fail("song editor bounds");
+        for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("song editor overlap");}
+    }
+    if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("song editor snapshot");
+    std::printf("MUSES SONG: native counterpoint, custom section editor and MIDI export passed\n");
     std::printf("MUSES CREATIVE UI: 27 profile combinations and regeneration passed\n");
     std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
     for(int i=0;i<workshop.getNumChildComponents();++i){
