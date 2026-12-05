@@ -1,0 +1,21 @@
+name: MUSES Song Creator QA
+on:
+  push:
+    branches: ['qa/muses-song-custom-sections-v0.2.50']
+  workflow_dispatch:
+jobs:
+  song:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+        suite: [LibertyMusesCustomSongSmoke, LibertyMusesPhraseSmoke]
+    name: ${{ matrix.compiler }} - ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile strict C++17 with memory and undefined-behavior checks
+        run: |
+          ${{ matrix.compiler }} -std=c++17 -O1 -g -Wall -Wextra -Werror -UNDEBUG -fsanitize=address,undefined -fno-omit-frame-pointer -I Source Tests/${{ matrix.suite }}.cpp -o /tmp/muses-song-qa
+          /tmp/muses-song-qa
