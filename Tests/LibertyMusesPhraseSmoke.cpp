@@ -141,6 +141,34 @@ int main(){
     }
     assert((closestMusesVoicing({{55,59,62}},{{60,64,67}})==std::array<int,3>{{59,62,67}}));
     std::cout<<"MUSES INTELLIGENT: "<<intelligentParts<<" deterministic coordinated parts passed\n";
+    int styledParts=0;
+    for(int root=0;root<12;++root)for(bool minor:{false,true})for(int family=0;family<3;++family)
+    for(int articulation=0;articulation<3;++articulation)for(int energy:{0,100})for(int s=1;s<=3;++s){
+        const auto style=MusesStyle(s);
+        const auto bank=makePhraseBank(root,minor,energy,family,articulation,true,style);
+        const auto repeat=makePhraseBank(root,minor,energy,family,articulation,true,style);
+        assert(bank.available&&repeat.available);
+        for(int v=0;v<3;++v){
+            const std::array<Phrase,3> parts{{*bank.get(0,v),*bank.get(1,v),*bank.get(2,v)}};
+            assert(coherentMusesArrangement(parts,root,minor,family,v,style));
+            for(int k=0;k<3;++k){
+                const auto& notes=parts[size_t(k)].notes;const auto& other=repeat.get(k,v)->notes;
+                assert(notes.size()==other.size());bool shifted=false;
+                for(size_t i=0;i<notes.size();++i){
+                    const auto& n=notes[i];const auto& m=other[i];
+                    assert(n.tick==m.tick&&n.pitch==m.pitch&&n.duration==m.duration&&n.velocity==m.velocity);
+                    assert(n.tick%480<=32&&n.tick+n.duration<=((n.tick/3840)+1)*3840);
+                    shifted|=n.tick%480!=0;
+                    if(k!=1&&i+1<notes.size())assert(n.tick+n.duration<=notes[i+1].tick);
+                }
+                if(k!=1)assert(shifted);
+                if(k==1)assert(notes.size()==size_t((v==1?8:4)*(s==1?3:4)));
+                ++styledParts;
+            }
+        }
+    }
+    assert(!makePhraseBank(0,false,65,0,0,true,MusesStyle(99)).available);
+    std::cout<<"MUSES STYLE: "<<styledParts<<" coordinated deterministic style parts passed\n";
     int adaptations=0;
     for(int root=0;root<12;++root)for(bool minor:{false,true})for(int pc=0;pc<12;++pc){
         ClipFacts clip;clip.available=true;clip.notes=4;clip.durationWeights[size_t(pc)]=1.;
