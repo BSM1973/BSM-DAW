@@ -490,7 +490,21 @@ bool runMusesArrangementTransactionTests(){
     const auto longSong=makeCustomSong(0,false,0,0,longSections);
     SongMix longMix;longMix.enabled[1]=false;longMix.gain[2]=75;
     const auto longPlan=prepareSongInsertion(longSong,longMix,dest,0,{});
-    if(!longPlan.available||longSong.bars!=40||!commitConfirmedMusesSong(longSong,longMix,1,256.,true))return fail("40-bar native song commit");
+    if(!validCustomSong(longSong)||longSong.bars!=40)return fail("40-bar song generation");
+    if(!longPlan.available||longPlan.clips.empty())return fail("40-bar insertion plan");
+    // Loading the clip XML alone intentionally clears the active clip index.
+    // The editor can still contain the last selected clip's notes; never
+    // bypass the orphan-note safety guard or clear potentially unsaved notes.
+    if(activeIndex!=-1||instrumentClips.empty())return fail("40-bar fixture reload selection");
+    if(!owner.midiEngine.getNotesCopy().empty()){
+        const auto unselected=captureArrangement();
+        if(commitConfirmedMusesSong(longSong,longMix,1,256.,true)||
+           captureArrangement().signature!=unselected.signature||!undoEdits.empty())
+            return fail("40-bar orphan editor protection");
+    }
+    selectClip(true,int(instrumentClips.size())-1);
+    if(activeIndex<0||owner.midiEngine.getNotesCopy().empty())return fail("40-bar fixture reselect restored clip");
+    if(!commitConfirmedMusesSong(longSong,longMix,1,256.,true))return fail("40-bar native song commit after restored clip selection");
     const auto longState=captureArrangement();
     if(longState.instruments.size()!=songState.instruments.size()+longPlan.clips.size()||!undoArrangement(false)||
        instrumentClips.size()!=songState.instruments.size()||!undoArrangement(true)||captureArrangement().signature!=longState.signature)return fail("40-bar atomic undo redo");
