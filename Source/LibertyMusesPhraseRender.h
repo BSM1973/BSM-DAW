@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesPhrase.h"
+#include "LibertyMusesSongAudio.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
 #include <memory>
@@ -46,6 +47,13 @@ inline std::unique_ptr<juce::AudioBuffer<float>> renderPhraseEnsemble(const std:
     const float peak=std::max(out->getMagnitude(0,frames),out->getMagnitude(1,frames));
     if(cancel.load()||!std::isfinite(peak)||peak<=0.f)return {};
     if(peak>.7f)out->applyGain(.7f/peak);
+    return out;
+}
+inline std::unique_ptr<juce::AudioBuffer<float>> renderCustomSongPreview(const CustomSong& song,const SongMix& mix,double bpm,const std::atomic<bool>& cancel){
+    const int frames=songPreviewFrames(song.bars,bpm);
+    if(!frames||!validCustomSong(song)||!validSongMix(mix)||cancel.load())return {};
+    auto out=std::make_unique<juce::AudioBuffer<float>>(2,frames);
+    if(!renderCustomSongPcm(song,mix,bpm,44100,out->getWritePointer(0),out->getWritePointer(1),frames,cancel))return {};
     return out;
 }
 inline std::unique_ptr<juce::AudioBuffer<float>> renderPhrasePreview(const Phrase& phrase,double bpm,const std::atomic<bool>& cancel){

@@ -154,6 +154,20 @@ inline bool runDialogueSmoke(){
     }
     std::printf("MUSES COLLABORATION: native workshop, MIDI export and round trip passed\n");
     std::atomic<bool> previewCancel{false};
+    {
+        const auto songAudio=makeCustomSong(0,false,0,0,defaultCustomSongSections(65,false));
+        SongMix audioMix;audioMix.enabled={{true,false,false,false}};
+        const auto a=renderCustomSongPreview(songAudio,audioMix,400.,previewCancel);
+        audioMix.gain[0]=50;
+        const auto b=renderCustomSongPreview(songAudio,audioMix,400.,previewCancel);
+        if(!a||!b||a->getNumChannels()!=2||a->getNumSamples()!=songPreviewFrames(songAudio.bars,400.))return fail("full song PCM dimensions");
+        for(int ch=0;ch<2;++ch)for(int n=0;n<a->getNumSamples();n+=127)
+            if(std::abs(a->getSample(ch,n)*.5f-b->getSample(ch,n))>1.e-6f)return fail("full song audio gain");
+        previewCancel.store(true);
+        if(renderCustomSongPreview(songAudio,audioMix,400.,previewCancel))return fail("full song cancellation");
+        previewCancel.store(false);
+    }
+    std::printf("MUSES SONG AUDIO: native stereo PCM, gain and cancellation passed; physical output not tested\n");
     int previewChecks=0;
     for(int kind=0;kind<3;++kind)for(double bpm:{90.,120.,180.}){
         auto score=generatePhrase({2,true,PhraseKind(kind),1,65});

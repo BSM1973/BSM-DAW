@@ -23,6 +23,19 @@ public:
             pending=true;return true;
         }catch(...){stop();return false;}
     }
+    bool playSong(CustomSong song,SongMix mix,double bpm){
+        stop();
+        if(!ready()||!validCustomSong(song)||!validSongMix(mix)||!songPreviewFrames(song.bars,bpm))return false;
+        if(job.valid()){
+            if(job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            try{(void)job.get();}catch(...){}
+        }
+        try{
+            flag=std::make_shared<std::atomic<bool>>(false);
+            job=std::async(std::launch::async,[song=std::move(song),mix,bpm,c=flag]{return renderCustomSongPreview(song,mix,bpm,*c);});
+            pending=true;return true;
+        }catch(...){stop();return false;}
+    }
     bool poll(){
         try{
             if(job.valid()&&job.wait_for(std::chrono::seconds(0))==std::future_status::ready){

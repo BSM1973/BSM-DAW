@@ -237,8 +237,21 @@ private:
         options.componentToCentreAround=this;
         options.content.setOwned(new MusesSongEditor(int(energy.getValue()),songStructure.getSelectedId()==2,[safe](SongSections sections,SongMix mix){
             if(auto* p=safe.getComponent())p->exportCustomSongMidi(std::move(sections),mix);
-        }));
+        },[safe](SongSections sections,SongMix mix){
+            if(auto* p=safe.getComponent())return p->previewCustomSong(std::move(sections),mix);
+            return false;
+        },[safe]{if(auto* p=safe.getComponent()){p->stopPreview();p->refresh();}},
+        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;}));
         options.launchAsync();
+    }
+    bool previewCustomSong(SongSections sections,SongMix mix){
+        if(!compatible()||!preview||!safeToPreview||!safeToPreview())return false;
+        stopPreview();
+        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
+        const int profile=family.getSelectedId();
+        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
+        auto song=makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections);
+        playing=preview->playSong(std::move(song),mix,context.bpm);refresh();return playing;
     }
     void exportCustomSongMidi(SongSections sections,SongMix mix){
         if(!compatible())return;

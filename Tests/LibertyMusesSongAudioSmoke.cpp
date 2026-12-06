@@ -1,0 +1,36 @@
+#include "LibertyMusesSongAudio.h"
+#include <cassert>
+#include <iostream>
+using namespace liberty::muses;
+int main(){
+    assert(songPreviewFrames(40,20.)==21168000);
+    assert(size_t(songPreviewFrames(40,20.))*2*sizeof(float)<=maxSongPcmBytes);
+    assert(!songPreviewFrames(41,20.)&&!songPreviewFrames(40,19.)&&!songPreviewFrames(16,401.)&&!songPreviewFrames(16,120.,48000));
+    std::atomic<bool> cancel{false};int cases=0;
+    for(bool bridge:{false,true}){
+        auto plan=defaultCustomSongSections(65,bridge);for(auto& section:plan)section.bars=2;
+        const auto song=makeCustomSong(2,true,1,0,plan);
+        assert(validCustomSong(song));
+        for(double bpm:{180.,400.}){
+            const int rate=8000,frames=songPreviewFrames(song.bars,bpm,rate);
+            assert(frames>0);
+            std::vector<float> l(size_t(frames),0.f),r(size_t(frames),0.f),halfL(size_t(frames),0.f),halfR(size_t(frames),0.f);
+            for(size_t k=0;k<4;++k){
+                SongMix mix;mix.enabled.fill(false);mix.enabled[k]=true;
+                assert(renderCustomSongPcm(song,mix,bpm,rate,l.data(),r.data(),frames,cancel));
+                mix.gain[k]=50;assert(renderCustomSongPcm(song,mix,bpm,rate,halfL.data(),halfR.data(),frames,cancel));
+                bool audible=false;for(int n=0;n<frames;++n){
+                    assert(std::isfinite(l[n])&&std::isfinite(r[n])&&std::abs(l[n])<=.7f&&std::abs(r[n])<=.7f);
+                    assert(std::abs(l[n]*.5f-halfL[n])<1.e-6f&&std::abs(r[n]*.5f-halfR[n])<1.e-6f);
+                    audible|=l[n]!=0.f||r[n]!=0.f;
+                }
+                assert(audible);++cases;
+            }
+            SongMix mix;assert(renderCustomSongPcm(song,mix,bpm,rate,l.data(),r.data(),frames,cancel));++cases;
+            cancel.store(true);assert(!renderCustomSongPcm(song,mix,bpm,rate,l.data(),r.data(),frames,cancel));cancel.store(false);
+            mix.enabled.fill(false);assert(!renderCustomSongPcm(song,mix,bpm,rate,l.data(),r.data(),frames,cancel));
+            assert(!renderCustomSongPcm(song,SongMix{},bpm,rate,l.data(),r.data(),frames-1,cancel));
+        }
+    }
+    std::cout<<"MUSES SONG PCM: "<<cases<<" independent and collective gain cases passed; memory cap "<<maxSongPcmBytes<<" bytes\n";
+}
