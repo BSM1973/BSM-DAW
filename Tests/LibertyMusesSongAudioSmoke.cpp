@@ -64,5 +64,5 @@ int main(){
                  <<" render_ms="<<std::chrono::duration<double,std::milli>(rendered-generated).count()
                  <<" PCM_bytes="<<size_t(frames)*2*sizeof(float)<<" rate="<<rate<<"\n";
     }
-    std::cout<<"MUSES SONG PCM: '<<cases<<" independent and collective gain cases passed; memory cap "<<maxSongPcmBytes<<" bytes\n";
+    std::cout<<"MUSES SONG PCM: "<<cases<<" independent and collective gain cases passed; playback memory cap "<<songPlaybackBudgetBytes<<" bytes\n";
 }
