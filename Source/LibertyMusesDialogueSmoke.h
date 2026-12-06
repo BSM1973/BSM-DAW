@@ -213,7 +213,10 @@ inline bool runDialogueSmoke(){
             for(int ch=0;ch<2;++ch)for(int n=0;n<a->getNumSamples();n+=127)
                 if(std::abs(a->getSample(ch,n)*.25f-b->getSample(ch,n))>1.e-5f)return fail("preview mixer gain");
         }
-        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{0.f,0.f,0.f}})||renderPhraseEnsemble(parts,7,120.,previewCancel,{{1.f,-1.f,1.f}}))return fail("invalid mixer levels");
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{0.f,0.f,0.f}}))return fail("silent ensemble accepted");
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{1.f,-1.f,1.f}}))return fail("negative ensemble gain accepted");
+        if(renderPhraseEnsemble(parts,1,120.,previewCancel,{{0.f,1.f,1.f}}))return fail("masked silent ensemble accepted");
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{1.f,1.01f,1.f}}))return fail("excess ensemble gain accepted");
         juce::MemoryOutputStream bytes;if(!writeMusesEnsembleMidi(parts,137.5,bytes))return fail("ensemble MIDI write");
         juce::MemoryInputStream stream(bytes.getData(),bytes.getDataSize(),false);juce::MidiFile file;
         if(!file.readFrom(stream)||file.getNumTracks()!=4||file.getTimeFormat()!=Phrase::ppq)return fail("ensemble MIDI track inventory");

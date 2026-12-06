@@ -11,7 +11,7 @@ public:
     bool play(Phrase phrase,double bpm){return playEnsemble({std::move(phrase),Phrase{},Phrase{}},1,bpm);}
     bool playEnsemble(std::array<Phrase,3> parts,unsigned mask,double bpm,std::array<float,3> levels={{1.f,1.f,1.f}}){
         stop();
-        if(!ready()||mask==0||mask>7||!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+        if(!ready()||!validPhrasePreviewMix(mask,levels)||!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
         for(size_t i=0;i<parts.size();++i)if((mask&(1u<<i))&&!validPhrase(parts[i]))return false;
         if(job.valid()){
             if(job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;

@@ -8,8 +8,7 @@ namespace liberty::muses {
 // One bounded stereo accumulator for the whole ensemble, never a full PCM
 // allocation per part. Oscillators use a recurrence, not trigonometry per sample.
 inline std::unique_ptr<juce::AudioBuffer<float>> renderPhraseEnsemble(const std::array<Phrase,3>& parts,unsigned mask,double bpm,const std::atomic<bool>& cancel,std::array<float,3> levels={{1.f,1.f,1.f}}){
-    for(float level:levels)if(!std::isfinite(level)||level<0.f||level>1.f)return {};
-    if(mask==0||mask>7||!std::isfinite(bpm)||bpm<20.||bpm>400.||cancel.load())return {};
+    if(!validPhrasePreviewMix(mask,levels)||!std::isfinite(bpm)||bpm<20.||bpm>400.||cancel.load())return {};
     for(size_t k=0;k<parts.size();++k)if((mask&(1u<<k))&&!validPhrase(parts[k]))return {};
     constexpr double rate=44100.;
     const double factor=rate*60./(bpm*Phrase::ppq);
@@ -19,7 +18,7 @@ inline std::unique_ptr<juce::AudioBuffer<float>> renderPhraseEnsemble(const std:
     const bool multiple=(mask&(mask-1u))!=0;
     constexpr double pans[3][2]={{.85,.55},{.55,.85},{.7,.7}};
     for(size_t k=0;k<parts.size();++k){
-        if(!(mask&(1u<<k)))continue;
+        if(!(mask&(1u<<k))||levels[k]==0.f)continue;
         const double l=multiple?pans[k][0]:1.,r=multiple?pans[k][1]:1.;
         for(const auto& note:parts[k].notes){
             if(cancel.load())return {};

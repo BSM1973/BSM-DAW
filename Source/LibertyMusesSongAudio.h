@@ -2,6 +2,17 @@
 #include "LibertyMusesCustomSong.h"
 #include <atomic>
 namespace liberty::muses {
+// Reject silent or invalid selections before allocating or rendering a PCM buffer.
+inline bool validPhrasePreviewMix(unsigned mask,const std::array<float,3>& levels) noexcept{
+    if(mask==0||mask>7)return false;
+    bool audible=false;
+    for(size_t k=0;k<levels.size();++k){
+        const float level=levels[k];
+        if(!std::isfinite(level)||level<0.f||level>1.f)return false;
+        if((mask&(1u<<k))&&level>0.f)audible=true;
+    }
+    return audible;
+}
 // One stereo buffer, no per-track PCM allocation; bounded even at 40 bars / 20 BPM.
 inline constexpr size_t maxSongPcmBytes=170u*1024u*1024u;
 inline int songPreviewFrames(int bars,double bpm,int rate=44100) noexcept{

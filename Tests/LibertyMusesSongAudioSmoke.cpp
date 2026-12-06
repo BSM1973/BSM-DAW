@@ -1,8 +1,18 @@
 #include "LibertyMusesSongAudio.h"
 #include <cassert>
 #include <iostream>
+#include <limits>
 using namespace liberty::muses;
 int main(){
+    assert(!validPhrasePreviewMix(7,{{0.f,0.f,0.f}}));
+    assert(!validPhrasePreviewMix(7,{{1.f,-1.f,1.f}}));
+    assert(!validPhrasePreviewMix(1,{{0.f,1.f,1.f}}));
+    assert(!validPhrasePreviewMix(7,{{1.f,1.01f,1.f}}));
+    assert(!validPhrasePreviewMix(7,{{1.f,std::numeric_limits<float>::quiet_NaN(),1.f}}));
+    assert(!validPhrasePreviewMix(7,{{1.f,std::numeric_limits<float>::infinity(),1.f}}));
+    assert(!validPhrasePreviewMix(0,{{1.f,1.f,1.f}})&&!validPhrasePreviewMix(8,{{1.f,1.f,1.f}}));
+    for(unsigned mask=1;mask<=7;++mask)assert(validPhrasePreviewMix(mask,{{1.f,.5f,.25f}}));
+    assert(validPhrasePreviewMix(2,{{0.f,.5f,0.f}}));
     assert(songPreviewFrames(40,20.)==21168000);
     assert(size_t(songPreviewFrames(40,20.))*2*sizeof(float)<=maxSongPcmBytes);
     assert(!songPreviewFrames(41,20.)&&!songPreviewFrames(40,19.)&&!songPreviewFrames(16,401.)&&!songPreviewFrames(16,120.,48000));
