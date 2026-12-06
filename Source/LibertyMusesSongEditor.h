@@ -45,6 +45,9 @@ public:
         addAndMakeVisible(insertButton);insertButton.setButtonText(juce::String::fromUTF8("Insérer dans l’ARRANGER"));
         insertButton.onClick=[this]{if(onInsert&&customSongBars(sections())&&validSongMix(mix())){stopListening();refresh();onInsert(sections(),mix(),*this);}};
         for(auto* c:std::array<juce::Component*,6>{{&selectedSection,&addedRole,&addSection,&removeSection,&moveUp,&moveDown}})addAndMakeVisible(*c);
+        selectedSection.setComponentID("muses-song-section");addedRole.setComponentID("muses-song-role");
+        addSection.setComponentID("muses-song-add");removeSection.setComponentID("muses-song-remove");
+        moveUp.setComponentID("muses-song-up");moveDown.setComponentID("muses-song-down");
         addedRole.addItem("Couplet",1);addedRole.addItem("Refrain",2);addedRole.addItem("Pont",3);addedRole.setSelectedId(1,juce::dontSendNotification);
         addSection.setButtonText("Ajouter");removeSection.setButtonText("Supprimer");
         moveUp.setButtonText("Monter");moveDown.setButtonText("Descendre");
@@ -131,12 +134,14 @@ private:
         const int bars=customSongBars(sections());const bool ok=bars>0&&validSongMix(mix());
         status.setText(bars?juce::String(bars)+" mesures / 4 pistes":"Structure invalide (40 mes. max.)",juce::dontSendNotification);
         if(active)status.setText(juce::String::fromUTF8("Préécoute en cours"),juce::dontSendNotification);
-        const int index=selectedSection.getSelectedId()-1;
-        const bool interior=index>0&&index<int(plan.size())-1;
-        addSection.setEnabled(bars>0&&plan.size()<8&&bars<=36&&!active);
-        removeSection.setEnabled(bars>0&&interior&&plan.size()>4&&!active);
-        moveUp.setEnabled(bars>0&&interior&&index>1&&!active);
-        moveDown.setEnabled(bars>0&&interior&&index<int(plan.size())-2&&!active);
+        const int index=selectedSection.getSelectedId()-1,role=addedRole.getSelectedId();
+        auto a=sections(),b=a,c=a,d=a;
+        const bool selected=index>=0&&size_t(index)<a.size();
+        const auto i=selected?size_t(index):size_t(0);
+        addSection.setEnabled(selected&&role>=1&&role<=3&&!active&&addSongSection(a,std::min(i+1,a.size()-1),{SongRole(role),4,role==2?2:1,65}));
+        removeSection.setEnabled(selected&&!active&&removeSongSection(b,i));
+        moveUp.setEnabled(selected&&i>0&&!active&&moveSongSection(c,i,i-1));
+        moveDown.setEnabled(selected&&!active&&moveSongSection(d,i,i+1));
         exportButton.setEnabled(ok&&bool(onExport)&&!active);listenButton.setEnabled(ok&&bool(onPreview)&&!active);stopButton.setEnabled(active);insertButton.setEnabled(ok&&bool(onInsert)&&!active);
     }
     SongSections plan;Export onExport;Preview onPreview;std::function<void()> onStop;std::function<bool()> isPlaying;Insert onInsert;bool active=false;std::array<Row,8> rows;juce::ComboBox selectedSection,addedRole;juce::TextButton addSection,removeSection,moveUp,moveDown;std::array<juce::ToggleButton,4> enable;std::array<juce::Slider,4> gain;

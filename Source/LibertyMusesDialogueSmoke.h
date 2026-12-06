@@ -118,6 +118,39 @@ inline bool runDialogueSmoke(){
         }
     }
     MusesSongEditor editor(65,true,[](SongSections,SongMix){});
+    const auto find=[&](const char* id)->juce::Component*{
+        for(int i=0;i<editor.getNumChildComponents();++i)if(editor.getChildComponent(i)->getComponentID()==id)return editor.getChildComponent(i);
+        return nullptr;
+    };
+    auto* sectionSelect=dynamic_cast<juce::ComboBox*>(find("muses-song-section"));
+    auto* roleSelect=dynamic_cast<juce::ComboBox*>(find("muses-song-role"));
+    auto* add=dynamic_cast<juce::TextButton*>(find("muses-song-add"));
+    auto* remove=dynamic_cast<juce::TextButton*>(find("muses-song-remove"));
+    auto* up=dynamic_cast<juce::TextButton*>(find("muses-song-up"));
+    auto* down=dynamic_cast<juce::TextButton*>(find("muses-song-down"));
+    if(!sectionSelect||!roleSelect||!add||!remove||!up||!down)return fail("song edit control inventory");
+    sectionSelect->setSelectedId(1,juce::dontSendNotification);sectionSelect->onChange();
+    roleSelect->setSelectedId(3,juce::dontSendNotification);roleSelect->onChange();
+    if(add->isEnabled()||remove->isEnabled()||up->isEnabled()||down->isEnabled())return fail("song protected intro controls");
+    sectionSelect->setSelectedId(2,juce::dontSendNotification);sectionSelect->onChange();
+    roleSelect->setSelectedId(1,juce::dontSendNotification);roleSelect->onChange();
+    if(!add->isEnabled())return fail("song add disabled");
+    add->onClick();
+    if(editor.sections().size()!=6||editor.sections()[2].role!=SongRole::Verse)return fail("song add action");
+    if(!down->isEnabled())return fail("song move down disabled");
+    down->onClick();
+    if(editor.sections()[3].role!=SongRole::Verse)return fail("song move down action");
+    if(!up->isEnabled())return fail("song move up disabled");
+    up->onClick();
+    if(editor.sections()[2].role!=SongRole::Verse||!remove->isEnabled())return fail("song move up action");
+    remove->onClick();
+    if(editor.sections().size()!=5)return fail("song remove action");
+    for(int i=0;i<3;++i){
+        sectionSelect->setSelectedId(2,juce::dontSendNotification);sectionSelect->onChange();
+        if(!add->isEnabled())return fail("song add capacity");
+        add->onClick();
+    }
+    if(editor.sections().size()!=8||add->isEnabled()||customSongBars(editor.sections())!=32)return fail("song eight-section capacity");
     auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
     const auto custom=makeCustomSong(2,true,1,0,customPlan);
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
@@ -144,7 +177,7 @@ inline bool runDialogueSmoke(){
         for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("song editor overlap");}
     }
     if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("song editor snapshot");
-    std::printf("MUSES SONG: native counterpoint, custom section editor and MIDI export passed\n");
+    std::printf("MUSES SONG: native counterpoint, eight-section edit actions, protected controls, geometry and MIDI export passed\n");
     std::printf("MUSES CREATIVE UI: 27 profile combinations and regeneration passed\n");
     std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
     for(int i=0;i<workshop.getNumChildComponents();++i){

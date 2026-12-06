@@ -475,7 +475,17 @@ bool runMusesArrangementTransactionTests(){
     const auto songState=captureArrangement();
     if(commitConfirmedMusesSong(song,mix,1,64.,true)||captureArrangement().signature!=songState.signature||undoEdits.size()!=historySize+1)return fail("song overlap");
     if(!undoArrangement(false)||captureArrangement().signature!=beforeSong.signature||!undoArrangement(true)||captureArrangement().signature!=songState.signature)return fail("song atomic undo redo");
-    std::printf("MUSES SONG ARRANGER: %zu real section clips, collision, MIDI mix fidelity, atomic undo redo passed\n",expectedSong.clips.size());
+    // Exercise the real clip serializer/parser, including IDs, lanes, note attributes and positions.
+    juce::XmlElement saved("Project");saveProjectClips(saved);
+    const auto* originalClips=saved.getChildByName("DynamicMidiClips");
+    auto parsed=juce::XmlDocument::parse(saved.toString());
+    if(!originalClips||!parsed)return fail("song project XML serialization");
+    loadProjectClips(*parsed);
+    if(instrumentClips.size()!=songState.instruments.size()||!undoEdits.empty()||!redoEdits.empty())return fail("song project reload inventory");
+    juce::XmlElement reopened("Project");saveProjectClips(reopened);
+    const auto* restoredClips=reopened.getChildByName("DynamicMidiClips");
+    if(!restoredClips||originalClips->toString()!=restoredClips->toString())return fail("song project reload MIDI fidelity");
+    std::printf("MUSES SONG ARRANGER: %zu real section clips, collision, MIDI mix fidelity, atomic undo redo and project clip XML roundtrip passed\n",expectedSong.clips.size());
     std::printf("MUSES MULTITRACK: 3 real clips, MIDI fidelity, rejected overlaps, atomic undo and redo passed\n");
     std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
     return true;
