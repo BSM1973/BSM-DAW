@@ -1,4 +1,5 @@
 #pragma once
+#include "LibertyMusesOrchestration.h"
 #include "LibertyMusesDialogueWindow.h"
 #include <cstdio>
 namespace liberty::muses {
@@ -154,6 +155,12 @@ inline bool runDialogueSmoke(){
     auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
     const auto custom=makeCustomSong(2,true,1,0,customPlan);
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
+    const auto arranged=orchestrateCustomSong(custom,OrchestrationProfile::Cinematic);
+    if(!arranged.available||!validCustomSong(arranged.song)||arranged.song.bars!=custom.bars)return fail("orchestration native bridge");
+    juce::MemoryOutputStream arrangedBytes;
+    if(!writeMusesCustomSongMidi(arranged.song,customMix,137.5,arrangedBytes))return fail("orchestration native MIDI export");
+    juce::MemoryInputStream arrangedStream(arrangedBytes.getData(),arrangedBytes.getDataSize(),false);juce::MidiFile arrangedFile;
+    if(!arrangedFile.readFrom(arrangedStream)||arrangedFile.getNumTracks()!=5||arrangedFile.getTimeFormat()!=Phrase::ppq)return fail("orchestration MIDI readback");
     juce::MemoryOutputStream customBytes;
     if(!writeMusesCustomSongMidi(custom,customMix,137.5,customBytes))return fail("custom song MIDI write");
     juce::MemoryInputStream customStream(customBytes.getData(),customBytes.getDataSize(),false);juce::MidiFile customFile;

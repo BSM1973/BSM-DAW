@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [g++, clang++]
-        suite: [LibertyMusesCustomSongSmoke, LibertyMusesPhraseSmoke, LibertyMusesSongAudioSmoke, LibertyMusesSongInsertionSmoke, LibertyMusesSongStructureSmoke]
+        suite: [LibertyMusesCustomSongSmoke, LibertyMusesPhraseSmoke, LibertyMusesSongAudioSmoke, LibertyMusesSongInsertionSmoke, LibertyMusesSongStructureSmoke, LibertyMusesOrchestrationSmoke]
     name: ${{ matrix.compiler }} - ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4
