@@ -21,6 +21,15 @@ inline int songPreviewFrames(int bars,double bpm,int rate=44100) noexcept{
     if(frames<=0||size_t(frames)>maxSongPcmBytes/(2*sizeof(float)))return 0;
     return int(frames);
 }
+// Playback budget, distinct from the 44.1 kHz reference renderer.
+inline constexpr size_t songPlaybackBudgetBytes=64u*1024u*1024u;
+inline int songPlaybackRate(int bars,double bpm) noexcept{
+    for(int rate:{44100,32000,22050,16000}){
+        const int frames=songPreviewFrames(bars,bpm,rate);
+        if(frames>0&&size_t(frames)<=songPlaybackBudgetBytes/(2*sizeof(float)))return rate;
+    }
+    return 0;
+}
 inline bool renderCustomSongPcm(const CustomSong& song,const SongMix& mix,double bpm,int rate,float* left,float* right,int frames,const std::atomic<bool>& cancel){
     if(!validCustomSong(song)||!validSongMix(mix)||!left||!right||left==right||frames<=0||frames!=songPreviewFrames(song.bars,bpm,rate)||cancel.load())return false;
     for(int i=0;i<frames;++i){

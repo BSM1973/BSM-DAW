@@ -471,6 +471,7 @@ bool MainComponent::resetProjectState()
     closeFloatingDrumSamplerWindow();drumSamplerDockSelected=false;
     if (!audioEngine.resetInstrumentPlayback(1))
         return false;
+    ++musesDestinationRevision;
 
     audioEngine.setDrumSamplerTrack(-1);
     auto defaultDrums=std::make_shared<LibertyDrumSampler>();
@@ -1089,7 +1090,7 @@ void MainComponent::duplicateMidiFolderNative(const juce::String& id)
         pendingAudioFileNames.swap(pendingNames);pendingAudioLengths.swap(pendingLengths);
         pendingAudioStartSeconds.swap(pendingStarts);pendingAudioWarpStates.swap(warps);
         midiStepSequencers.swap(midiBanks);instrumentStepSequencers.swap(instrumentBanks);
-        dynamicMidiTrackCount=newM;dynamicInstrumentTrackCount=newI;
+        dynamicMidiTrackCount=newM;dynamicInstrumentTrackCount=newI;++musesDestinationRevision;
         individualTrackHeights.swap(heights);customTrackNames.swap(customNames);arrangeTrackOrder.swap(order);
         publishLibertyNativeTrackMetadata(colours,names);publishClips();
         trackFolders=std::move(folders);folderLiveHistory.clear();

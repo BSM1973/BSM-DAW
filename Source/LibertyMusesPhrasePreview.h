@@ -19,20 +19,23 @@ public:
         }
         try{
             flag=std::make_shared<std::atomic<bool>>(false);
+            jobRate=44100;
             job=std::async(std::launch::async,[parts=std::move(parts),mask,bpm,levels,c=flag]{return renderPhraseEnsemble(parts,mask,bpm,*c,levels);});
             pending=true;return true;
         }catch(...){stop();return false;}
     }
     bool playSong(CustomSong song,SongMix mix,double bpm){
         stop();
-        if(!ready()||!validCustomSong(song)||!validSongMix(mix)||!songPreviewFrames(song.bars,bpm))return false;
+        const int rate=songPlaybackRate(song.bars,bpm);
+        if(!ready()||!validCustomSong(song)||!validSongMix(mix)||!rate)return false;
         if(job.valid()){
             if(job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
             try{(void)job.get();}catch(...){}
         }
         try{
             flag=std::make_shared<std::atomic<bool>>(false);
-            job=std::async(std::launch::async,[song=std::move(song),mix,bpm,c=flag]{return renderCustomSongPreview(song,mix,bpm,*c);});
+            jobRate=rate;
+            job=std::async(std::launch::async,[song=std::move(song),mix,bpm,rate,c=flag]{return renderCustomSongPreview(song,mix,bpm,*c,rate);});
             pending=true;return true;
         }catch(...){stop();return false;}
     }
@@ -42,7 +45,7 @@ public:
                 auto pcm=job.get();const bool accept=pending&&flag&&!flag->load();pending=false;
                 if(accept&&pcm&&ready()){
                     buffer=std::move(pcm);source=std::make_unique<juce::MemoryAudioSource>(*buffer,false,false);
-                    transport.setSource(source.get(),0,nullptr,44100.);transport.setGain(.35f);
+                    transport.setSource(source.get(),0,nullptr,double(jobRate));transport.setGain(.35f);
                     player.setSource(&transport);device.addAudioCallback(&player);attached=true;transport.start();
                 }
             }
@@ -60,6 +63,7 @@ private:
     juce::AudioDeviceManager& device;juce::AudioTransportSource transport;juce::AudioSourcePlayer player;
     std::unique_ptr<juce::AudioBuffer<float>> buffer;std::unique_ptr<juce::MemoryAudioSource> source;
     std::shared_ptr<std::atomic<bool>> flag;std::future<std::unique_ptr<juce::AudioBuffer<float>>> job;
+    int jobRate=44100;
     bool pending=false,attached=false;
 };
 }

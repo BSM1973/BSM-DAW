@@ -48,11 +48,11 @@ inline std::unique_ptr<juce::AudioBuffer<float>> renderPhraseEnsemble(const std:
     if(peak>.7f)out->applyGain(.7f/peak);
     return out;
 }
-inline std::unique_ptr<juce::AudioBuffer<float>> renderCustomSongPreview(const CustomSong& song,const SongMix& mix,double bpm,const std::atomic<bool>& cancel){
-    const int frames=songPreviewFrames(song.bars,bpm);
+inline std::unique_ptr<juce::AudioBuffer<float>> renderCustomSongPreview(const CustomSong& song,const SongMix& mix,double bpm,const std::atomic<bool>& cancel,int rate=44100){
+    const int frames=songPreviewFrames(song.bars,bpm,rate);
     if(!frames||!validCustomSong(song)||!validSongMix(mix)||cancel.load())return {};
     auto out=std::make_unique<juce::AudioBuffer<float>>(2,frames);
-    if(!renderCustomSongPcm(song,mix,bpm,44100,out->getWritePointer(0),out->getWritePointer(1),frames,cancel))return {};
+    if(!renderCustomSongPcm(song,mix,bpm,rate,out->getWritePointer(0),out->getWritePointer(1),frames,cancel))return {};
     return out;
 }
 inline std::unique_ptr<juce::AudioBuffer<float>> renderPhrasePreview(const Phrase& phrase,double bpm,const std::atomic<bool>& cancel){

@@ -54,11 +54,12 @@ inline CustomSong makeCustomSong(int root,bool minor,int family,int articulation
     int offset=0;
     for(const auto& s:sections){
         const int chosenFamily=s.role==SongRole::Bridge?(family+1)%3:family;
+        // A bank already contains every variant; reuse it for both blocks of an eight-bar section.
+        const auto bank=makePhraseBank(root,minor,s.energy,chosenFamily,articulation,true,MusesStyle::Soul,true);
+        if(!bank.available)return {};
         for(int block=0;block<s.bars;block+=4){
             const int count=std::min(4,s.bars-block),limit=count*3840;
             const int variant=block==0?s.variant:(s.variant+1)%3;
-            const auto bank=makePhraseBank(root,minor,s.energy,chosenFamily,articulation,true,MusesStyle::Soul,true);
-            if(!bank.available)return {};
             std::array<Phrase,4> parts{{*bank.get(0,variant),*bank.get(1,variant),*bank.get(2,variant),{}}};
             parts[3]=makeMusesCounterpoint(parts[0],root,minor,chosenFamily,variant);
             for(size_t k=0;k<parts.size();++k){

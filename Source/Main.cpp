@@ -389,12 +389,14 @@ public:
                         }
                     }
                     const auto start=editor->getMusesSnappedInsertionTime();
+                    const auto revision=editor->getMusesDestinationRevision();
+                    const std::array<int,3> inventory{{editor->getAudioTrackCount(),editor->getMidiTrackCount(),editor->getInstrumentTrackCount()}};
                     message+=juce::String::fromUTF8("Position : ")+juce::String(start,3)+juce::String::fromUTF8(" s. Une seule opération annulable.");
                     juce::Component::SafePointer<juce::Component> source(&anchor);
                     juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"MUSES",message,juce::String::fromUTF8("Insérer"),"Annuler",&anchor,
-                        juce::ModalCallbackFunction::create([host,source,song=std::move(song),mix,bpm,first,names,start,notify](int answer){
+                        juce::ModalCallbackFunction::create([host,source,song=std::move(song),mix,bpm,first,names,start,revision,inventory,notify](int answer){
                             auto* target=host.getComponent();if(answer!=1||!target||!source||!source->isShowing())return;
-                            if(target->getSelectedPianoInstrumentLane()!=first||target->getProjectTempoBpm()!=bpm||first>target->getInstrumentTrackCount()-4){notify(juce::String::fromUTF8("Destination modifiée."));return;}
+                            if(target->getMusesDestinationRevision()!=revision||inventory!=std::array<int,3>{{target->getAudioTrackCount(),target->getMidiTrackCount(),target->getInstrumentTrackCount()}}||target->getMusesSnappedInsertionTime()!=start||target->getSelectedPianoInstrumentLane()!=first||target->getProjectTempoBpm()!=bpm||first>target->getInstrumentTrackCount()-4){notify(juce::String::fromUTF8("Destination modifiée."));return;}
                             const int offset=target->getAudioTrackCount()+target->getMidiTrackCount();
                             for(int k=0;k<4;++k)if(target->getTrackDisplayName(offset+first+k)!=names[size_t(k)]){notify(juce::String::fromUTF8("Destination modifiée."));return;}
                             if(!commitLibertyConfirmedMusesSong(*target,song,mix,first,start,true)){notify(juce::String::fromUTF8("Insertion refusée : piste verrouillée, collision ou état incompatible."));return;}
