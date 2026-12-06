@@ -90,7 +90,8 @@ class PhraseWorkshop final:public juce::Component,private juce::Timer{
 public:
     using InsertPhrase=std::function<void(Phrase,double,juce::Component&)>;
     using InsertEnsemble=std::function<void(std::vector<Phrase>,double,juce::Component&)>;
-    explicit PhraseWorkshop(DialogueContext ctx,juce::AudioDeviceManager* device=nullptr,std::function<bool()> safe={},InsertPhrase insert={},InsertEnsemble all={}):context(std::move(ctx)),safeToPreview(std::move(safe)),insertPhrase(std::move(insert)),insertEnsemble(std::move(all)){
+    using InsertSong=std::function<void(CustomSong,SongMix,double,juce::Component&)>;
+    explicit PhraseWorkshop(DialogueContext ctx,juce::AudioDeviceManager* device=nullptr,std::function<bool()> safe={},InsertPhrase insert={},InsertEnsemble all={},InsertSong song={}):context(std::move(ctx)),safeToPreview(std::move(safe)),insertPhrase(std::move(insert)),insertEnsemble(std::move(all)),insertSong(std::move(song)){
         if(device)preview=std::make_unique<PhrasePreview>(*device);
         setOpaque(true);
         const juce::StringArray roots{"Do","Do#",utf8("Ré"),utf8("Ré#"),"Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"};
@@ -241,8 +242,17 @@ private:
             if(auto* p=safe.getComponent())return p->previewCustomSong(std::move(sections),mix);
             return false;
         },[safe]{if(auto* p=safe.getComponent()){p->stopPreview();p->refresh();}},
-        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;}));
+        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;},insertSong?MusesSongEditor::Insert([safe](SongSections sections,SongMix mix,juce::Component& anchor){if(auto* p=safe.getComponent())p->insertCustomSong(std::move(sections),mix,anchor);}):MusesSongEditor::Insert{}));
         options.launchAsync();
+    }
+    void insertCustomSong(SongSections sections,SongMix mix,juce::Component& anchor){
+        if(!compatible()||!insertSong||!safeToPreview||!safeToPreview())return;
+        stopPreview();refresh();
+        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
+        const int profile=family.getSelectedId();
+        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
+        auto song=makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections);
+        if(validCustomSong(song)&&validSongMix(mix))insertSong(std::move(song),mix,context.bpm,anchor);
     }
     bool previewCustomSong(SongSections sections,SongMix mix){
         if(!compatible()||!preview||!safeToPreview||!safeToPreview())return false;
@@ -288,6 +298,6 @@ private:
         });
     }
     DialogueContext context;Phrase phrase;PhraseBank bank;std::array<Phrase,3> counterpoints;juce::ComboBox songStructure;juce::TextButton songExport;std::vector<KeyCandidate> candidates;juce::ComboBox keySuggestions;juce::Slider energy;juce::Label energyLabel;bool lastSafe=false;
-    juce::ComboBox root,mode,kind,variant,family,articulation;juce::TextButton generate,save,listen,halt,insert,ensemble,exportAll;InsertPhrase insertPhrase;InsertEnsemble insertEnsemble;juce::TextButton insertAll;std::array<juce::ToggleButton,3> partEnabled;std::array<juce::Slider,3> levels;std::unique_ptr<PhrasePreview> preview;std::function<bool()> safeToPreview;bool playing=false;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
+    juce::ComboBox root,mode,kind,variant,family,articulation;juce::TextButton generate,save,listen,halt,insert,ensemble,exportAll;InsertPhrase insertPhrase;InsertEnsemble insertEnsemble;InsertSong insertSong;juce::TextButton insertAll;std::array<juce::ToggleButton,3> partEnabled;std::array<juce::Slider,3> levels;std::unique_ptr<PhrasePreview> preview;std::function<bool()> safeToPreview;bool playing=false;juce::Label status;std::unique_ptr<juce::FileChooser> chooser;
 };
 }

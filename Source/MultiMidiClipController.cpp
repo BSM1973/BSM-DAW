@@ -1,4 +1,5 @@
 #include "LibertyMusesPhrase.h"
+#include "LibertyMusesSongInsertion.h"
 #include "LibertyDeferredUi.h"
 #include "LibertyPrecisionUI.h"
 #define private public
@@ -260,6 +261,52 @@ bool commitConfirmedMusesEnsemble(const std::vector<liberty::muses::Phrase>& par
     }
     finishArrangementEdit();return true;
 }
+bool commitConfirmedMusesSong(const liberty::muses::CustomSong& song,const liberty::muses::SongMix& mix,int first,double start,bool confirmed)
+{
+    using namespace liberty::muses;
+    if(!confirmed||pendingEdit||!owner.canMusesListen()||owner.getTimeSignatureNumerator()!=4||
+       owner.getTimeSignatureDenominator()!=4||first<0||first>owner.getInstrumentTrackCount()-4||
+       !std::isfinite(start)||start<0.||start>86400.)return false;
+    const auto bpm=owner.getProjectTempoBpm();
+    if(!std::isfinite(bpm)||bpm<20.||bpm>400.||!validCustomSong(song)||!validSongMix(mix))return false;
+    if(activeIndex<0&&!owner.midiEngine.getNotesCopy().empty())return false;
+    SongDestination dest;dest.firstLane=first;dest.laneCount=owner.getInstrumentTrackCount();
+    for(int k=0;k<4;++k){
+        dest.melodic[size_t(k)]=!owner.getMusesKitForLane(first+k);
+        dest.locked[size_t(k)]=owner.isFolderTrackLocked(owner.getAudioTrackCount()+owner.getMidiTrackCount()+first+k);
+    }
+    const auto plan=prepareSongInsertion(song,mix,dest,0,{});
+    if(!plan.available||plan.clips.size()>32||nextClipId<=0||
+       nextClipId>std::numeric_limits<int>::max()-int(plan.clips.size())||
+       midiClips.size()+instrumentClips.size()+plan.clips.size()>16384)return false;
+    // Synchronize unsaved editor notes and lengths before checking existing native and legacy ranges.
+    syncActiveClip();
+    struct Prepared{int lane;double start,length;std::vector<MidiEngine::NoteEvent> notes;};
+    std::vector<Prepared> prepared;prepared.reserve(plan.clips.size());
+    for(const auto& clip:plan.clips){
+        const double s=start+MidiEngine::tickToSeconds(clip.start,bpm);
+        const double e=start+MidiEngine::tickToSeconds(clip.start+clip.length,bpm);
+        if(!std::isfinite(s)||!std::isfinite(e)||e<=s)return false;
+        const auto collides=[&](double cs,double cl){
+            return !std::isfinite(cs)||!std::isfinite(cl)||cl<=0.||!std::isfinite(cs+cl)||(s<cs+cl&&cs<e);
+        };
+        for(const auto& existing:instrumentClips)
+            if(existing.trackLane==clip.lane&&collides(existing.startSeconds,existing.lengthSeconds))return false;
+        if(size_t(clip.lane)<owner.instrumentStepSequencers.size())
+            for(const auto& existing:owner.instrumentStepSequencers[size_t(clip.lane)].timelineClips)
+                if(collides(existing.startSeconds,existing.lengthSeconds))return false;
+        Prepared p{clip.lane,s,e-s,{}};p.notes.reserve(clip.notes.size());
+        for(const auto& n:clip.notes){
+            MidiEngine::NoteEvent note;note.startTick=n.tick;note.lengthTicks=n.duration;note.pitch=uint8_t(n.pitch);note.velocity=uint8_t(n.velocity);note.channel=1;p.notes.push_back(note);
+        }
+        prepared.push_back(std::move(p));
+    }
+    beginArrangementEdit();
+    for(const auto& p:prepared)if(!commitGeneratedInstrumentNotesToLane(p.notes,p.lane,p.start,p.length,false)){
+        auto before=std::move(pendingEdit);pendingEdit.reset();if(before)restoreArrangement(*before);return false;
+    }
+    finishArrangementEdit();return true;
+}
 bool snapshotMusesNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
 {
     if(activeIndex<0||activeInstrument!=instrument)return false;
@@ -410,6 +457,25 @@ bool runMusesArrangementTransactionTests(){
     const auto ensembleState=captureArrangement();
     if(commitConfirmedMusesEnsemble(parts,1,20.,true)||captureArrangement().signature!=ensembleState.signature)return fail("ensemble overlap");
     if(!undoArrangement(false)||captureArrangement().signature!=inserted.signature||!undoArrangement(true)||captureArrangement().signature!=ensembleState.signature)return fail("ensemble atomic undo redo");
+    while(owner.getInstrumentTrackCount()<5)if(owner.addInstrumentTrack()<0)return fail("song fixture tracks");
+    const auto beforeSong=captureArrangement();
+    const auto historySize=undoEdits.size();
+    auto sections=defaultCustomSongSections(65,true);sections[0].bars=2;sections[1].bars=8;sections.back().bars=2;
+    const auto song=makeCustomSong(2,true,1,0,sections);SongMix mix;mix.gain[2]=50;
+    SongDestination dest;dest.firstLane=1;dest.laneCount=owner.getInstrumentTrackCount();dest.melodic.fill(true);dest.locked.fill(false);
+    const auto expectedSong=prepareSongInsertion(song,mix,dest,0,{});
+    if(!expectedSong.available||commitConfirmedMusesSong(song,mix,1,64.,false)||commitConfirmedMusesSong(song,mix,0,64.,true)||
+       commitConfirmedMusesSong(song,mix,1,16.,true)||captureArrangement().signature!=beforeSong.signature||undoEdits.size()!=historySize)return fail("song atomic rejection");
+    if(!commitConfirmedMusesSong(song,mix,1,64.,true)||instrumentClips.size()!=beforeSong.instruments.size()+expectedSong.clips.size()||undoEdits.size()!=historySize+1)return fail("song native commit");
+    for(size_t k=0;k<expectedSong.clips.size();++k){
+        const auto& c=instrumentClips[beforeSong.instruments.size()+k];const auto& p=expectedSong.clips[k];
+        if(c.trackLane!=p.lane||std::abs(c.startSeconds-(64.+MidiEngine::tickToSeconds(p.start,120.)))>1.e-9||std::abs(c.lengthSeconds-MidiEngine::tickToSeconds(p.length,120.))>1.e-9||c.notes.size()!=p.notes.size())return fail("song clip identity");
+        for(size_t i=0;i<c.notes.size();++i){const auto& a=c.notes[i];const auto& n=p.notes[i];if(a.startTick!=n.tick||a.lengthTicks!=n.duration||a.pitch!=n.pitch||a.velocity!=n.velocity||a.channel!=1)return fail("song note fidelity");}
+    }
+    const auto songState=captureArrangement();
+    if(commitConfirmedMusesSong(song,mix,1,64.,true)||captureArrangement().signature!=songState.signature||undoEdits.size()!=historySize+1)return fail("song overlap");
+    if(!undoArrangement(false)||captureArrangement().signature!=beforeSong.signature||!undoArrangement(true)||captureArrangement().signature!=songState.signature)return fail("song atomic undo redo");
+    std::printf("MUSES SONG ARRANGER: %zu real section clips, collision, MIDI mix fidelity, atomic undo redo passed\n",expectedSong.clips.size());
     std::printf("MUSES MULTITRACK: 3 real clips, MIDI fidelity, rejected overlaps, atomic undo and redo passed\n");
     std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
     return true;
@@ -981,6 +1047,10 @@ bool commitLibertySequencerInstrumentClip(MainComponent& o,const std::vector<Mid
 {
     return activeController&&activeController->owns(o)
         ?activeController->commitGeneratedInstrumentNotesToLane(n,lane,s,l,revealEditor):false;
+}
+bool commitLibertyConfirmedMusesSong(MainComponent& o,const liberty::muses::CustomSong& song,const liberty::muses::SongMix& mix,int first,double start,bool confirmed)
+{
+    return activeController&&activeController->owns(o)?activeController->commitConfirmedMusesSong(song,mix,first,start,confirmed):false;
 }
 bool commitLibertyConfirmedMusesEnsemble(MainComponent& o,const std::vector<liberty::muses::Phrase>& parts,int first,double start,bool confirmed)
 {

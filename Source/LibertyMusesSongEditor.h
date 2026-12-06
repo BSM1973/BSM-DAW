@@ -12,7 +12,8 @@ class MusesSongEditor final:public juce::Component,private juce::Timer{
 public:
     using Export=std::function<void(SongSections,SongMix)>;
     using Preview=std::function<bool(SongSections,SongMix)>;
-    MusesSongEditor(int energy,bool bridge,Export callback,Preview listen={},std::function<void()> stop={},std::function<bool()> playing={}):plan(defaultCustomSongSections(energy,bridge)),onExport(std::move(callback)),onPreview(std::move(listen)),onStop(std::move(stop)),isPlaying(std::move(playing)){
+    using Insert=std::function<void(SongSections,SongMix,juce::Component&)>;
+    MusesSongEditor(int energy,bool bridge,Export callback,Preview listen={},std::function<void()> stop={},std::function<bool()> playing={},Insert insert={}):plan(defaultCustomSongSections(energy,bridge)),onExport(std::move(callback)),onPreview(std::move(listen)),onStop(std::move(stop)),isPlaying(std::move(playing)),onInsert(std::move(insert)){
         setOpaque(true);
         for(size_t i=0;i<plan.size();++i){
             auto& row=rows[i];row.label.setText(songRoleName(plan[i].role),juce::dontSendNotification);
@@ -40,7 +41,9 @@ public:
         listenButton.setButtonText(juce::String::fromUTF8("Écouter"));stopButton.setButtonText("Stop");
         listenButton.onClick=[this]{if(onPreview){active=onPreview(sections(),mix());refresh();if(!active)status.setText(juce::String::fromUTF8("Préécoute indisponible."),juce::dontSendNotification);}};
         stopButton.onClick=[this]{stopListening();refresh();};
-        setSize(600,432);refresh();startTimerHz(10);
+        addAndMakeVisible(insertButton);insertButton.setButtonText(juce::String::fromUTF8("Insérer dans l’ARRANGER"));
+        insertButton.onClick=[this]{if(onInsert&&customSongBars(sections())&&validSongMix(mix())){stopListening();refresh();onInsert(sections(),mix(),*this);}};
+        setSize(600,466);refresh();startTimerHz(10);
     }
     ~MusesSongEditor()override{stopTimer();stopListening();}
     SongSections sections()const{
@@ -70,6 +73,7 @@ public:
             auto r=juce::Rectangle<int>(12,262+int(k)*32,getWidth()-24,27);
             enable[k].setBounds(r.removeFromLeft(145));gain[k].setBounds(r);
         }
+        insertButton.setBounds(12,getHeight()-70,getWidth()-24,28);
         auto bottom=juce::Rectangle<int>(12,getHeight()-38,getWidth()-24,28);
         exportButton.setBounds(bottom.removeFromRight(150));bottom.removeFromRight(6);stopButton.setBounds(bottom.removeFromRight(60));bottom.removeFromRight(6);listenButton.setBounds(bottom.removeFromRight(90));bottom.removeFromRight(6);status.setBounds(bottom);
     }
@@ -83,9 +87,9 @@ private:
         const int bars=customSongBars(sections());const bool ok=bars>0&&validSongMix(mix());
         status.setText(bars?juce::String(bars)+" mesures / 4 pistes":"Structure invalide (40 mes. max.)",juce::dontSendNotification);
         if(active)status.setText(juce::String::fromUTF8("Préécoute en cours"),juce::dontSendNotification);
-        exportButton.setEnabled(ok&&bool(onExport)&&!active);listenButton.setEnabled(ok&&bool(onPreview)&&!active);stopButton.setEnabled(active);
+        exportButton.setEnabled(ok&&bool(onExport)&&!active);listenButton.setEnabled(ok&&bool(onPreview)&&!active);stopButton.setEnabled(active);insertButton.setEnabled(ok&&bool(onInsert)&&!active);
     }
-    SongSections plan;Export onExport;Preview onPreview;std::function<void()> onStop;std::function<bool()> isPlaying;bool active=false;std::array<Row,5> rows;std::array<juce::ToggleButton,4> enable;std::array<juce::Slider,4> gain;
-    juce::Label status;juce::TextButton exportButton,listenButton,stopButton;
+    SongSections plan;Export onExport;Preview onPreview;std::function<void()> onStop;std::function<bool()> isPlaying;Insert onInsert;bool active=false;std::array<Row,5> rows;std::array<juce::ToggleButton,4> enable;std::array<juce::Slider,4> gain;
+    juce::Label status;juce::TextButton exportButton,listenButton,stopButton,insertButton;
 };
 }
