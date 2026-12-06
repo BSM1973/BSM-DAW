@@ -485,7 +485,35 @@ bool runMusesArrangementTransactionTests(){
     juce::XmlElement reopened("Project");saveProjectClips(reopened);
     const auto* restoredClips=reopened.getChildByName("DynamicMidiClips");
     if(!restoredClips||originalClips->toString()!=restoredClips->toString())return fail("song project reload MIDI fidelity");
+    // Real file round-trip, not just the MIDI XML fragment. Exercise the longest arrangement.
+    auto longSections=defaultCustomSongSections(65,true);for(auto& section:longSections)section.bars=8;
+    const auto longSong=makeCustomSong(0,false,0,0,longSections);
+    SongMix longMix;longMix.enabled[1]=false;longMix.gain[2]=75;
+    const auto longPlan=prepareSongInsertion(longSong,longMix,dest,0,{});
+    if(!longPlan.available||longSong.bars!=40||!commitConfirmedMusesSong(longSong,longMix,1,256.,true))return fail("40-bar native song commit");
+    const auto longState=captureArrangement();
+    if(longState.instruments.size()!=songState.instruments.size()+longPlan.clips.size()||!undoArrangement(false)||
+       instrumentClips.size()!=songState.instruments.size()||!undoArrangement(true)||captureArrangement().signature!=longState.signature)return fail("40-bar atomic undo redo");
+    const auto directory=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Liberty-muses-song-"+juce::Uuid().toString());
+    struct SongFixtureCleanup {juce::File dir;~SongFixtureCleanup(){dir.deleteRecursively();}} cleanup{directory};
+    if(!directory.createDirectory().wasOk())return fail("song project fixture directory");
+    const auto file=directory.getChildFile("SongCreator.liberty");
+    const auto revision=owner.getMusesDestinationRevision();
+    const auto trackCount=owner.getInstrumentTrackCount();
+    juce::XmlElement expectedFileClips("Project");saveProjectClips(expectedFileClips);
+    if(!owner.saveProjectToFile(file)||!file.existsAsFile())return fail("song full project save");
+    auto projectXml=juce::XmlDocument::parse(file);
+    const auto* expectedNodes=expectedFileClips.getChildByName("DynamicMidiClips");
+    const auto* fileNodes=projectXml?projectXml->getChildByName("DynamicMidiClips"):nullptr;
+    if(!expectedNodes||!fileNodes||expectedNodes->toString()!=fileNodes->toString())return fail("song full file contents");
+    if(!owner.loadProjectFromFile(file)||owner.getMusesDestinationRevision()==revision||
+       owner.getInstrumentTrackCount()!=trackCount||owner.getProjectTempoBpm()!=120.||
+       instrumentClips.size()!=longState.instruments.size())return fail("song full project reload");
+    juce::XmlElement loadedFileClips("Project");saveProjectClips(loadedFileClips);
+    const auto* loadedNodes=loadedFileClips.getChildByName("DynamicMidiClips");
+    if(!loadedNodes||expectedNodes->toString()!=loadedNodes->toString())return fail("song full file MIDI fidelity");
     std::printf("MUSES SONG ARRANGER: %zu real section clips, collision, MIDI mix fidelity, atomic undo redo and project clip XML roundtrip passed\n",expectedSong.clips.size());
+    std::printf("MUSES SONG PROJECT: 40 bars, %zu additional clips, real file save/load and destination revision passed\n",longPlan.clips.size());
     std::printf("MUSES MULTITRACK: 3 real clips, MIDI fidelity, rejected overlaps, atomic undo and redo passed\n");
     std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
     return true;

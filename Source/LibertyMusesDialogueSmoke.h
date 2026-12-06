@@ -196,6 +196,10 @@ inline bool runDialogueSmoke(){
         if(!a||!b||a->getNumChannels()!=2||a->getNumSamples()!=songPreviewFrames(songAudio.bars,400.))return fail("full song PCM dimensions");
         for(int ch=0;ch<2;++ch)for(int n=0;n<a->getNumSamples();n+=127)
             if(std::abs(a->getSample(ch,n)*.5f-b->getSample(ch,n))>1.e-6f)return fail("full song audio gain");
+        const auto reduced=renderCustomSongPreview(songAudio,audioMix,400.,previewCancel,16000);
+        if(!reduced||reduced->getNumChannels()!=2||reduced->getNumSamples()!=songPreviewFrames(songAudio.bars,400.,16000)||
+           std::abs(double(reduced->getNumSamples())/16000.-double(a->getNumSamples())/44100.)>1./16000.||
+           reduced->getMagnitude(0,reduced->getNumSamples())<=0.f)return fail("adaptive native PCM duration");
         previewCancel.store(true);
         if(renderCustomSongPreview(songAudio,audioMix,400.,previewCancel))return fail("full song cancellation");
         previewCancel.store(false);
