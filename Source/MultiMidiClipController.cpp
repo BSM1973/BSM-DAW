@@ -1,6 +1,7 @@
 #include "LibertyMusesPhrase.h"
 #include "LibertyMusesSongInsertion.h"
 #include "LibertyMusesCollaboration.h"
+#include "LibertyMusesProjectAwareness.h"
 #include "LibertyDeferredUi.h"
 #include "LibertyPrecisionUI.h"
 #define private public
@@ -308,6 +309,30 @@ bool commitConfirmedMusesSong(const liberty::muses::CustomSong& song,const liber
     }
     finishArrangementEdit();return true;
 }
+bool snapshotMusesProjectTracks(liberty::muses::ProjectFacts& facts)const{
+    using namespace liberty::muses;
+    if(facts.tracks.size()>maxMusesProjectTracks)return false;
+    const auto bpm=owner.getProjectTempoBpm();
+    if(!std::isfinite(bpm)||bpm<20.||bpm>400.)return false;
+    size_t visited=0,noteBudget=0;
+    for(bool instrument:{false,true}){
+        const auto& clips=instrument?instrumentClips:midiClips;
+        for(const auto& c:clips){
+            if(++visited>maxMusesProjectClips){facts.inventoryLimited=true;return true;}
+            if(c.muted)continue;
+            auto track=std::find_if(facts.tracks.begin(),facts.tracks.end(),[&](const auto& t){return t.instrument==instrument&&t.lane==c.trackLane;});
+            if(track==facts.tracks.end()){facts.inventoryLimited=true;continue;}
+            if(c.notes.size()>512||c.notes.size()>maxMusesProjectNotes-noteBudget){track->limited=true;facts.inventoryLimited=true;continue;}
+            noteBudget+=c.notes.size();
+            if(!std::isfinite(c.lengthSeconds)||c.lengthSeconds<=0.||c.lengthSeconds*bpm*16.>1000000000.){
+                track->limited=true;facts.inventoryLimited=true;continue;
+            }
+            const auto ticks=MidiEngine::secondsToTick(c.lengthSeconds,bpm);
+            if(!accumulateMusesProjectClip(*track,c.notes,ticks,c.transposeSemitones))facts.inventoryLimited=true;
+        }
+    }
+    return true;
+}
 bool snapshotMusesNotes(bool instrument,int lane,std::vector<MidiEngine::NoteEvent>& out,std::int64_t& lengthTicks)
 {
     if(activeIndex<0||activeInstrument!=instrument)return false;
@@ -528,6 +553,17 @@ bool runMusesArrangementTransactionTests(){
     const auto* loadedNodes=loadedFileClips.getChildByName("DynamicMidiClips");
     if(!loadedNodes||expectedNodes->toString()!=loadedNodes->toString())return fail("song full file MIDI fidelity");
     std::printf("MUSES SONG ARRANGER: %zu real section clips, collision, MIDI mix fidelity, atomic undo redo and project clip XML roundtrip passed\n",expectedSong.clips.size());
+    liberty::muses::ProjectFacts projectFacts;projectFacts.available=true;projectFacts.instruments=owner.getInstrumentTrackCount();
+    for(int lane=1;lane<5;++lane){liberty::muses::ProjectTrackFacts t;t.instrument=true;t.lane=lane;projectFacts.tracks.push_back(t);}
+    projectFacts.inventoryAvailable=snapshotMusesProjectTracks(projectFacts);
+    if(!projectFacts.inventoryAvailable||projectFacts.tracks[0].notes<=0||projectFacts.tracks[0].melodicNotes<=0||
+       projectFacts.tracks[0].density()<=0.)return fail("project native inventory");
+    const auto adapted=liberty::muses::adaptSongToProject(longSong,projectFacts,1);
+    if(!adapted.available||adapted.firstLane!=1||!validCustomSong(adapted.song))return fail("project contextual proposal");
+    juce::XmlElement afterAnalysis("Project");saveProjectClips(afterAnalysis);
+    const auto* afterNodes=afterAnalysis.getChildByName("DynamicMidiClips");
+    if(!afterNodes||loadedNodes->toString()!=afterNodes->toString())return fail("project awareness read-only");
+    std::printf("MUSES PROJECT AWARENESS: bounded native inventory, contextual proposal and unchanged project clips passed\n");
     std::printf("MUSES SONG PROJECT: 40 bars, %zu additional clips, real file save/load and destination revision passed\n",longPlan.clips.size());
     std::printf("MUSES MULTITRACK: 3 real clips, MIDI fidelity, rejected overlaps, atomic undo and redo passed\n");
     std::printf("MUSES ARRANGER: explicit confirmation, invalid routes, overlap, MIDI 960 PPQ, Piano Roll, undo and redo passed\n");
@@ -1117,6 +1153,10 @@ bool commitLibertyConfirmedMusesGroove(MainComponent& o,const liberty::muses::Gr
 {
     return activeController&&activeController->owns(o)
         ?activeController->commitConfirmedMusesGroove(groove,lane,start,confirmed):false;
+}
+bool snapshotLibertyMusesProjectTracks(MainComponent& o,liberty::muses::ProjectFacts& facts)
+{
+    return activeController&&activeController->owns(o)?activeController->snapshotMusesProjectTracks(facts):false;
 }
 bool snapshotLibertyActiveMusesNotes(MainComponent& o,bool instrument,int lane,
                                     std::vector<MidiEngine::NoteEvent>& out,std::int64_t& ticks)

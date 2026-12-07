@@ -45,6 +45,23 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
         system+=utf8("; signature : ")+juce::String(p.numerator)+"/"+juce::String(p.denominator)
             +utf8("; pistes audio/MIDI/instruments : ")+juce::String(p.audio)+"/"+juce::String(p.midi)+"/"+juce::String(p.instruments)
             +utf8("; piste sélectionnée (type 1 audio, 2 MIDI, 3 instrument) : ")+juce::String(p.selectedKind)+" #"+juce::String(p.selectedNumber);
+        if(p.inventoryAvailable){
+            system+=utf8("; inventaire borné de clips MIDI natifs enregistrés (pas une analyse audio ni des clips Step Seq) : ");
+            system+=p.inventoryLimited?utf8("partiel. "):utf8("dans la limite du périmètre. ");
+            size_t count=0;
+            for(const auto& t:p.tracks){
+                if(count++>=maxMusesProjectTracks)break;
+                if(!validProjectTrackFacts(t))continue;
+                system+=juce::String(t.instrument?"Instrument #":"MIDI #")+juce::String(t.lane+1)+
+                    utf8(" clips=")+juce::String(t.clips)+utf8(" notes=")+juce::String(t.notes)+
+                    utf8(" densité par noire de clip=")+juce::String(t.density(),2);
+                if(t.melodicNotes)system+=utf8(" registre=")+juce::String(t.lowPitch)+"-"+juce::String(t.highPitch);
+                system+=utf8(" percussion=")+juce::String(t.percussionNotes)+
+                    utf8(" source=")+juce::String(t.sound==ProjectTrackSound::DrumKit?"Drum Sampler":t.sound==ProjectTrackSound::Plugin?"plugin instrument identifié":"inconnue")+
+                    utf8(" verrou=")+juce::String(t.locked?"oui":"non")+(t.limited?utf8(" partiel; "):juce::String("; "));
+            }
+            system+=utf8("Densité calculée sur la somme des longueurs de clips, pas sur le temps global. Les registres peuvent se recouvrir sans conflit audible. Ne déduis pas le timbre ni la tonalité globale; ne recommande pas un plugin précis sans preuve.");
+        }
         const auto& f=p.clip;
         if(f.available){
             system+=utf8("; clip MIDI actif seulement, notes jouables : ")+juce::String(f.notes)

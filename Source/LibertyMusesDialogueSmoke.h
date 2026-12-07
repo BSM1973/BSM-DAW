@@ -34,7 +34,14 @@ inline bool runDialogueSmoke(){
     auto invalidNotes=notes;invalidNotes[0].lengthTicks=961;if(analyzeMusesClip(invalidNotes,960,false).available)return fail("out of range note duration");
     invalidNotes=notes;invalidNotes[0].pitch=-1;if(analyzeMusesClip(invalidNotes,960,false).available)return fail("negative MIDI pitch");
     ctx.project={true,2,3,4,7,8,3,1,facts};
+    ctx.project.inventoryAvailable=true;
+    ProjectTrackFacts inventoryTrack;inventoryTrack.instrument=true;inventoryTrack.lane=0;
+    inventoryTrack.sound=ProjectTrackSound::Plugin;inventoryTrack.clips=1;inventoryTrack.notes=4;
+    inventoryTrack.melodicNotes=4;inventoryTrack.lowPitch=60;inventoryTrack.highPitch=67;inventoryTrack.clipTicks=960;
+    ctx.project.tracks.push_back(inventoryTrack);
     const auto enriched=dialogueRequest(ctx,{},utf8("Analyse musicale"));
+    if(!enriched.contains("registre=60-67")||!enriched.contains("plugin instrument identifié")||
+       !enriched.contains("densité par noire de clip=4.00"))return fail("project inventory context");
     if(!enriched.contains("7/8")||!enriched.contains("2/3/4")||!enriched.contains("4.00")||!enriched.contains("1/16"))return fail("project context serialization");
     int routes=0;
     for(auto lead:identities)for(const auto& query:juce::StringArray{"rythme batterie","accord harmonie","arrangement refrain","synth filtre","apprendre","inconnu"}){

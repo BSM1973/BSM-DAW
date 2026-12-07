@@ -317,6 +317,27 @@ public:
                     liberty::muses::ProjectFacts facts;auto* editor=host.getComponent();if(!editor)return facts;
                     facts.available=true;facts.audio=editor->getAudioTrackCount();facts.midi=editor->getMidiTrackCount();facts.instruments=editor->getInstrumentTrackCount();
                     facts.numerator=editor->getTimeSignatureNumerator();facts.denominator=editor->getTimeSignatureDenominator();
+                    // Bounded inventory of actual native MIDI lanes, using only
+                    // verified plugin descriptions and explicit Drum Sampler assignment.
+                    facts.inventoryLimited=facts.midi>16||facts.instruments>16;
+                    for(bool instrument:{false,true}){
+                        const int count=instrument?facts.instruments:facts.midi;
+                        const int selected=instrument?editor->getSelectedPianoInstrumentLane():editor->getMusesSelectedLogicalTrack()-facts.audio;
+                        const int first=std::clamp(selected-3,0,std::max(0,count-16));
+                        for(int lane=first;lane<std::min(count,first+16);++lane){
+                            liberty::muses::ProjectTrackFacts track;track.instrument=instrument;track.lane=lane;
+                            track.locked=editor->isFolderTrackLocked(facts.audio+(instrument?facts.midi:0)+lane);
+                            if(instrument){
+                                if(editor->getMusesKitForLane(lane))track.sound=liberty::muses::ProjectTrackSound::DrumKit;
+                                else{juce::PluginDescription description;
+                                    if(LibertyPluginHost::instance().getInstrumentDescriptionForTrack(lane,description)&&description.isInstrument)
+                                        track.sound=liberty::muses::ProjectTrackSound::Plugin;
+                                }
+                            }
+                            facts.tracks.push_back(track);
+                        }
+                    }
+                    facts.inventoryAvailable=snapshotLibertyMusesProjectTracks(*editor,facts);
                     const int row=editor->getMusesSelectedLogicalTrack();
                     if(row<0||row>=facts.audio+facts.midi+facts.instruments)return facts;
                     if(row<facts.audio){facts.selectedKind=1;facts.selectedNumber=row+1;return facts;}

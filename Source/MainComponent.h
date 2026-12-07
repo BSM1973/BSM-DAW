@@ -27,12 +27,13 @@ bool commitLibertySequencerMidiClip(MainComponent&, const std::vector<MidiEngine
 bool commitLibertySequencerInstrumentClip(MainComponent&, const std::vector<MidiEngine::NoteEvent>&,
                                           int, double, double, bool revealEditor = true);
 namespace liberty::muses { struct Groove; }
-namespace liberty::muses { struct Phrase; struct CustomSong; struct SongMix; }
+namespace liberty::muses { struct Phrase; struct CustomSong; struct SongMix; struct ProjectFacts; }
 bool commitLibertyConfirmedMusesSong(MainComponent&,const liberty::muses::CustomSong&,const liberty::muses::SongMix&,int,double,bool);
 bool commitLibertyConfirmedMusesEnsemble(MainComponent&,const std::vector<liberty::muses::Phrase>&,int,double,bool);
 bool commitLibertyConfirmedMusesPhrase(MainComponent&,const liberty::muses::Phrase&,int,double,bool);
 bool commitLibertyConfirmedMusesGroove(MainComponent&,const liberty::muses::Groove&,int lane,double start,bool confirmed);
 bool snapshotLibertyActiveMusesNotes(MainComponent&,bool instrument,int lane,std::vector<MidiEngine::NoteEvent>&,std::int64_t&);
+bool snapshotLibertyMusesProjectTracks(MainComponent&,liberty::muses::ProjectFacts&);
 bool copyLibertyActiveMidiClipNotes(MainComponent&, bool instrument, int lane,
                                    std::vector<MidiEngine::NoteEvent>&, std::int64_t& lengthTicks);
 void syncLibertyMultiMidiPlayback(MainComponent&);
