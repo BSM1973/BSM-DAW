@@ -15,9 +15,10 @@ int main(){
         const float* ap[]={a.data()},*bp[]={b.data()},*cp[]={c.data()};
         const auto x=analyzeAudioAwareness(ap,1,n,rate,fft),y=analyzeAudioAwareness(bp,1,n,rate,fft),z=analyzeAudioAwareness(cp,1,n,rate,fft);
         assert(validAudioAwareness(x)&&validAudioAwareness(y)&&validAudioAwareness(z));
-        assert(x.bands[5]>.9&&z.bands[7-1]>.9);
+        // 500–2000 Hz is band 4; 6000–12000 Hz is band 6.
+        assert(x.bands[4]>.9&&z.bands[6]>.9);
         const auto same=compareAudioAwareness(x,y),different=compareAudioAwareness(x,z);
-        assert(same.available&&same.similarity>.95&&same.dominantBand==5);
+        assert(same.available&&same.similarity>.95&&same.dominantBand==4);
         assert(different.available&&different.similarity<.05);
         assert(suggestAudioMixReview(x,&y).checkEQ&&!suggestAudioMixReview(x,&z).checkEQ);
         auto invalid=y;invalid.bands[0]=2.;assert(!compareAudioAwareness(x,invalid).available);
