@@ -70,6 +70,35 @@ inline bool runDialogueSmoke(){
         if(timed.size()!=1||!validAudioAwareness(timed[0].facts)||timed[0].renderBytes!=3840000u||timed[0].elapsedMs<0.)return fail("audio timeline analysis budget");
         if(engine.getAudioTrackSnapshot(0).buffer!=snapshot.buffer||engine.getArrangementAudioClips(0).front().clipGain!=clips.front().clipGain)return fail("audio timeline source unchanged");
         std::printf("MUSES AUDIO WAV: real 24-bit WAV, native load, timeline placement, gain, fades, REPITCH, mute and cancellation passed; elapsed_ms=%.3f render_bytes=%zu\n",timed[0].elapsedMs,timed[0].renderBytes);
+        // Headless driver calls the real callback and channel strip.
+        // No third-party effects or hardware device needed for this fixture.
+        engine.setTrackGain(0,1.f);engine.setTrackPan(0,0.f);
+        engine.setChannelInputGainDb(0,0.f);engine.setChannelEq(0,false,0.f,0.f,0.f);
+        engine.setChannelCompressor(0,false,-18.f,4.f);
+        juce::AudioBuffer<float> baseline(2,48000),captured(2,48000);
+        const auto startDisabled=std::chrono::steady_clock::now();
+        if(!engine.renderOfflineForTesting(baseline,48000.,128,false))return fail("pre/post baseline callback");
+        const auto disabledMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startDisabled).count();
+        auto& tap=engine.musesPrePostTap();
+        auto pair=std::make_unique<PrePostSnapshot>();
+        if(!tap.arm(0))return fail("pre/post arm");
+        const auto startEnabled=std::chrono::steady_clock::now();
+        if(!engine.renderOfflineForTesting(captured,48000.,128,false)||!tap.take(*pair))return fail("pre/post capture callback");
+        const auto enabledMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startEnabled).count();
+        for(int ch=0;ch<2;++ch)for(int i=0;i<48000;++i)
+            if(std::abs(baseline.getSample(ch,i)-captured.getSample(ch,i))>1.e-6f)return fail("pre/post non-destructive output");
+        const auto neutral=analyzePrePostSnapshot(*pair);
+        if(!neutral.available||!neutral.levelComparable||std::abs(neutral.rmsDeltaDb)>.01)return fail("pre/post neutral chain");
+        engine.setChannelEq(0,true,-9.f,-9.f,-9.f);
+        if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,128,false)||!tap.take(*pair))return fail("pre/post EQ capture");
+        const auto eq=analyzePrePostSnapshot(*pair);
+        if(!eq.available||!eq.levelComparable||std::abs(eq.rmsDeltaDb+9.)>.1||!suggestPrePostReview(eq).checkLevel)return fail("pre/post EQ level");
+        engine.setChannelEq(0,false,0.f,0.f,0.f);
+        engine.setChannelCompressor(0,true,-24.f,4.f);
+        if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,128,false)||!tap.take(*pair))return fail("pre/post compressor capture");
+        const auto comp=analyzePrePostSnapshot(*pair);
+        if(!comp.available||!comp.levelComparable||comp.rmsDeltaDb>-3.||!suggestPrePostReview(comp).checkLevel)return fail("pre/post compressor level");
+        std::printf("MUSES PRE/POST FX: real callback, neutral parity, EQ delta=%.3f dB, compressor delta=%.3f dB, disabled_render_ms=%.3f enabled_render_ms=%.3f tap_bytes=%zu\n",eq.rmsDeltaDb,comp.rmsDeltaDb,disabledMs,enabledMs,sizeof(PrePostTap));
     }
     DialogueHistory memory;
     for(auto id:identities)for(int i=0;i<12;++i)memory.add(id.id,"question "+juce::String(i),"answer "+juce::String(i));

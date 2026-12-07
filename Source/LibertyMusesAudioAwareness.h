@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstddef>
 #include <vector>
+#include "LibertyMusesPrePostTap.h"
 namespace liberty::muses {
 // Offline/worker thread only. Input is a bounded PCM snapshot, not an
 // audio callback or a live plugin. No gain, EQ or routing mutation.
@@ -109,6 +110,52 @@ inline SpectralOverlap compareAudioAwareness(const AudioAwarenessFacts& a,const 
         if(out.dominantBand<0||out.shared[i]>out.shared[size_t(out.dominantBand)])out.dominantBand=int(i);
     }
     out.similarity=std::clamp(out.similarity,0.,1.);out.available=true;return out;
+}
+struct PrePostReport{
+    bool available=false,levelComparable=false,spectrumComparable=false;
+    AudioAwarenessFacts pre,post;
+    double rmsDeltaDb=0.,peakDeltaDb=0.,crestDeltaDb=0.;
+    std::array<double,8> bandShareDeltaPoints{};
+};
+inline PrePostReport analyzePrePostSnapshot(const PrePostSnapshot& capture,size_t fft=4096){
+    if(capture.lane<0||capture.lane>=512||capture.frames!=prePostFrames||capture.firstFrame<0)return {};
+    const float* before[]={capture.pre[0].data(),capture.pre[1].data()};
+    const float* after[]={capture.post[0].data(),capture.post[1].data()};
+    PrePostReport report;
+    report.pre=analyzeAudioAwareness(before,2,capture.frames,capture.rate,fft);
+    report.post=analyzeAudioAwareness(after,2,capture.frames,capture.rate,fft);
+    if(!validAudioAwareness(report.pre)||!validAudioAwareness(report.post))return {};
+    report.available=true;report.levelComparable=!report.pre.silent&&!report.post.silent;
+    report.spectrumComparable=report.levelComparable;
+    if(report.levelComparable){
+        report.rmsDeltaDb=report.post.rmsDb-report.pre.rmsDb;
+        report.peakDeltaDb=report.post.peakDb-report.pre.peakDb;
+        report.crestDeltaDb=report.post.crestDb-report.pre.crestDb;
+        for(size_t k=0;k<8;++k)report.bandShareDeltaPoints[k]=100.*(report.post.bands[k]-report.pre.bands[k]);
+    }
+    return report;
+}
+struct PrePostAdvice{
+    bool available=false,checkLevel=false,checkDynamics=false,checkSpectrum=false,signalLost=false;
+    int changedBand=-1;
+};
+inline PrePostAdvice suggestPrePostReview(const PrePostReport& report){
+    if(!report.available||!validAudioAwareness(report.pre)||!validAudioAwareness(report.post))return {};
+    PrePostAdvice result;result.available=true;result.signalLost=!report.pre.silent&&report.post.silent;
+    if(report.levelComparable){
+        result.checkLevel=std::abs(report.rmsDeltaDb)>=3.||std::abs(report.peakDeltaDb)>=3.;
+        result.checkDynamics=std::abs(report.crestDeltaDb)>=2.;
+    }
+    if(report.spectrumComparable){
+        double greatest=0.;
+        for(size_t k=0;k<8;++k)if(std::abs(report.bandShareDeltaPoints[k])>greatest){
+            greatest=std::abs(report.bandShareDeltaPoints[k]);result.changedBand=int(k);
+        }
+        result.checkSpectrum=greatest>=10.;
+    }
+    // Differences describe the complete chain, never attribute a change
+    // to an individual EQ/compressor or claim latency compensation.
+    return result;
 }
 struct AudioMixAdvice{
     bool available=false,checkHeadroom=false,checkDynamics=false,checkEQ=false;

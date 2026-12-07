@@ -3255,6 +3255,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 trackBus.addFrom(ch, 0, preInsertBaseline, ch, 0, numSamples, -1.0f);
                 juce::FloatVectorOperations::copy(outputChannelData[ch], preInsertBaseline.getReadPointer(ch), numSamples);
             }
+            const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
             const float input=juce::Decibels::decibelsToGain(track.inputGainDb.load());
             const float hp=track.highPassHz.load(), low=juce::Decibels::decibelsToGain(track.eqLowDb.load());
@@ -3288,6 +3289,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 pluginHost.processAudioEffectSlot(trackIndex, slot, trackBus);
                 oneKnob.processInsertSlot(trackIndex, slot, trackBus);
             }
+            prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Post channel processing and post-inserts; shared with the real
             // mixer output before the summing bus. No DSP parameter changes.
             meterBus(track.meterPeak,track.meterPeakRight,
