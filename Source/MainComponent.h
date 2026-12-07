@@ -129,6 +129,7 @@ public:
     std::uint64_t getMusesDestinationRevision()const noexcept{return musesDestinationRevision;}
     bool canMusesListen()const noexcept{return !isAudioPlaying()&&!audioEngine.isInputMonitoringEnabled()&&!audioEngine.isStepPreviewPlaying();}
     AudioEngine::AudioBufferSnapshot getMusesAudioTrackSnapshot(int lane)const noexcept{return audioEngine.getAudioTrackSnapshot(lane);}
+    std::vector<AudioEngine::AudioClipMetadata> getMusesTimelineClips(int lane)const{return audioEngine.getArrangementAudioClips(lane);}
     juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }
     int getTimeSignatureNumerator() const noexcept { return timeSignatureNumerator; }

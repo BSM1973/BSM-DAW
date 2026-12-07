@@ -535,6 +535,8 @@ public:
     ClipRhythmAnalysis analyseArrangementClipRhythm(const AudioClipMetadata& clip);
     static ClipRhythmAnalysis analyseRawClipRhythm(const AudioClipMetadata& clip);
     std::shared_ptr<juce::AudioBuffer<float>> renderArrangementAudioClip(const AudioClipMetadata& clip);
+    // Detached worker engine only; native clip renderer, no inserts or buses.
+    std::shared_ptr<juce::AudioBuffer<float>> renderMusesTimelineWindow(const std::vector<AudioClipMetadata>& clips,double start,double seconds,double rate,const std::atomic<bool>& cancel);
     bool loadAudioClipSource(int trackIndex, const juce::String& clipId,
                              const juce::File& sourceFile, juce::String& error);
     void clearAudioClipMetadata(int trackIndex);

@@ -434,8 +434,12 @@ public:
                     const int first=std::clamp(editor->getMusesSelectedLogicalTrack()-3,0,std::max(0,count-8));
                     for(int lane=first;lane<std::min(count,first+8);++lane){
                         const auto snapshot=editor->getMusesAudioTrackSnapshot(lane);
-                        if(snapshot.loaded&&snapshot.valid&&snapshot.buffer)
-                            sources.push_back({lane,snapshot.sampleRate,snapshot.buffer});
+                        auto clips=editor->getMusesTimelineClips(lane);
+                        const auto start=editor->getAudioCurrentTimeSeconds();
+                        bool limited=clips.size()>32;
+                        if(limited)clips.clear();
+                        if((snapshot.loaded&&snapshot.valid&&snapshot.buffer)||!clips.empty())
+                            sources.push_back({lane,snapshot.sampleRate,snapshot.buffer,std::move(clips),start,limited});
                     }
                     return sources;
                 });

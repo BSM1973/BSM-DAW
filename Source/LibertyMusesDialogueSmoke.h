@@ -26,6 +26,51 @@ inline bool runDialogueSmoke(){
     if(audioPanel.busy()||audioPanel.resultCount()!=2||!audioPanel.createComponentSnapshot(audioPanel.getLocalBounds(),true,1.f).isValid())return fail("audio panel async result");
     if(audioFixture->getSample(0,12)!=.5f||audioFixture->getSample(1,12)!=-.5f)return fail("audio source immutability");
     std::printf("MUSES AUDIO NATIVE: immutable stereo PCM, worker, cancellation, A/B panel geometry and snapshot passed\n");
+    // Real 24-bit WAV, imported by Liberty's native track loader, not a
+    // mock provider. Detached engine: no hardware or hosted plugins.
+    {
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Liberty-Muses-WAV-"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        if(dir.createDirectory().failed())return fail("audio WAV fixture directory");
+        const auto wavFile=dir.getChildFile("reference.wav");
+        {
+            auto stream=wavFile.createOutputStream();if(!stream)return fail("audio WAV stream");
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(stream.get(),48000.,2,24,{},0));
+            if(!writer)return fail("audio WAV writer");stream.release();
+            if(!writer->writeFromAudioSampleBuffer(*audioFixture,0,48000))return fail("audio WAV write");
+        }
+        AudioEngine engine;juce::String error;
+        if(!engine.loadAudioFileIntoTrack(0,wavFile,error))return fail("audio WAV load");
+        const auto snapshot=engine.getAudioTrackSnapshot(0);
+        if(!snapshot.loaded||!snapshot.valid||snapshot.sampleRate!=48000.||snapshot.numSamples!=48000)return fail("audio WAV snapshot");
+        const auto sourceFacts=analyzeNativeAudioSource({0,snapshot.sampleRate,snapshot.buffer},4096);
+        if(!validAudioAwareness(sourceFacts.facts)||std::abs(sourceFacts.facts.rmsDb+9.0309)>.01)return fail("audio WAV RMS");
+        auto clips=engine.getArrangementAudioClips(0);
+        if(clips.size()!=1)return fail("audio WAV native clip");
+        auto clip=clips.front();clip.id="muses-wav-clip";clip.startSeconds=1.;clip.lengthSeconds=1.;clip.clipGain=.5f;
+        std::atomic<bool> notCancelled{false};
+        const auto rendered=engine.renderMusesTimelineWindow({clip},0.,2.,48000.,notCancelled);
+        if(!rendered||rendered->getNumSamples()!=96000||rendered->getMagnitude(0,48000)>.00001f||
+           std::abs(rendered->getMagnitude(48000,48000)-.25f)>.001f)return fail("audio timeline placement/gain");
+        clip.fadeInSeconds=.25;clip.fadeOutSeconds=.25;
+        const auto faded=engine.renderMusesTimelineWindow({clip},1.,1.,48000.,notCancelled);
+        if(!faded||faded->getMagnitude(0,1200)>.03f||faded->getMagnitude(18000,12000)<.24f||faded->getMagnitude(46800,1200)>.03f)return fail("audio timeline fades");
+        clip.fadeInSeconds=clip.fadeOutSeconds=0.;clip.clipGain=1.f;clip.warp.enabled=true;clip.warp.mode=6;clip.warp.count=2;
+        clip.warp.source[0]=clip.warp.target[0]=0.;clip.warp.source[1]=1.;clip.warp.target[1]=.5;clip.lengthSeconds=.5;
+        const auto warped=engine.renderMusesTimelineWindow({clip},1.,.5,48000.,notCancelled);
+        if(!warped||warped->getNumSamples()!=24000||warped->getMagnitude(0,24000)<.1f)return fail("audio timeline repitch");
+        int crossings=0;for(int i=1;i<24000;++i)if(warped->getSample(0,i-1)<=0&&warped->getSample(0,i)>0)++crossings;
+        if(crossings<990||crossings>1010)return fail("audio timeline repitch frequency");
+        auto muted=clip;muted.muted=true;
+        if(engine.renderMusesTimelineWindow({muted},1.,.5,48000.,notCancelled))return fail("audio timeline mute");
+        notCancelled.store(true);if(engine.renderMusesTimelineWindow({clip},1.,.5,48000.,notCancelled))return fail("audio timeline cancel");
+        notCancelled.store(false);
+        const auto timed=analyzeNativeAudioSources({{0,48000.,snapshot.buffer,{clip},1.,false}},4096,notCancelled,true);
+        if(timed.size()!=1||!validAudioAwareness(timed[0].facts)||timed[0].renderBytes!=3840000u||timed[0].elapsedMs<0.)return fail("audio timeline analysis budget");
+        if(engine.getAudioTrackSnapshot(0).buffer!=snapshot.buffer||engine.getArrangementAudioClips(0).front().clipGain!=clips.front().clipGain)return fail("audio timeline source unchanged");
+        std::printf("MUSES AUDIO WAV: real 24-bit WAV, native load, timeline placement, gain, fades, REPITCH, mute and cancellation passed; elapsed_ms=%.3f render_bytes=%zu\n",timed[0].elapsedMs,timed[0].renderBytes);
+    }
     DialogueHistory memory;
     for(auto id:identities)for(int i=0;i<12;++i)memory.add(id.id,"question "+juce::String(i),"answer "+juce::String(i));
     for(auto id:identities)if(memory.get(id.id).size()!=8||memory.get(id.id).front().question!="question 4")return fail("bounded memory");
