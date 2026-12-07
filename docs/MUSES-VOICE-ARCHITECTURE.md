@@ -124,3 +124,6 @@ QA collaboration 268a117 validée (20 jobs) et branche précédente 4cfb5bd vali
 
 ## Correctif CI v0.2.58 — contexte instrumental UTF-8
 Windows Fast Diagnostic 47806067749 et Native Final Qualification 47807750724 échouent sur la même assertion project inventory context. Les tests natifs d'inventaire, d'adaptation et de réouverture de projet sont verts. Cause probable : conversion implicite de texte accentué et recherche dans JSON brut. Conversion explicite utf8 du libellé de plugin ; test du contenu système après parsing JSON avec assertions distinctes (registre, source, densité, périmètre, rôle). Aucun test désactivé. Validation native à refaire avant intégration et avant v0.2.59.
+
+## Correctif compilation native — v0.2.58
+Les quatre jobs natifs des runs 47810481883 et 47810502500 échouent à la compilation de LibertyMusesDialogueSmoke.h ligne 45 : variable messages déclarée deux fois dans runDialogueSmoke. Renommage en inventoryContextMessages, durée de vie du juce::var conservée. Assertions UTF-8 et JSON inchangées. Aucun changement de moteur musical. Les 44 jobs portables/QA précédents sont verts ; confirmation native du correctif UTF-8 encore nécessaire.
