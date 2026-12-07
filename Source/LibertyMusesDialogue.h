@@ -57,7 +57,7 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
                     utf8(" densité par noire de clip=")+juce::String(t.density(),2);
                 if(t.melodicNotes)system+=utf8(" registre=")+juce::String(t.lowPitch)+"-"+juce::String(t.highPitch);
                 system+=utf8(" percussion=")+juce::String(t.percussionNotes)+
-                    utf8(" source=")+juce::String(t.sound==ProjectTrackSound::DrumKit?"Drum Sampler":t.sound==ProjectTrackSound::Plugin?"plugin instrument identifié":"inconnue")+
+                    utf8(" source=")+utf8(t.sound==ProjectTrackSound::DrumKit?"Drum Sampler":t.sound==ProjectTrackSound::Plugin?"plugin instrument identifié":"inconnue")+
                     utf8(" verrou=")+juce::String(t.locked?"oui":"non")+(t.limited?utf8(" partiel; "):juce::String("; "));
             }
             system+=utf8("Densité calculée sur la somme des longueurs de clips, pas sur le temps global. Les registres peuvent se recouvrir sans conflit audible. Ne déduis pas le timbre ni la tonalité globale; ne recommande pas un plugin précis sans preuve.");

@@ -40,9 +40,19 @@ inline bool runDialogueSmoke(){
     inventoryTrack.melodicNotes=4;inventoryTrack.lowPitch=60;inventoryTrack.highPitch=67;inventoryTrack.clipTicks=960;
     ctx.project.tracks.push_back(inventoryTrack);
     const auto enriched=dialogueRequest(ctx,{},utf8("Analyse musicale"));
-    if(!enriched.contains("registre=60-67")||!enriched.contains("plugin instrument identifié")||
-       !enriched.contains("densité par noire de clip=4.00"))return fail("project inventory context");
-    if(!enriched.contains("7/8")||!enriched.contains("2/3/4")||!enriched.contains("4.00")||!enriched.contains("1/16"))return fail("project context serialization");
+    juce::var parsedContext;
+    if(juce::JSON::parse(enriched,parsedContext).failed())return fail("project context JSON parse");
+    const auto messages=parsedContext.getProperty("messages",juce::var());
+    const auto* contextMessages=messages.getArray();
+    if(!contextMessages||contextMessages->isEmpty())return fail("project context messages");
+    const auto& systemMessage=contextMessages->getReference(0);
+    if(systemMessage.getProperty("role",juce::var()).toString()!="system")return fail("project context system role");
+    const auto systemText=systemMessage.getProperty("content",juce::var()).toString();
+    if(!systemText.contains("registre=60-67"))return fail("project inventory register");
+    if(!systemText.contains(utf8("plugin instrument identifié")))return fail("project inventory instrument UTF-8");
+    if(!systemText.contains(utf8("densité par noire de clip=4.00")))return fail("project inventory density UTF-8");
+    if(!systemText.contains("7/8")||!systemText.contains("2/3/4")||!systemText.contains("4.00")||!systemText.contains("1/16"))return fail("project context serialization");
+    if(!systemText.contains(utf8("inventaire borné de clips MIDI natifs enregistrés")))return fail("project inventory scope UTF-8");
     int routes=0;
     for(auto lead:identities)for(const auto& query:juce::StringArray{"rythme batterie","accord harmonie","arrangement refrain","synth filtre","apprendre","inconnu"}){
         auto plan=planTeam(lead.id,query);
