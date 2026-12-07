@@ -131,7 +131,12 @@ inline bool runDialogueSmoke(){
     MusesSongEditor editor(65,true,[&](SongSections,SongMix,SongCollaborationOptions choice){exportedChoice=int(choice.orchestration);exportedProposal=choice;},
         [&](SongSections,SongMix,SongCollaborationOptions choice){previewedChoice=int(choice.orchestration);previewedProposal=choice;return true;},
         [&]{++previewStops;},[]{return true;},
-        [&](SongSections,SongMix,SongCollaborationOptions choice,juce::Component&){insertedChoice=int(choice.orchestration);insertedProposal=choice;});
+        [&](SongSections,SongMix,SongCollaborationOptions choice,juce::Component&){insertedChoice=int(choice.orchestration);insertedProposal=choice;},
+        [](SongSections sections,SongCollaborationOptions){
+            ProjectFacts p;p.available=true;p.inventoryAvailable=true;p.instruments=4;
+            for(int i=0;i<4;++i){ProjectTrackFacts t;t.instrument=true;t.lane=i;t.sound=ProjectTrackSound::Plugin;t.clips=1;t.notes=1;t.melodicNotes=1;t.lowPitch=48+i*12;t.highPitch=60+i*12;t.clipTicks=960;p.tracks.push_back(t);}
+            return suggestProjectSongDestination(makeCustomSong(0,false,0,0,sections),p);
+        });
     const auto find=[&](const char* id)->juce::Component*{
         for(int i=0;i<editor.getNumChildComponents();++i)if(editor.getChildComponent(i)->getComponentID()==id)return editor.getChildComponent(i);
         return nullptr;
@@ -218,6 +223,31 @@ inline bool runDialogueSmoke(){
     page->onClick();
     if(!sectionSelect->isVisible()||rhythmControl->isVisible()||editor.sections().size()!=8)return fail("collaboration return structure");
     std::printf("MUSES COLLABORATION UI: separate page, A/B strength and style retention, instrument advice, callback routing, bounds and snapshot passed\n");
+    auto* contextPageControl=dynamic_cast<juce::TextButton*>(find("muses-song-context-page"));
+    auto* contextToggle=dynamic_cast<juce::ToggleButton*>(find("muses-song-adapt-context"));
+    auto* contextRow=dynamic_cast<juce::Label*>(find("muses-song-context-row-0"));
+    if(!contextPageControl||!contextToggle||!contextRow||editor.proposal().collaboration.adaptContext)return fail("context controls/default");
+    contextPageControl->onClick();
+    if(sectionSelect->isVisible()||!contextToggle->isVisible()||!contextToggle->isEnabled()||
+       !contextRow->getText().contains("48-60"))return fail("context inventory page");
+    contextToggle->setToggleState(true,juce::dontSendNotification);contextToggle->onClick();
+    songListenControl->onClick();
+    if(!previewedProposal.collaboration.adaptContext)return fail("context preview A");
+    ab->setSelectedId(2,juce::dontSendNotification);ab->onChange();
+    if(contextToggle->getToggleState()||editor.proposal().collaboration.adaptContext)return fail("context B original");
+    ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
+    if(!contextToggle->getToggleState())return fail("context A recall");
+    songExportControl->onClick();songInsertControl->onClick();
+    if(!exportedProposal.collaboration.adaptContext||!insertedProposal.collaboration.adaptContext)return fail("context export/insert");
+    for(int i=0;i<editor.getNumChildComponents();++i){
+        auto* a=editor.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!editor.getLocalBounds().contains(a->getBounds()))return fail("context bounds");
+        for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("context overlap");}
+    }
+    if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("context snapshot");
+    contextPageControl->onClick();
+    if(!sectionSelect->isVisible()||contextToggle->isVisible())return fail("context return structure");
+    std::printf("MUSES PROJECT AWARENESS UI: page, register display, A/B contextual state and callback routing passed\n");
     auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
     const auto custom=makeCustomSong(2,true,1,0,customPlan);
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;

@@ -315,6 +315,7 @@ public:
                     return snapshot;
                 },[]{return LibertyMotion::animationsEnabled();},owner.getMusesAudioDeviceManager(),[host]{if(auto* editor=host.getComponent())return editor->getMusesSelectedKit();return std::shared_ptr<LibertyDrumSampler>{};},[host](liberty::muses::Groove groove,juce::Component& anchor){requestMusesArrangementInsertion(host,std::move(groove),anchor);},[host]{if(auto* editor=host.getComponent())return editor->canMusesListen();return false;},[host]{
                     liberty::muses::ProjectFacts facts;auto* editor=host.getComponent();if(!editor)return facts;
+                    facts.destinationRevision=editor->getMusesDestinationRevision();
                     facts.available=true;facts.audio=editor->getAudioTrackCount();facts.midi=editor->getMidiTrackCount();facts.instruments=editor->getInstrumentTrackCount();
                     facts.numerator=editor->getTimeSignatureNumerator();facts.denominator=editor->getTimeSignatureDenominator();
                     // Bounded inventory of actual native MIDI lanes, using only
@@ -392,10 +393,13 @@ public:
                             if(!commitLibertyConfirmedMusesEnsemble(*target,parts,first,start,true)){notify(juce::String::fromUTF8("Insertion refusée. Vérifiez les pistes, la signature et les chevauchements."));return;}
                             openLibertyMidiEditorInDock(*target);target->repaint();notify(juce::String::fromUTF8("Trois parties insérées. Une seule annulation restaure le projet."));
                         }));
-                },[host](liberty::muses::CustomSong song,liberty::muses::SongMix mix,double bpm,juce::Component& anchor){
+                },[host](liberty::muses::CustomSong song,liberty::muses::SongMix mix,double bpm,int expectedLane,std::uint64_t expectedRevision,juce::Component& anchor){
                     auto* editor=host.getComponent();if(!editor)return;
                     const auto notify=[](const juce::String& text){juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"MUSES",text,"OK");};
                     const int first=editor->getSelectedPianoInstrumentLane();
+                    if(expectedLane>=0&&(first!=expectedLane||editor->getMusesDestinationRevision()!=expectedRevision)){
+                        notify(juce::String::fromUTF8("Sélectionnez la première piste suggérée. Si le projet a changé, rouvrez l’atelier."));return;
+                    }
                     if(first<0||first>editor->getInstrumentTrackCount()-4||!editor->canMusesListen()||editor->getProjectTempoBpm()!=bpm||editor->getTimeSignatureNumerator()!=4||editor->getTimeSignatureDenominator()!=4){
                         notify(juce::String::fromUTF8("Sélectionnez la première de quatre pistes instrument existantes. Transport arrêté, tempo et signature inchangés."));return;}
                     std::array<juce::String,4> names;

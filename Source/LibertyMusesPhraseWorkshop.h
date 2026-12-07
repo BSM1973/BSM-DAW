@@ -90,7 +90,7 @@ class PhraseWorkshop final:public juce::Component,private juce::Timer{
 public:
     using InsertPhrase=std::function<void(Phrase,double,juce::Component&)>;
     using InsertEnsemble=std::function<void(std::vector<Phrase>,double,juce::Component&)>;
-    using InsertSong=std::function<void(CustomSong,SongMix,double,juce::Component&)>;
+    using InsertSong=std::function<void(CustomSong,SongMix,double,int,std::uint64_t,juce::Component&)>;
     explicit PhraseWorkshop(DialogueContext ctx,juce::AudioDeviceManager* device=nullptr,std::function<bool()> safe={},InsertPhrase insert={},InsertEnsemble all={},InsertSong song={}):context(std::move(ctx)),safeToPreview(std::move(safe)),insertPhrase(std::move(insert)),insertEnsemble(std::move(all)),insertSong(std::move(song)){
         if(device)preview=std::make_unique<PhrasePreview>(*device);
         setOpaque(true);
@@ -242,21 +242,27 @@ private:
             if(auto* p=safe.getComponent())return p->previewCustomSong(std::move(sections),mix,choice);
             return false;
         },[safe]{if(auto* p=safe.getComponent()){p->stopPreview();p->refresh();}},
-        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;},insertSong?MusesSongEditor::Insert([safe](SongSections sections,SongMix mix,SongCollaborationOptions choice,juce::Component& anchor){if(auto* p=safe.getComponent())p->insertCustomSong(std::move(sections),mix,choice,anchor);}):MusesSongEditor::Insert{}));
+        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;},insertSong?MusesSongEditor::Insert([safe](SongSections sections,SongMix mix,SongCollaborationOptions choice,juce::Component& anchor){if(auto* p=safe.getComponent())p->insertCustomSong(std::move(sections),mix,choice,anchor);}):MusesSongEditor::Insert{},[safe](SongSections sections,SongCollaborationOptions choice){
+            if(auto* p=safe.getComponent()){
+                choice.collaboration.adaptContext=false;
+                return suggestProjectSongDestination(p->selectedCustomSong(sections,choice),p->context.project);
+            }
+            return ContextualSongProposal{};
+        }));
         options.launchAsync();
     }
-    CustomSong selectedCustomSong(const SongSections& sections,SongCollaborationOptions choice)const{
+    CustomSong selectedCustomSong(const SongSections& sections,SongCollaborationOptions choice,int* first=nullptr)const{
         if(!compatible()||!validSongCollaborationOptions(choice))return {};
         const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
         const int profile=family.getSelectedId();
         const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
-        return applySongCollaboration(makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections),tonic,minor,choice);
+        return applyContextualSong(applySongCollaboration(makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections),tonic,minor,choice),context.project,choice.collaboration.adaptContext,first);
     }
     void insertCustomSong(SongSections sections,SongMix mix,SongCollaborationOptions choice,juce::Component& anchor){
         if(!compatible()||!insertSong||!safeToPreview||!safeToPreview())return;
         stopPreview();refresh();
-        auto song=selectedCustomSong(sections,choice);
-        if(validCustomSong(song)&&validSongMix(mix))insertSong(std::move(song),mix,context.bpm,anchor);
+        int first=-1;auto song=selectedCustomSong(sections,choice,&first);
+        if(validCustomSong(song)&&validSongMix(mix))insertSong(std::move(song),mix,context.bpm,first,context.project.destinationRevision,anchor);
         else juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"MUSES",utf8("Orchestration indisponible."),"OK");
     }
     bool previewCustomSong(SongSections sections,SongMix mix,SongCollaborationOptions choice){

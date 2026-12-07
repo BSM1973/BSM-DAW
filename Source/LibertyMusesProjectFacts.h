@@ -87,5 +87,6 @@ struct ProjectFacts{
     ClipFacts clip;
     bool inventoryAvailable=false,inventoryLimited=false;
     std::vector<ProjectTrackFacts> tracks{};
+    std::uint64_t destinationRevision=0;
 };
 }

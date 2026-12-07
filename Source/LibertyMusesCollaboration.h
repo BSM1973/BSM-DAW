@@ -123,6 +123,7 @@ struct SongCollaborationSlot{
     CollaborationStyle style=CollaborationStyle::Balanced;
     int rhythm=0,melody=0;
     std::uint32_t seed=42;
+    bool adaptContext=false;
 };
 struct SongCollaborationOptions{
     SongOrchestrationChoice orchestration=SongOrchestrationChoice::Original;

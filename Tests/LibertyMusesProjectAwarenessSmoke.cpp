@@ -45,10 +45,23 @@ int main(){
         assert(prepareSongInsertion(proposal.song,SongMix{},dest,0,{}).available);
         assert(!adaptSongToProject(song,p,0).available);
         const auto suggested=suggestProjectSongDestination(song,p);assert(suggested.available&&suggested.firstLane>=1);
+        int selected=-2;
+        const auto unchanged=applyContextualSong(song,p,false,&selected);assert(validCustomSong(unchanged)&&selected==-1);
+        const auto contextual=applyContextualSong(song,p,true,&selected);assert(validCustomSong(contextual)&&selected==suggested.firstLane);
+        int overlaps=0;for(int n:suggested.overlaps)overlaps+=n;assert(overlaps==suggested.overlappingRegisters);
+        for(size_t k=0;k<4;++k){
+            assert(suggested.proposed[k].available&&contextual.tracks[k].size()==song.tracks[k].size());
+            for(size_t i=0;i<song.tracks[k].size();++i){
+                assert(sameCollaborationNote(unchanged.tracks[k][i],song.tracks[k][i]));
+                assert(sameCollaborationNote(contextual.tracks[k][i],suggested.song.tracks[k][i]));
+            }
+        }
         p.tracks[2].locked=true;assert(!adaptSongToProject(song,p,1).available);
         p.tracks[2].locked=false;p.tracks[2].percussionNotes=1;--p.tracks[2].melodicNotes;
         assert(!adaptSongToProject(song,p,1).available);
         p.inventoryAvailable=false;assert(!suggestProjectSongDestination(song,p).available);
+        assert(!validCustomSong(applyContextualSong(song,p,true,&selected))&&selected==-1);
+        assert(validCustomSong(applyContextualSong(song,p,false)));
         ++cases;
     }
     std::cout<<"MUSES PROJECT AWARENESS: "<<cases<<" contextual songs, "<<checkedNotes<<" notes, register fit, density, exclusions and insertion passed\n";
