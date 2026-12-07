@@ -442,6 +442,11 @@ public:
                             sources.push_back({lane,snapshot.sampleRate,snapshot.buffer,std::move(clips),start,limited});
                     }
                     return sources;
+                },liberty::muses::PrePostControls{
+                    [host]{if(auto* editor=host.getComponent())return editor->getAudioTrackCount();return 0;},
+                    [host](int lane){if(auto* editor=host.getComponent())return editor->armMusesPrePost(lane);return false;},
+                    [host](liberty::muses::PrePostSnapshot& result){if(auto* editor=host.getComponent())return editor->takeMusesPrePost(result);return false;},
+                    [host]{if(auto* editor=host.getComponent())editor->cancelMusesPrePost();}
                 });
             }
             musesWindow->setVisible(true);

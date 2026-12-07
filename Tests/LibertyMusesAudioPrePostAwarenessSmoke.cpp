@@ -29,6 +29,8 @@ int main(){
         auto report=analyzePrePostSnapshot(result);
         assert(report.available&&report.levelComparable&&std::abs(report.rmsDeltaDb+6.0205999)<.001);
         assert(suggestPrePostReview(report).checkLevel);
+        assert(std::abs(report.rmsMatchGainDb-6.0205999)<.001&&std::abs(report.matchedPeakDeltaDb)<.001);
+        assert(report.matchedBandAvailable[4]&&std::abs(report.matchedBandDeltaDb[4])<.001);
         for(double delta:report.bandShareDeltaPoints)assert(std::abs(delta)<.001);
         ++cases;
     }

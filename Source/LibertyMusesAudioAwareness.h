@@ -116,6 +116,9 @@ struct PrePostReport{
     AudioAwarenessFacts pre,post;
     double rmsDeltaDb=0.,peakDeltaDb=0.,crestDeltaDb=0.;
     std::array<double,8> bandShareDeltaPoints{};
+    double rmsMatchGainDb=0.,matchedPeakDeltaDb=0.;
+    std::array<double,8> matchedBandDeltaDb{};
+    std::array<bool,8> matchedBandAvailable{};
 };
 inline PrePostReport analyzePrePostSnapshot(const PrePostSnapshot& capture,size_t fft=4096){
     if(capture.lane<0||capture.lane>=512||capture.frames!=prePostFrames||capture.firstFrame<0)return {};
@@ -131,7 +134,17 @@ inline PrePostReport analyzePrePostSnapshot(const PrePostSnapshot& capture,size_
         report.rmsDeltaDb=report.post.rmsDb-report.pre.rmsDb;
         report.peakDeltaDb=report.post.peakDb-report.pre.peakDb;
         report.crestDeltaDb=report.post.crestDb-report.pre.crestDb;
-        for(size_t k=0;k<8;++k)report.bandShareDeltaPoints[k]=100.*(report.post.bands[k]-report.pre.bands[k]);
+        report.rmsMatchGainDb=-report.rmsDeltaDb;
+        report.matchedPeakDeltaDb=report.peakDeltaDb+report.rmsMatchGainDb;
+        for(size_t k=0;k<8;++k){
+            report.bandShareDeltaPoints[k]=100.*(report.post.bands[k]-report.pre.bands[k]);
+            // Compare relative spectral powers after removal of broadband gain.
+            // Suppress ratios for bins below -60 dB of total band power.
+            if(report.pre.bands[k]>=1.e-6&&report.post.bands[k]>=1.e-6){
+                report.matchedBandAvailable[k]=true;
+                report.matchedBandDeltaDb[k]=10.*std::log10(report.post.bands[k]/report.pre.bands[k]);
+            }
+        }
     }
     return report;
 }

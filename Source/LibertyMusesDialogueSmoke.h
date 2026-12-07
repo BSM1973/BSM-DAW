@@ -99,6 +99,40 @@ inline bool runDialogueSmoke(){
         const auto comp=analyzePrePostSnapshot(*pair);
         if(!comp.available||!comp.levelComparable||comp.rmsDeltaDb>-3.||!suggestPrePostReview(comp).checkLevel)return fail("pre/post compressor level");
         std::printf("MUSES PRE/POST FX: real callback, neutral parity, EQ delta=%.3f dB, compressor delta=%.3f dB, disabled_render_ms=%.3f enabled_render_ms=%.3f tap_bytes=%zu\n",eq.rmsDeltaDb,comp.rmsDeltaDb,disabledMs,enabledMs,sizeof(PrePostTap));
+        if(std::abs(eq.rmsMatchGainDb-9.)>.1||std::abs(eq.matchedPeakDeltaDb)>.1||!eq.matchedBandAvailable[4]||std::abs(eq.matchedBandDeltaDb[4])>.1)return fail("pre/post RMS match");
+        bool panelArmed=false,panelDelivered=false;
+        PrePostPanel livePanel({[]{return 2;},[&](int lane){panelArmed=lane==0;return panelArmed;},
+            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;}});
+        juce::TextButton* liveCapture=nullptr;
+        for(int i=0;i<livePanel.getNumChildComponents();++i){
+            auto* a=livePanel.getChildComponent(i);
+            if(a->getComponentID()=="muses-prepost-capture")liveCapture=dynamic_cast<juce::TextButton*>(a);
+            if(a->getBounds().isEmpty()||!livePanel.getLocalBounds().contains(a->getBounds()))return fail("pre/post UI bounds");
+            for(int j=i+1;j<livePanel.getNumChildComponents();++j)if(a->getBounds().intersects(livePanel.getChildComponent(j)->getBounds()))return fail("pre/post UI overlap");
+        }
+        if(!liveCapture||!liveCapture->isEnabled())return fail("pre/post UI capture");
+        liveCapture->onClick();
+        for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
+        if(livePanel.busy()||!livePanel.hasResult()||!livePanel.createComponentSnapshot(livePanel.getLocalBounds(),true,1.f).isValid())return fail("pre/post UI result");
+        engine.setChannelCompressor(0,false,-18.f,4.f);
+        engine.setCpuProfiling(true,false);
+        for(int block:{32,64,128,256,512}){
+            engine.resetCpuPerformanceWhileStopped();
+            if(!engine.renderOfflineForTesting(baseline,48000.,block,false))return fail("pre/post perf baseline");
+            const auto off=engine.getCpuPerformance();
+            struct Repeated{PrePostSnapshot* pair;int count=0;bool valid=true;} repeated{pair.get()};
+            engine.resetCpuPerformanceWhileStopped();
+            if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,block,false,
+                [](AudioEngine& e,int,void* context){
+                    auto& r=*static_cast<Repeated*>(context);auto& t=e.musesPrePostTap();
+                    if(t.take(*r.pair)){++r.count;if(!t.arm(0))r.valid=false;}
+                },&repeated))return fail("pre/post perf repeated capture");
+            const auto on=engine.getCpuPerformance();tap.cancel();
+            if(!repeated.valid||repeated.count<5||off.blocks==0||off.blocks!=on.blocks)return fail("pre/post repeated count");
+            for(int ch=0;ch<2;++ch)for(int i=0;i<48000;++i)if(std::abs(baseline.getSample(ch,i)-captured.getSample(ch,i))>1.e-6f)return fail("pre/post repeated parity");
+            std::printf("MUSES PRE/POST PERF: block=%d captures=%d off_avg=%.4f on_avg=%.4f off_peak=%.4f on_peak=%.4f off_deadline=%llu on_deadline=%llu\n",block,repeated.count,off.averagePercent(),on.averagePercent(),off.peakPercent(),on.peakPercent(),(unsigned long long)off.overruns,(unsigned long long)on.overruns);
+        }
+        std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
     }
     DialogueHistory memory;
     for(auto id:identities)for(int i=0;i<12;++i)memory.add(id.id,"question "+juce::String(i),"answer "+juce::String(i));
