@@ -19,13 +19,18 @@ class PrePostPanel final:public juce::Component,private juce::Timer{
 public:
     explicit PrePostPanel(PrePostControls c):controls(std::move(c)){
         setOpaque(true);
-        for(auto* item:std::array<juce::Component*,6>{{&lane,&capture,&cancelButton,&matched,&status,&advice}})addAndMakeVisible(*item);
+        for(auto* item:std::array<juce::Component*,8>{{&lane,&capture,&cancelButton,&matched,&status,&advice,&delayLabel,&delaySamples}})addAndMakeVisible(*item);
         lane.setComponentID("muses-prepost-lane");capture.setComponentID("muses-prepost-capture");
         cancelButton.setComponentID("muses-prepost-cancel");matched.setComponentID("muses-prepost-match");
         status.setComponentID("muses-prepost-status");advice.setComponentID("muses-prepost-advice");
         capture.setButtonText("Capturer");cancelButton.setButtonText("Annuler");
         matched.setButtonText(juce::String::fromUTF8("Comparer à RMS égal"));
         matched.setToggleState(true,juce::dontSendNotification);
+        delayLabel.setText("Retard POST (samples)",juce::dontSendNotification);
+        delaySamples.setRange(0,4096,1);delaySamples.setSliderStyle(juce::Slider::LinearHorizontal);
+        delaySamples.setTextBoxStyle(juce::Slider::TextBoxRight,false,56,22);
+        delaySamples.setComponentID("muses-prepost-delay");
+        delaySamples.setTooltip(juce::String::fromUTF8("Retard manuel connu, appliqué uniquement aux mesures de la prochaine capture."));
         matched.onClick=[this]{refresh();};
         capture.onClick=[this]{begin();};cancelButton.onClick=[this]{cancelCapture();};
         advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(false);
@@ -43,7 +48,7 @@ public:
     bool busy()const{return waiting||worker.valid();}
     void resized()override{
         lane.setBounds(12,48,180,28);capture.setBounds(200,48,100,28);cancelButton.setBounds(308,48,90,28);
-        matched.setBounds(406,48,242,28);status.setBounds(12,82,636,26);advice.setBounds(12,332,636,156);
+        matched.setBounds(406,48,242,28);status.setBounds(12,82,636,26);delayLabel.setBounds(12,110,164,24);delaySamples.setBounds(180,110,468,24);advice.setBounds(12,332,636,156);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff769aff));g.setFont(18.f);
@@ -52,13 +57,13 @@ public:
         const bool match=matched.getToggleState();
         for(size_t k=0;k<8;++k){
             const float x=12.f+float(k)*79.5f;
-            g.setColour(juce::Colour(0xff263544));g.fillRect(x+3,122.f,73.f,145.f);
+            g.setColour(juce::Colour(0xff263544));g.fillRect(x+3,138.f,73.f,129.f);
             if(report.available){
                 // RMS-scaled bars show absolute energy proxy; matched bars
                 // show normalized spectral power, independent of gain.
                 const auto height=[&](const AudioAwarenessFacts& f){
                     const double v=f.bands[k]*(match?1.:std::pow(10.,f.rmsDb/10.));
-                    return 145.f*float(std::clamp(v,0.,1.));
+                    return 129.f*float(std::clamp(v,0.,1.));
                 };
                 const float a=height(report.pre),b=height(report.post);
                 g.setColour(juce::Colour(0xff72d7a3));g.fillRect(x+5,267.f-a,31.f,a);
@@ -93,7 +98,8 @@ private:
             if(controls.take(*snapshot)){
                 waiting=false;
                 if(snapshot->lane!=requestedLane){setStatus("Capture incompatible.");refresh();return;}
-                try{worker=std::async(std::launch::async,[s=std::move(snapshot)]{return analyzePrePostSnapshot(*s);});}
+                const size_t delay=size_t(delaySamples.getValue());
+                try{worker=std::async(std::launch::async,[s=std::move(snapshot),delay]{return analyzePrePostSnapshot(*s,4096,delay);});}
                 catch(...){setStatus("Analyse indisponible.");refresh();return;}
                 setStatus("Analyse spectrale en cours.");
             }else if(std::chrono::steady_clock::now()>=deadline){
@@ -107,10 +113,11 @@ private:
         refreshLanes();refresh();
     }
     void refresh(){
-        capture.setEnabled(bool(controls)&&!busy()&&lane.getSelectedId()>0);lane.setEnabled(!busy());cancelButton.setEnabled(busy());
-        auto message=juce::String::fromUTF8("NEXUS : la comparaison concerne toute la chaîne de traitement, sans compensation de latence ni modification du mix.");
+        capture.setEnabled(bool(controls)&&!busy()&&lane.getSelectedId()>0);lane.setEnabled(!busy());delaySamples.setEnabled(!busy());cancelButton.setEnabled(busy());
+        auto message=juce::String::fromUTF8("NEXUS : la comparaison concerne toute la chaîne de traitement, avec alignement analytique manuel, sans modification du mix.");
         if(report.available){
             const auto review=suggestPrePostReview(report);
+            message+=juce::String::fromUTF8("\nRetard appliqué : ")+juce::String(int(report.alignmentSamples))+" samples | "+juce::String(int(report.comparedFrames))+" samples comparables.";
             if(report.levelComparable){
                 message+="\nDelta RMS "+juce::String(report.rmsDeltaDb,2)+" dB | Peak "+juce::String(report.peakDeltaDb,2)+" dB | Crest "+juce::String(report.crestDeltaDb,2)+" dB.";
                 if(matched.getToggleState())message+=juce::String::fromUTF8("\nNormalisation analytique POST : ")+juce::String(report.rmsMatchGainDb,2)+" dB | Peak relatif "+juce::String(report.matchedPeakDeltaDb,2)+" dB.";
@@ -127,7 +134,7 @@ private:
     }
     PrePostControls controls;PrePostReport report;std::future<PrePostReport> worker;
     bool waiting=false,discard=false;int requestedLane=-1;std::chrono::steady_clock::time_point deadline{};
-    juce::ComboBox lane;juce::TextButton capture,cancelButton;juce::ToggleButton matched;juce::Label status;juce::TextEditor advice;
+    juce::ComboBox lane;juce::TextButton capture,cancelButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
 };
 class PrePostWindow final:public juce::DocumentWindow{
 public:

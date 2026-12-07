@@ -1,0 +1,37 @@
+name: MUSES Hosted AU VST3 Qualification
+on:
+  push:
+    branches: ['qa/muses-audio-awareness-v0.2.59']
+    paths: ['Source/LibertyMusesHostedPrePostSmoke.h', 'Source/LibertyMusesAudioAwareness.h', 'Tests/MusesHostedFixture.cpp', 'CMakeLists.txt', '.github/workflows/muses-hosted-qa.yml']
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: liberty-ccache-arm64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            liberty-ccache-arm64-${{ runner.os }}-
+      - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: VST3 actual wrapper and paced callback
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedVST3$'
+      - name: Register dedicated AU fixture and test actual wrapper
+        run: |
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          ditto "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component" "$HOME/Library/Audio/Plug-Ins/Components/Liberty Muses QA.component"
+          auval -v aufx Lmqa Lbsm
+          ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$'
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON
+      - run: cmake --build build-win --config Release --parallel 2
+      - run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "^LibertyMusesHostedVST3$"

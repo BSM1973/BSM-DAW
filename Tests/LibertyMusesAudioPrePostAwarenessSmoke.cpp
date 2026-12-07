@@ -34,6 +34,20 @@ int main(){
         for(double delta:report.bandShareDeltaPoints)assert(std::abs(delta)<.001);
         ++cases;
     }
+    // A non-periodic reference avoids ambiguous sine-wave alignment.
+    PrePostSnapshot delayed;delayed.lane=0;delayed.rate=48000.;delayed.frames=prePostFrames;
+    std::uint32_t random=7;constexpr size_t delay=256;
+    for(size_t i=0;i<prePostFrames;++i){
+        random=random*1664525u+1013904223u;
+        const float v=float(int((random>>16)&65535u)-32768)/65536.f;
+        delayed.pre[0][i]=v;delayed.pre[1][i]=-v;
+        if(i+delay<prePostFrames){delayed.post[0][i+delay]=v*.5f;delayed.post[1][i+delay]=-v*.5f;}
+    }
+    const auto aligned=analyzePrePostSnapshot(delayed,4096,delay);
+    assert(aligned.available&&aligned.alignmentSamples==delay&&aligned.comparedFrames==prePostFrames-delay);
+    assert(std::abs(aligned.rmsDeltaDb+6.0205999)<.001&&std::abs(aligned.matchedPeakDeltaDb)<.001);
+    for(double delta:aligned.bandShareDeltaPoints)assert(std::abs(delta)<.001);
+    assert(!analyzePrePostSnapshot(delayed,4096,4097).available);
     assert(tap.arm(0));tap.cancel();assert(!tap.isBusy()&&!tap.isReady()&&tap.arm(0));
     const auto n=tap.begin(0,48000.,0,pre,2,512);assert(n==512);tap.cancel();tap.end(n,post,2,512);
     assert(!tap.isBusy()&&!tap.isReady()&&tap.arm(0));

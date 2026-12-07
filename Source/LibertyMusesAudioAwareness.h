@@ -117,16 +117,17 @@ struct PrePostReport{
     double rmsDeltaDb=0.,peakDeltaDb=0.,crestDeltaDb=0.;
     std::array<double,8> bandShareDeltaPoints{};
     double rmsMatchGainDb=0.,matchedPeakDeltaDb=0.;
+    size_t alignmentSamples=0,comparedFrames=0;
     std::array<double,8> matchedBandDeltaDb{};
     std::array<bool,8> matchedBandAvailable{};
 };
-inline PrePostReport analyzePrePostSnapshot(const PrePostSnapshot& capture,size_t fft=4096){
-    if(capture.lane<0||capture.lane>=512||capture.frames!=prePostFrames||capture.firstFrame<0)return {};
+inline PrePostReport analyzePrePostSnapshot(const PrePostSnapshot& capture,size_t fft=4096,size_t delay=0){
+    if(capture.lane<0||capture.lane>=512||capture.frames!=prePostFrames||capture.firstFrame<0||!validAwarenessFFT(fft)||delay>prePostFrames-fft)return {};
     const float* before[]={capture.pre[0].data(),capture.pre[1].data()};
-    const float* after[]={capture.post[0].data(),capture.post[1].data()};
-    PrePostReport report;
-    report.pre=analyzeAudioAwareness(before,2,capture.frames,capture.rate,fft);
-    report.post=analyzeAudioAwareness(after,2,capture.frames,capture.rate,fft);
+    const float* after[]={capture.post[0].data()+delay,capture.post[1].data()+delay};
+    PrePostReport report;report.alignmentSamples=delay;report.comparedFrames=capture.frames-delay;
+    report.pre=analyzeAudioAwareness(before,2,report.comparedFrames,capture.rate,fft);
+    report.post=analyzeAudioAwareness(after,2,report.comparedFrames,capture.rate,fft);
     if(!validAudioAwareness(report.pre)||!validAudioAwareness(report.post))return {};
     report.available=true;report.levelComparable=!report.pre.silent&&!report.post.silent;
     report.spectrumComparable=report.levelComparable;
