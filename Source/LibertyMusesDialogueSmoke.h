@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesOrchestration.h"
+#include "LibertyMusesCollaboration.h"
 #include "LibertyMusesDialogueWindow.h"
 #include <cstdio>
 namespace liberty::muses {
@@ -180,6 +181,14 @@ inline bool runDialogueSmoke(){
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
     const auto arranged=orchestrateCustomSong(custom,OrchestrationProfile::Cinematic);
     if(!arranged.available||!validCustomSong(arranged.song)||arranged.song.bars!=custom.bars)return fail("orchestration native bridge");
+    const auto collaborative=collaborateCustomSong(custom,{2,true,CollaborationStyle::Soul,100,100,42});
+    if(!collaborative.available||!coherentCollaboration(custom,collaborative.song,{2,true,CollaborationStyle::Soul,100,100,42}))return fail("collaboration native bridge");
+    juce::MemoryOutputStream collaborationBytes;
+    if(!writeMusesCustomSongMidi(collaborative.song,customMix,137.5,collaborationBytes))return fail("collaboration native MIDI export");
+    juce::MemoryInputStream collaborationStream(collaborationBytes.getData(),collaborationBytes.getDataSize(),false);
+    juce::MidiFile collaborationFile;
+    if(!collaborationFile.readFrom(collaborationStream)||collaborationFile.getNumTracks()!=5||collaborationFile.getTimeFormat()!=Phrase::ppq)return fail("collaboration native MIDI readback");
+    std::printf("MUSES COLLABORATION ENGINE: candidate score and native MIDI export passed\n");
     juce::MemoryOutputStream arrangedBytes;
     if(!writeMusesCustomSongMidi(arranged.song,customMix,137.5,arrangedBytes))return fail("orchestration native MIDI export");
     juce::MemoryInputStream arrangedStream(arrangedBytes.getData(),arrangedBytes.getDataSize(),false);juce::MidiFile arrangedFile;
