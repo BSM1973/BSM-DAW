@@ -427,6 +427,17 @@ public:
                             if(!commitLibertyConfirmedMusesSong(*target,song,mix,first,start,true)){notify(juce::String::fromUTF8("Insertion refusée : piste verrouillée, collision ou état incompatible."));return;}
                             target->repaint();notify(juce::String::fromUTF8("Morceau inséré. Une seule annulation restaure le projet."));
                         }));
+                },[host]{
+                    liberty::muses::AudioSources sources;auto* editor=host.getComponent();
+                    if(!editor||!editor->canMusesListen())return sources;
+                    const int count=editor->getAudioTrackCount();
+                    const int first=std::clamp(editor->getMusesSelectedLogicalTrack()-3,0,std::max(0,count-8));
+                    for(int lane=first;lane<std::min(count,first+8);++lane){
+                        const auto snapshot=editor->getMusesAudioTrackSnapshot(lane);
+                        if(snapshot.loaded&&snapshot.valid&&snapshot.buffer)
+                            sources.push_back({lane,snapshot.sampleRate,snapshot.buffer});
+                    }
+                    return sources;
                 });
             }
             musesWindow->setVisible(true);

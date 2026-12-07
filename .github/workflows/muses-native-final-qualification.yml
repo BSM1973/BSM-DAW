@@ -1,7 +1,7 @@
 name: MUSES Native Final Qualification
 on:
   push:
-    branches: ['qa/muses-song-final-structure-v0.2.55', 'qa/muses-collaboration-final-v0.2.57', 'qa/muses-project-awareness-final-v0.2.58']
+    branches: ['qa/muses-song-final-structure-v0.2.55', 'qa/muses-collaboration-final-v0.2.57', 'qa/muses-project-awareness-final-v0.2.58', 'qa/muses-audio-awareness-v0.2.59']
   workflow_dispatch:
 jobs:
   mac:

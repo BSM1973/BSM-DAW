@@ -6,6 +6,26 @@
 namespace liberty::muses {
 inline bool runDialogueSmoke(){
     auto fail=[](const char* reason){std::fprintf(stderr,"MUSES DIALOGUE: %s\n",reason);return false;};
+    auto audioFixture=std::make_shared<juce::AudioBuffer<float>>(2,48000);
+    for(int i=0;i<48000;++i){const float v=float(.5*std::sin(2.*awarenessPi*1000.*double(i)/48000.));audioFixture->setSample(0,i,v);audioFixture->setSample(1,i,-v);}
+    const auto nativeAudio=analyzeNativeAudioSource({0,48000.,audioFixture},4096);
+    if(!validAudioAwareness(nativeAudio.facts)||std::abs(nativeAudio.facts.rmsDb+9.0309)>.01||nativeAudio.facts.bands[4]<.9)return fail("native audio PCM bridge");
+    std::atomic<bool> audioCancel{true};
+    if(!analyzeNativeAudioSources({{0,48000.,audioFixture}},4096,audioCancel).empty())return fail("native audio cancellation");
+    AudioAwarenessPanel audioPanel([audioFixture]{return AudioSources{{0,48000.,audioFixture},{1,48000.,audioFixture}};});
+    for(int i=0;i<audioPanel.getNumChildComponents();++i){
+        auto* child=audioPanel.getChildComponent(i);
+        if(child->getBounds().isEmpty()||!audioPanel.getLocalBounds().contains(child->getBounds()))return fail("audio panel bounds");
+        for(int j=i+1;j<audioPanel.getNumChildComponents();++j)if(child->getBounds().intersects(audioPanel.getChildComponent(j)->getBounds()))return fail("audio panel overlap");
+    }
+    juce::TextButton* analyzeButton=nullptr;
+    for(int i=0;i<audioPanel.getNumChildComponents();++i)if(audioPanel.getChildComponent(i)->getComponentID()=="muses-audio-analyze")analyzeButton=dynamic_cast<juce::TextButton*>(audioPanel.getChildComponent(i));
+    if(!analyzeButton||!analyzeButton->isEnabled())return fail("audio panel analyze control");
+    analyzeButton->onClick();
+    for(int i=0;i<500&&audioPanel.busy();++i){juce::Thread::sleep(10);audioPanel.pollAnalysis();}
+    if(audioPanel.busy()||audioPanel.resultCount()!=2||!audioPanel.createComponentSnapshot(audioPanel.getLocalBounds(),true,1.f).isValid())return fail("audio panel async result");
+    if(audioFixture->getSample(0,12)!=.5f||audioFixture->getSample(1,12)!=-.5f)return fail("audio source immutability");
+    std::printf("MUSES AUDIO NATIVE: immutable stereo PCM, worker, cancellation, A/B panel geometry and snapshot passed\n");
     DialogueHistory memory;
     for(auto id:identities)for(int i=0;i<12;++i)memory.add(id.id,"question "+juce::String(i),"answer "+juce::String(i));
     for(auto id:identities)if(memory.get(id.id).size()!=8||memory.get(id.id).front().question!="question 4")return fail("bounded memory");

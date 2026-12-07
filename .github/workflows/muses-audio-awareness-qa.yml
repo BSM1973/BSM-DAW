@@ -2,7 +2,7 @@ name: MUSES Audio Awareness QA
 on:
   push:
     branches: ['qa/muses-audio-awareness-v0.2.59', 'feature/liberty-daw-three-editions']
-    paths: ['Source/LibertyMusesAudioAwareness.h', 'Tests/LibertyMusesAudio*AwarenessSmoke.cpp', '.github/workflows/muses-audio-awareness-qa.yml']
+    paths: ['Source/LibertyMusesAudioAwareness.h', 'Source/LibertyMusesAudioAwarenessPanel.h', 'Tests/LibertyMusesAudio*AwarenessSmoke.cpp', '.github/workflows/muses-audio-awareness-qa.yml']
   workflow_dispatch:
 jobs:
   audio:
