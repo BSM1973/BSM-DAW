@@ -351,7 +351,8 @@ if(LIBERTY_MUSES_HOSTED_QA)
   target_link_libraries(MusesHostedFixture PRIVATE juce::juce_audio_processors)
   add_test(NAME LibertyMusesHostedVST3 COMMAND BSM_DAW --muses-hosted-prepost-test VST3
     "${CMAKE_CURRENT_BINARY_DIR}/MusesHostedFixture_artefacts/$<CONFIG>/VST3/Liberty Muses QA.vst3")
-  set_tests_properties(LibertyMusesHostedVST3 PROPERTIES TIMEOUT 4200)
+  set_tests_properties(LibertyMusesHostedVST3 PROPERTIES TIMEOUT 4200
+    ENVIRONMENT "LIBERTY_MUSES_QA_VST3_PATH=${CMAKE_CURRENT_BINARY_DIR}/MusesHostedFixture_artefacts/$<CONFIG>/VST3/Liberty Muses QA.vst3")
   if(APPLE)
     add_test(NAME LibertyMusesHostedAU COMMAND BSM_DAW --muses-hosted-prepost-test AudioUnit)
     set_tests_properties(LibertyMusesHostedAU PROPERTIES TIMEOUT 4200)

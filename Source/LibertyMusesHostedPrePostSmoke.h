@@ -8,7 +8,17 @@ namespace liberty::muses {
 inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     auto fail=[](const char* reason){std::fprintf(stderr,"MUSES HOSTED PRE/POST: %s\n",reason);return false;};
     if(args.size()<2)return fail("format argument");
-    const auto wanted=args[1];
+    const auto wanted=args[1].unquoted();
+    // CTest passes the absolute fixture path through the environment,
+    // independent of JUCE's raw command-line tokenisation on each OS.
+    juce::String fixturePath=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_QA_VST3_PATH",{}).trim().unquoted();
+    if(fixturePath.isEmpty()&&args.size()>=3)fixturePath=args.joinIntoString(" ",2).trim().unquoted();
+    if(wanted=="VST3"){
+        const juce::File fixture(fixturePath);
+        std::printf("MUSES HOSTED DISCOVERY: format=%s argc=%d path=%s exists=%d directory=%d\n",wanted.toRawUTF8(),args.size(),fixturePath.toRawUTF8(),int(fixture.exists()),int(fixture.isDirectory()));
+        if(fixturePath.isEmpty()||!fixture.exists()||!fixture.hasFileExtension("vst3"))return fail("VST3 fixture path invalid");
+        fixturePath=fixture.getFullPathName();
+    }
     // Explicit test-only environment; existing 30 s qualification unchanged.
     const auto readInt=[](const char* name,int fallback){
         const auto text=juce::SystemStats::getEnvironmentVariable(name,juce::String(fallback));
@@ -23,8 +33,13 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     juce::AudioPluginFormatManager formats;formats.addDefaultFormats();
     juce::OwnedArray<juce::PluginDescription> found;
     for(int i=0;i<formats.getNumFormats();++i){
-        auto* format=formats.getFormat(i);if(!format||format->getName()!=wanted)continue;
-        if(wanted=="VST3"&&args.size()==3)format->findAllTypesForFile(found,args[2]);
+        auto* format=formats.getFormat(i);if(!format)continue;
+        std::printf("MUSES HOSTED DISCOVERY: registered_format=%s\n",format->getName().toRawUTF8());
+        if(format->getName()!=wanted)continue;
+        if(wanted=="VST3"){
+            juce::KnownPluginList list;
+            list.scanAndAddFile(fixturePath,false,found,*format);
+        }
         else if(wanted=="AudioUnit"){
             for(const auto& id:format->searchPathsForPlugins(format->getDefaultLocationsToSearch(),true,false)){
                 if(format->getNameOfPluginFromIdentifier(id).containsIgnoreCase("Liberty Muses QA"))format->findAllTypesForFile(found,id);
@@ -32,7 +47,17 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
         }
     }
     juce::PluginDescription description;bool located=false;
-    for(auto* candidate:found)if(candidate&&!candidate->isInstrument&&candidate->name.containsIgnoreCase("Liberty Muses QA")&&candidate->pluginFormatName==wanted){description=*candidate;located=true;break;}
+    std::printf("MUSES HOSTED DISCOVERY: candidates=%d\n",found.size());
+    for(auto* candidate:found){
+        if(!candidate)continue;
+        std::printf("MUSES HOSTED DISCOVERY: name=%s descriptive=%s manufacturer=%s format=%s instrument=%d identifier=%s\n",
+            candidate->name.toRawUTF8(),candidate->descriptiveName.toRawUTF8(),candidate->manufacturerName.toRawUTF8(),candidate->pluginFormatName.toRawUTF8(),int(candidate->isInstrument),candidate->fileOrIdentifier.toRawUTF8());
+        if(!candidate->isInstrument&&candidate->pluginFormatName==wanted&&
+           (candidate->name.containsIgnoreCase("Liberty Muses QA")||candidate->descriptiveName.containsIgnoreCase("Liberty Muses QA"))){
+            if(located)return fail("ambiguous QA plugin identity");
+            description=*candidate;located=true;
+        }
+    }
     if(!located)return fail("real QA plugin not discovered");
     auto& host=LibertyPluginHost::instance();host.initialise(double(rate),blockSize);
     struct Unload{LibertyPluginHost& host;~Unload(){host.unloadEffectForTrackSlot(0,0);}} unload{host};
