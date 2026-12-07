@@ -42,8 +42,8 @@ inline bool runDialogueSmoke(){
     const auto enriched=dialogueRequest(ctx,{},utf8("Analyse musicale"));
     juce::var parsedContext;
     if(juce::JSON::parse(enriched,parsedContext).failed())return fail("project context JSON parse");
-    const auto messages=parsedContext.getProperty("messages",juce::var());
-    const auto* contextMessages=messages.getArray();
+    const auto inventoryContextMessages=parsedContext.getProperty("messages",juce::var());
+    const auto* contextMessages=inventoryContextMessages.getArray();
     if(!contextMessages||contextMessages->isEmpty())return fail("project context messages");
     const auto& systemMessage=contextMessages->getReference(0);
     if(systemMessage.getProperty("role",juce::var()).toString()!="system")return fail("project context system role");
