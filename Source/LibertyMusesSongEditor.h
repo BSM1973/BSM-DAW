@@ -1,6 +1,7 @@
 #pragma once
 #include "LibertyMusesCustomSong.h"
 #include "LibertyMusesSongStructure.h"
+#include "LibertyMusesOrchestration.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 namespace liberty::muses {
@@ -11,9 +12,9 @@ inline const char* songRoleName(SongRole role) noexcept{
 // Dedicated window keeps the established phrase-workshop geometry unchanged.
 class MusesSongEditor final:public juce::Component,private juce::Timer{
 public:
-    using Export=std::function<void(SongSections,SongMix)>;
-    using Preview=std::function<bool(SongSections,SongMix)>;
-    using Insert=std::function<void(SongSections,SongMix,juce::Component&)>;
+    using Export=std::function<void(SongSections,SongMix,SongOrchestrationChoice)>;
+    using Preview=std::function<bool(SongSections,SongMix,SongOrchestrationChoice)>;
+    using Insert=std::function<void(SongSections,SongMix,SongOrchestrationChoice,juce::Component&)>;
     MusesSongEditor(int energy,bool bridge,Export callback,Preview listen={},std::function<void()> stop={},std::function<bool()> playing={},Insert insert={}):plan(defaultCustomSongSections(energy,bridge)),onExport(std::move(callback)),onPreview(std::move(listen)),onStop(std::move(stop)),isPlaying(std::move(playing)),onInsert(std::move(insert)){
         setOpaque(true);
         for(size_t i=0;i<rows.size();++i){
@@ -37,13 +38,13 @@ public:
             enable[k].onClick=[this]{stopListening();refresh();};gain[k].onValueChange=[this]{stopListening();refresh();};
         }
         addAndMakeVisible(status);addAndMakeVisible(exportButton);exportButton.setButtonText("Exporter MIDI");
-        exportButton.onClick=[this]{const auto s=sections();const auto m=mix();if(customSongBars(s)&&validSongMix(m)&&onExport){stopListening();refresh();onExport(s,m);}};
+        exportButton.onClick=[this]{const auto s=sections();const auto m=mix();if(customSongBars(s)&&validSongMix(m)&&onExport){stopListening();refresh();onExport(s,m,orchestration());}};
         addAndMakeVisible(listenButton);addAndMakeVisible(stopButton);
         listenButton.setButtonText(juce::String::fromUTF8("Écouter"));stopButton.setButtonText("Stop");
-        listenButton.onClick=[this]{if(onPreview){active=onPreview(sections(),mix());refresh();if(!active)status.setText(juce::String::fromUTF8("Préécoute indisponible."),juce::dontSendNotification);}};
+        listenButton.onClick=[this]{if(onPreview){active=onPreview(sections(),mix(),orchestration());refresh();if(!active)status.setText(juce::String::fromUTF8("Préécoute indisponible."),juce::dontSendNotification);}};
         stopButton.onClick=[this]{stopListening();refresh();};
         addAndMakeVisible(insertButton);insertButton.setButtonText(juce::String::fromUTF8("Insérer dans l’ARRANGER"));
-        insertButton.onClick=[this]{if(onInsert&&customSongBars(sections())&&validSongMix(mix())){stopListening();refresh();onInsert(sections(),mix(),*this);}};
+        insertButton.onClick=[this]{if(onInsert&&customSongBars(sections())&&validSongMix(mix())){stopListening();refresh();onInsert(sections(),mix(),orchestration(),*this);}};
         for(auto* c:std::array<juce::Component*,6>{{&selectedSection,&addedRole,&addSection,&removeSection,&moveUp,&moveDown}})addAndMakeVisible(*c);
         selectedSection.setComponentID("muses-song-section");addedRole.setComponentID("muses-song-role");
         addSection.setComponentID("muses-song-add");removeSection.setComponentID("muses-song-remove");
@@ -54,13 +55,28 @@ public:
         selectedSection.onChange=[this]{refresh();};addedRole.onChange=[this]{refresh();};
         addSection.onClick=[this]{editStructure(0);};removeSection.onClick=[this]{editStructure(1);};
         moveUp.onClick=[this]{editStructure(2);};moveDown.onClick=[this]{editStructure(3);};
-        setSize(660,586);loadRows(1);refresh();startTimerHz(10);
+        for(auto* c:std::array<juce::Component*,3>{{&profileA,&profileB,&compareSlot}})addAndMakeVisible(*c);
+        profileA.setComponentID("muses-song-profile-a");profileB.setComponentID("muses-song-profile-b");compareSlot.setComponentID("muses-song-ab");
+        exportButton.setComponentID("muses-song-export");listenButton.setComponentID("muses-song-listen");insertButton.setComponentID("muses-song-insert");
+        constexpr const char* profileNames[]={"Original","Balanced","Pop","Soul","Cinematic"};
+        for(int i=0;i<5;++i){
+            profileA.addItem("A : "+juce::String(profileNames[i]),i+1);
+            profileB.addItem("B : "+juce::String(profileNames[i]),i+1);
+        }
+        profileA.setSelectedId(1,juce::dontSendNotification);profileB.setSelectedId(2,juce::dontSendNotification);
+        compareSlot.addItem("Actif : A",1);compareSlot.addItem("Actif : B",2);compareSlot.setSelectedId(1,juce::dontSendNotification);
+        profileA.onChange=profileB.onChange=compareSlot.onChange=[this]{stopListening();refresh();};
+        setSize(660,620);loadRows(1);refresh();startTimerHz(10);
     }
     ~MusesSongEditor()override{stopTimer();stopListening();}
     SongSections sections()const{
         auto result=plan;
         for(size_t i=0;i<result.size();++i){result[i].bars=rows[i].length.getSelectedId();result[i].variant=rows[i].variant.getSelectedId()-1;result[i].energy=int(rows[i].energy.getValue());}
         return result;
+    }
+    SongOrchestrationChoice orchestration()const noexcept{
+        const int id=compareSlot.getSelectedId()==1?profileA.getSelectedId():compareSlot.getSelectedId()==2?profileB.getSelectedId():0;
+        return SongOrchestrationChoice(id-1);
     }
     SongMix mix()const{
         SongMix result;
@@ -71,8 +87,8 @@ public:
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xffbf88ed));g.setFont(18.f);
         g.drawText("MUSES - SONG CREATOR",12,8,getWidth()-24,26,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(13.f);
-        g.drawText(juce::String::fromUTF8("Section / longueur / variante / intensité"),12,76,getWidth()-24,20,juce::Justification::centredLeft);
-        g.drawText(juce::String::fromUTF8("Mix : niveau audio de préécoute et vélocité MIDI"),12,346,getWidth()-24,22,juce::Justification::centredLeft);
+        g.drawText(juce::String::fromUTF8("Section / longueur / variante / intensité"),12,110,getWidth()-24,20,juce::Justification::centredLeft);
+        g.drawText(juce::String::fromUTF8("Mix : niveau audio de préécoute et vélocité MIDI"),12,380,getWidth()-24,22,juce::Justification::centredLeft);
     }
     void resized()override{
         auto controls=juce::Rectangle<int>(12,42,getWidth()-24,28);
@@ -81,13 +97,16 @@ public:
         addSection.setBounds(controls.removeFromLeft(78));controls.removeFromLeft(6);
         removeSection.setBounds(controls.removeFromLeft(88));controls.removeFromLeft(6);
         moveUp.setBounds(controls.removeFromLeft(78));controls.removeFromLeft(6);moveDown.setBounds(controls);
+        auto profileRow=juce::Rectangle<int>(12,76,getWidth()-24,28);
+        profileA.setBounds(profileRow.removeFromLeft(230));profileRow.removeFromLeft(6);
+        profileB.setBounds(profileRow.removeFromLeft(230));profileRow.removeFromLeft(6);compareSlot.setBounds(profileRow);
         for(size_t i=0;i<rows.size();++i){
-            auto r=juce::Rectangle<int>(12,100+int(i)*30,getWidth()-24,26);auto& row=rows[i];
+            auto r=juce::Rectangle<int>(12,134+int(i)*30,getWidth()-24,26);auto& row=rows[i];
             row.label.setBounds(r.removeFromLeft(100));row.length.setBounds(r.removeFromLeft(88));r.removeFromLeft(6);
             row.variant.setBounds(r.removeFromLeft(116));r.removeFromLeft(6);row.energy.setBounds(r);
         }
         for(size_t k=0;k<4;++k){
-            auto r=juce::Rectangle<int>(12,374+int(k)*32,getWidth()-24,27);
+            auto r=juce::Rectangle<int>(12,408+int(k)*32,getWidth()-24,27);
             enable[k].setBounds(r.removeFromLeft(145));gain[k].setBounds(r);
         }
         insertButton.setBounds(12,getHeight()-70,getWidth()-24,28);
@@ -131,7 +150,7 @@ private:
         if(active&&(!isShowing()||(isPlaying&&!isPlaying()))){stopListening();refresh();}
     }
     void refresh(){
-        const int bars=customSongBars(sections());const bool ok=bars>0&&validSongMix(mix());
+        const int bars=customSongBars(sections());const bool ok=bars>0&&validSongMix(mix())&&validSongOrchestrationChoice(orchestration());
         status.setText(bars?juce::String(bars)+" mesures / 4 pistes":"Structure invalide (40 mes. max.)",juce::dontSendNotification);
         if(active)status.setText(juce::String::fromUTF8("Préécoute en cours"),juce::dontSendNotification);
         const int index=selectedSection.getSelectedId()-1,role=addedRole.getSelectedId();
@@ -144,7 +163,7 @@ private:
         moveDown.setEnabled(selected&&!active&&moveSongSection(d,i,i+1));
         exportButton.setEnabled(ok&&bool(onExport)&&!active);listenButton.setEnabled(ok&&bool(onPreview)&&!active);stopButton.setEnabled(active);insertButton.setEnabled(ok&&bool(onInsert)&&!active);
     }
-    SongSections plan;Export onExport;Preview onPreview;std::function<void()> onStop;std::function<bool()> isPlaying;Insert onInsert;bool active=false;std::array<Row,8> rows;juce::ComboBox selectedSection,addedRole;juce::TextButton addSection,removeSection,moveUp,moveDown;std::array<juce::ToggleButton,4> enable;std::array<juce::Slider,4> gain;
+    SongSections plan;Export onExport;Preview onPreview;std::function<void()> onStop;std::function<bool()> isPlaying;Insert onInsert;bool active=false;std::array<Row,8> rows;juce::ComboBox selectedSection,addedRole,profileA,profileB,compareSlot;juce::TextButton addSection,removeSection,moveUp,moveDown;std::array<juce::ToggleButton,4> enable;std::array<juce::Slider,4> gain;
     juce::Label status;juce::TextButton exportButton,listenButton,stopButton,insertButton;
 };
 }

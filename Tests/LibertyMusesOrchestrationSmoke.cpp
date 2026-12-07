@@ -38,6 +38,28 @@ int main(){
     assert(!orchestrateCustomSong(longSong,invalid).available);
     assert(!orchestrateCustomSong(longSong,OrchestrationProfile(99)).available);
     assert(!orchestrateCustomSong(CustomSong{},OrchestrationProfile::Balanced).available);
+    const auto original=applySongOrchestration(longSong,SongOrchestrationChoice::Original);
+    assert(validCustomSong(original)&&original.bars==longSong.bars);
+    for(size_t k=0;k<4;++k){
+        assert(original.tracks[k].size()==longSong.tracks[k].size());
+        for(size_t i=0;i<original.tracks[k].size();++i){
+            const auto& a=original.tracks[k][i];const auto& b=longSong.tracks[k][i];
+            assert(a.tick==b.tick&&a.pitch==b.pitch&&a.duration==b.duration&&a.velocity==b.velocity);
+        }
+    }
+    for(int id=1;id<=4;++id){
+        const auto chosen=applySongOrchestration(longSong,SongOrchestrationChoice(id));
+        const auto expected=orchestrateCustomSong(longSong,OrchestrationProfile(id-1));
+        assert(validCustomSong(chosen)&&expected.available);
+        for(size_t k=0;k<4;++k){
+            assert(chosen.tracks[k].size()==expected.song.tracks[k].size());
+            for(size_t i=0;i<chosen.tracks[k].size();++i){
+                const auto& a=chosen.tracks[k][i];const auto& b=expected.song.tracks[k][i];
+                assert(a.tick==b.tick&&a.pitch==b.pitch&&a.duration==b.duration&&a.velocity==b.velocity);
+            }
+        }
+    }
+    assert(!validCustomSong(applySongOrchestration(longSong,SongOrchestrationChoice(99))));
     assert(changes>0);
     std::cout<<"MUSES ORCHESTRATION: "<<cases<<" deterministic profiles, "<<notes<<" notes, "<<changes<<" octave changes; pitch class, timing, duration, register and insertion fidelity passed\n";
 }

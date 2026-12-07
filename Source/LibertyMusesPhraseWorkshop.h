@@ -236,40 +236,39 @@ private:
         options.dialogBackgroundColour=juce::Colour(0xff101821);
         options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;
         options.componentToCentreAround=this;
-        options.content.setOwned(new MusesSongEditor(int(energy.getValue()),songStructure.getSelectedId()==2,[safe](SongSections sections,SongMix mix){
-            if(auto* p=safe.getComponent())p->exportCustomSongMidi(std::move(sections),mix);
-        },[safe](SongSections sections,SongMix mix){
-            if(auto* p=safe.getComponent())return p->previewCustomSong(std::move(sections),mix);
+        options.content.setOwned(new MusesSongEditor(int(energy.getValue()),songStructure.getSelectedId()==2,[safe](SongSections sections,SongMix mix,SongOrchestrationChoice choice){
+            if(auto* p=safe.getComponent())p->exportCustomSongMidi(std::move(sections),mix,choice);
+        },[safe](SongSections sections,SongMix mix,SongOrchestrationChoice choice){
+            if(auto* p=safe.getComponent())return p->previewCustomSong(std::move(sections),mix,choice);
             return false;
         },[safe]{if(auto* p=safe.getComponent()){p->stopPreview();p->refresh();}},
-        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;},insertSong?MusesSongEditor::Insert([safe](SongSections sections,SongMix mix,juce::Component& anchor){if(auto* p=safe.getComponent())p->insertCustomSong(std::move(sections),mix,anchor);}):MusesSongEditor::Insert{}));
+        [safe]{if(auto* p=safe.getComponent())return p->playing;return false;},insertSong?MusesSongEditor::Insert([safe](SongSections sections,SongMix mix,SongOrchestrationChoice choice,juce::Component& anchor){if(auto* p=safe.getComponent())p->insertCustomSong(std::move(sections),mix,choice,anchor);}):MusesSongEditor::Insert{}));
         options.launchAsync();
     }
-    void insertCustomSong(SongSections sections,SongMix mix,juce::Component& anchor){
+    CustomSong selectedCustomSong(const SongSections& sections,SongOrchestrationChoice choice)const{
+        if(!compatible()||!validSongOrchestrationChoice(choice))return {};
+        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
+        const int profile=family.getSelectedId();
+        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
+        return applySongOrchestration(makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections),choice);
+    }
+    void insertCustomSong(SongSections sections,SongMix mix,SongOrchestrationChoice choice,juce::Component& anchor){
         if(!compatible()||!insertSong||!safeToPreview||!safeToPreview())return;
         stopPreview();refresh();
-        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
-        const int profile=family.getSelectedId();
-        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
-        auto song=makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections);
+        auto song=selectedCustomSong(sections,choice);
         if(validCustomSong(song)&&validSongMix(mix))insertSong(std::move(song),mix,context.bpm,anchor);
+        else juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,"MUSES",utf8("Orchestration indisponible."),"OK");
     }
-    bool previewCustomSong(SongSections sections,SongMix mix){
+    bool previewCustomSong(SongSections sections,SongMix mix,SongOrchestrationChoice choice){
         if(!compatible()||!preview||!safeToPreview||!safeToPreview())return false;
         stopPreview();
-        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
-        const int profile=family.getSelectedId();
-        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
-        auto song=makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections);
+        auto song=selectedCustomSong(sections,choice);
         playing=preview->playSong(std::move(song),mix,context.bpm);refresh();return playing;
     }
-    void exportCustomSongMidi(SongSections sections,SongMix mix){
+    void exportCustomSongMidi(SongSections sections,SongMix mix,SongOrchestrationChoice choice){
         if(!compatible())return;
         stopPreview();refresh();
-        const int tonic=root.getSelectedId()-1;const bool minor=mode.getSelectedId()==2;
-        const int profile=family.getSelectedId();
-        const int selectedFamily=profile==4?suggestProgressionFamily(tonic,minor,context.project.clip):profile==7?1:profile==8?2:profile>=5?0:profile-1;
-        const auto song=makeCustomSong(tonic,minor,selectedFamily,articulation.getSelectedId()-1,sections);
+        const auto song=selectedCustomSong(sections,choice);
         if(!validCustomSong(song)||!validSongMix(mix)){status.setText(utf8("Morceau indisponible."),juce::dontSendNotification);return;}
         const auto bpm=context.bpm;
         chooser=std::make_unique<juce::FileChooser>(utf8("Exporter le morceau MIDI"),juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Liberty-MUSES-Song.mid"),"*.mid");

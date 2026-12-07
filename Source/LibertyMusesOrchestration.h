@@ -71,4 +71,15 @@ inline OrchestrationResult orchestrateCustomSong(const CustomSong& source,const 
 inline OrchestrationResult orchestrateCustomSong(const CustomSong& source,OrchestrationProfile profile){
     return orchestrateCustomSong(source,orchestrationRanges(profile));
 }
+// UI choices intentionally reserve zero for the bit-for-bit original score.
+enum class SongOrchestrationChoice {Original,Balanced,Pop,Soul,Cinematic};
+inline bool validSongOrchestrationChoice(SongOrchestrationChoice choice) noexcept{
+    return unsigned(choice)<=unsigned(SongOrchestrationChoice::Cinematic);
+}
+inline CustomSong applySongOrchestration(CustomSong source,SongOrchestrationChoice choice){
+    if(!validCustomSong(source)||!validSongOrchestrationChoice(choice))return {};
+    if(choice==SongOrchestrationChoice::Original)return source;
+    auto result=orchestrateCustomSong(source,OrchestrationProfile(int(choice)-1));
+    return result.available?std::move(result.song):CustomSong{};
+}
 }

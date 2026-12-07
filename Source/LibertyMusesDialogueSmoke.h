@@ -118,7 +118,11 @@ inline bool runDialogueSmoke(){
             if(on!=song.tracks[size_t(k)].size()||off!=on)return fail("song MIDI note count");
         }
     }
-    MusesSongEditor editor(65,true,[](SongSections,SongMix){});
+    int exportedChoice=-1,previewedChoice=-1,insertedChoice=-1,previewStops=0;
+    MusesSongEditor editor(65,true,[&](SongSections,SongMix,SongOrchestrationChoice choice){exportedChoice=int(choice);},
+        [&](SongSections,SongMix,SongOrchestrationChoice choice){previewedChoice=int(choice);return true;},
+        [&]{++previewStops;},[]{return true;},
+        [&](SongSections,SongMix,SongOrchestrationChoice choice,juce::Component&){insertedChoice=int(choice);});
     const auto find=[&](const char* id)->juce::Component*{
         for(int i=0;i<editor.getNumChildComponents();++i)if(editor.getChildComponent(i)->getComponentID()==id)return editor.getChildComponent(i);
         return nullptr;
@@ -152,6 +156,25 @@ inline bool runDialogueSmoke(){
         add->onClick();
     }
     if(editor.sections().size()!=8||add->isEnabled()||customSongBars(editor.sections())!=32)return fail("song eight-section capacity");
+    auto* aProfile=dynamic_cast<juce::ComboBox*>(find("muses-song-profile-a"));
+    auto* bProfile=dynamic_cast<juce::ComboBox*>(find("muses-song-profile-b"));
+    auto* ab=dynamic_cast<juce::ComboBox*>(find("muses-song-ab"));
+    auto* songExportControl=dynamic_cast<juce::TextButton*>(find("muses-song-export"));
+    auto* songListenControl=dynamic_cast<juce::TextButton*>(find("muses-song-listen"));
+    auto* songInsertControl=dynamic_cast<juce::TextButton*>(find("muses-song-insert"));
+    if(!aProfile||!bProfile||!ab||!songExportControl||!songListenControl||!songInsertControl||
+       editor.orchestration()!=SongOrchestrationChoice::Original)return fail("orchestration UI inventory/default");
+    songExportControl->onClick();if(exportedChoice!=0)return fail("orchestration original callback");
+    aProfile->setSelectedId(3,juce::dontSendNotification);aProfile->onChange();
+    bProfile->setSelectedId(5,juce::dontSendNotification);bProfile->onChange();
+    songListenControl->onClick();if(previewedChoice!=2||songExportControl->isEnabled())return fail("orchestration A preview");
+    ab->setSelectedId(2,juce::dontSendNotification);ab->onChange();
+    if(previewStops!=1||editor.orchestration()!=SongOrchestrationChoice::Cinematic||!songExportControl->isEnabled())return fail("orchestration B cancels A");
+    songExportControl->onClick();songInsertControl->onClick();
+    if(exportedChoice!=4||insertedChoice!=4)return fail("orchestration B export/insert");
+    ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
+    if(editor.orchestration()!=SongOrchestrationChoice::Pop||bProfile->getSelectedId()!=5)return fail("orchestration A/B retention");
+    std::printf("MUSES ORCHESTRATION UI: original default, independent A/B, preview cancellation, export and insertion routing passed\n");
     auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
     const auto custom=makeCustomSong(2,true,1,0,customPlan);
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
