@@ -1,7 +1,7 @@
 #pragma once
 #include "LibertyMusesCustomSong.h"
 #include "LibertyMusesSongStructure.h"
-#include "LibertyMusesOrchestration.h"
+#include "LibertyMusesCollaboration.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 namespace liberty::muses {
@@ -12,9 +12,9 @@ inline const char* songRoleName(SongRole role) noexcept{
 // Dedicated window keeps the established phrase-workshop geometry unchanged.
 class MusesSongEditor final:public juce::Component,private juce::Timer{
 public:
-    using Export=std::function<void(SongSections,SongMix,SongOrchestrationChoice)>;
-    using Preview=std::function<bool(SongSections,SongMix,SongOrchestrationChoice)>;
-    using Insert=std::function<void(SongSections,SongMix,SongOrchestrationChoice,juce::Component&)>;
+    using Export=std::function<void(SongSections,SongMix,SongCollaborationOptions)>;
+    using Preview=std::function<bool(SongSections,SongMix,SongCollaborationOptions)>;
+    using Insert=std::function<void(SongSections,SongMix,SongCollaborationOptions,juce::Component&)>;
     MusesSongEditor(int energy,bool bridge,Export callback,Preview listen={},std::function<void()> stop={},std::function<bool()> playing={},Insert insert={}):plan(defaultCustomSongSections(energy,bridge)),onExport(std::move(callback)),onPreview(std::move(listen)),onStop(std::move(stop)),isPlaying(std::move(playing)),onInsert(std::move(insert)){
         setOpaque(true);
         for(size_t i=0;i<rows.size();++i){
@@ -38,13 +38,13 @@ public:
             enable[k].onClick=[this]{stopListening();refresh();};gain[k].onValueChange=[this]{stopListening();refresh();};
         }
         addAndMakeVisible(status);addAndMakeVisible(exportButton);exportButton.setButtonText("Exporter MIDI");
-        exportButton.onClick=[this]{const auto s=sections();const auto m=mix();if(customSongBars(s)&&validSongMix(m)&&onExport){stopListening();refresh();onExport(s,m,orchestration());}};
+        exportButton.onClick=[this]{const auto s=sections();const auto m=mix();if(customSongBars(s)&&validSongMix(m)&&onExport){stopListening();refresh();onExport(s,m,proposal());}};
         addAndMakeVisible(listenButton);addAndMakeVisible(stopButton);
         listenButton.setButtonText(juce::String::fromUTF8("Écouter"));stopButton.setButtonText("Stop");
-        listenButton.onClick=[this]{if(onPreview){active=onPreview(sections(),mix(),orchestration());refresh();if(!active)status.setText(juce::String::fromUTF8("Préécoute indisponible."),juce::dontSendNotification);}};
+        listenButton.onClick=[this]{if(onPreview){active=onPreview(sections(),mix(),proposal());refresh();if(!active)status.setText(juce::String::fromUTF8("Préécoute indisponible."),juce::dontSendNotification);}};
         stopButton.onClick=[this]{stopListening();refresh();};
         addAndMakeVisible(insertButton);insertButton.setButtonText(juce::String::fromUTF8("Insérer dans l’ARRANGER"));
-        insertButton.onClick=[this]{if(onInsert&&customSongBars(sections())&&validSongMix(mix())){stopListening();refresh();onInsert(sections(),mix(),orchestration(),*this);}};
+        insertButton.onClick=[this]{if(onInsert&&customSongBars(sections())&&validSongMix(mix())){stopListening();refresh();onInsert(sections(),mix(),proposal(),*this);}};
         for(auto* c:std::array<juce::Component*,6>{{&selectedSection,&addedRole,&addSection,&removeSection,&moveUp,&moveDown}})addAndMakeVisible(*c);
         selectedSection.setComponentID("muses-song-section");addedRole.setComponentID("muses-song-role");
         addSection.setComponentID("muses-song-add");removeSection.setComponentID("muses-song-remove");
@@ -65,7 +65,29 @@ public:
         }
         profileA.setSelectedId(1,juce::dontSendNotification);profileB.setSelectedId(2,juce::dontSendNotification);
         compareSlot.addItem("Actif : A",1);compareSlot.addItem("Actif : B",2);compareSlot.setSelectedId(1,juce::dontSendNotification);
-        profileA.onChange=profileB.onChange=compareSlot.onChange=[this]{stopListening();refresh();};
+        profileA.onChange=profileB.onChange=[this]{stopListening();refresh();};
+        compareSlot.onChange=[this]{stopListening();loadCollaborationControls();refresh();};
+        addAndMakeVisible(pageButton);pageButton.setComponentID("muses-song-collaboration-page");
+        pageButton.setButtonText("Collaboration");
+        pageButton.onClick=[this]{collaborationPage=!collaborationPage;refresh();};
+        for(auto* c:std::array<juce::Component*,6>{{&styleLabel,&rhythmLabel,&melodyLabel,&collaborationStyle,&rhythmStrength,&melodyStrength}})addChildComponent(*c);
+        styleLabel.setText("Style de collaboration",juce::dontSendNotification);
+        rhythmLabel.setText("PULSE - Rythme (%)",juce::dontSendNotification);
+        melodyLabel.setText(juce::String::fromUTF8("ARIA - Mélodie (%)"),juce::dontSendNotification);
+        collaborationStyle.setComponentID("muses-song-collaboration-style");
+        collaborationStyle.addItem(juce::String::fromUTF8("Équilibré"),1);collaborationStyle.addItem("Pop",2);collaborationStyle.addItem("Soul",3);collaborationStyle.addItem(juce::String::fromUTF8("Cinématique"),4);
+        rhythmStrength.setComponentID("muses-song-rhythm");melodyStrength.setComponentID("muses-song-melody");
+        for(auto* slider:{&rhythmStrength,&melodyStrength}){
+            slider->setRange(0,100,1);slider->setSliderStyle(juce::Slider::LinearHorizontal);
+            slider->setTextBoxStyle(juce::Slider::TextBoxRight,false,48,22);
+            slider->onValueChange=[this]{storeCollaborationControls();};
+        }
+        collaborationStyle.onChange=[this]{storeCollaborationControls();};
+        for(size_t k=0;k<adviceLabels.size();++k){
+            addChildComponent(adviceLabels[k]);adviceLabels[k].setComponentID("muses-song-advice-"+juce::String(int(k)));
+            adviceLabels[k].setFont(juce::Font(13.f));
+        }
+        loadCollaborationControls();
         setSize(660,620);loadRows(1);refresh();startTimerHz(10);
     }
     ~MusesSongEditor()override{stopTimer();stopListening();}
@@ -78,6 +100,11 @@ public:
         const int id=compareSlot.getSelectedId()==1?profileA.getSelectedId():compareSlot.getSelectedId()==2?profileB.getSelectedId():0;
         return SongOrchestrationChoice(id-1);
     }
+    SongCollaborationOptions proposal()const noexcept{
+        const int slot=compareSlot.getSelectedId();
+        if(slot<1||slot>2)return {SongOrchestrationChoice(99),{}};
+        return {orchestration(),collaborationSlots[size_t(slot-1)]};
+    }
     SongMix mix()const{
         SongMix result;
         for(size_t i=0;i<4;++i){result.enabled[i]=enable[i].getToggleState();result.gain[i]=int(gain[i].getValue());}
@@ -85,12 +112,21 @@ public:
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xffbf88ed));g.setFont(18.f);
-        g.drawText("MUSES - SONG CREATOR",12,8,getWidth()-24,26,juce::Justification::centredLeft);
+        g.drawText("MUSES - SONG CREATOR",12,8,440,26,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(13.f);
-        g.drawText(juce::String::fromUTF8("Section / longueur / variante / intensité"),12,110,getWidth()-24,20,juce::Justification::centredLeft);
+        if(collaborationPage){
+            g.drawText(juce::String::fromUTF8("Collaboration : réglages du profil actif A/B"),12,42,getWidth()-24,28,juce::Justification::centredLeft);
+            g.drawText("PULSE / ARIA / ATLAS",12,110,getWidth()-24,20,juce::Justification::centredLeft);
+            g.drawText(juce::String::fromUTF8("NEXUS : instruments suggérés (principal / alternative)"),12,236,getWidth()-24,20,juce::Justification::centredLeft);
+        }else g.drawText(juce::String::fromUTF8("Section / longueur / variante / intensité"),12,110,getWidth()-24,20,juce::Justification::centredLeft);
         g.drawText(juce::String::fromUTF8("Mix : niveau audio de préécoute et vélocité MIDI"),12,380,getWidth()-24,22,juce::Justification::centredLeft);
     }
     void resized()override{
+        pageButton.setBounds(getWidth()-190,8,178,26);
+        styleLabel.setBounds(12,134,182,28);collaborationStyle.setBounds(200,134,getWidth()-212,28);
+        rhythmLabel.setBounds(12,168,182,28);rhythmStrength.setBounds(200,168,getWidth()-212,28);
+        melodyLabel.setBounds(12,202,182,28);melodyStrength.setBounds(200,202,getWidth()-212,28);
+        for(size_t k=0;k<adviceLabels.size();++k)adviceLabels[k].setBounds(12,258+int(k)*28,getWidth()-24,24);
         auto controls=juce::Rectangle<int>(12,42,getWidth()-24,28);
         selectedSection.setBounds(controls.removeFromLeft(135));controls.removeFromLeft(6);
         addedRole.setBounds(controls.removeFromLeft(100));controls.removeFromLeft(6);
@@ -115,6 +151,36 @@ public:
     }
 private:
     struct Row{juce::Label label;juce::ComboBox length,variant;juce::Slider energy;};
+    void loadCollaborationControls(){
+        const int slot=compareSlot.getSelectedId();
+        if(slot<1||slot>2)return;
+        const auto& c=collaborationSlots[size_t(slot-1)];
+        collaborationStyle.setSelectedId(int(c.style)+1,juce::dontSendNotification);
+        rhythmStrength.setValue(c.rhythm,juce::dontSendNotification);melodyStrength.setValue(c.melody,juce::dontSendNotification);
+    }
+    void storeCollaborationControls(){
+        const int slot=compareSlot.getSelectedId(),style=collaborationStyle.getSelectedId();
+        if(slot<1||slot>2||style<1||style>4)return;
+        stopListening();auto& c=collaborationSlots[size_t(slot-1)];
+        c.style=CollaborationStyle(style-1);c.rhythm=int(rhythmStrength.getValue());c.melody=int(melodyStrength.getValue());
+        refresh();
+    }
+    void updateCollaborationPage(){
+        pageButton.setButtonText(collaborationPage?"Structure":"Collaboration");
+        for(auto* c:std::array<juce::Component*,6>{{&selectedSection,&addedRole,&addSection,&removeSection,&moveUp,&moveDown}})c->setVisible(!collaborationPage);
+        for(size_t i=0;i<rows.size();++i){
+            auto& row=rows[i];
+            for(auto* c:std::array<juce::Component*,4>{{&row.label,&row.length,&row.variant,&row.energy}})c->setVisible(!collaborationPage&&i<plan.size());
+        }
+        for(auto* c:std::array<juce::Component*,6>{{&styleLabel,&rhythmLabel,&melodyLabel,&collaborationStyle,&rhythmStrength,&melodyStrength}})c->setVisible(collaborationPage);
+        const auto advice=suggestCollaborationInstruments(proposal().collaboration.style);
+        constexpr const char* parts[]={"Mélodie","Harmonie","Basse","Contrechant"};
+        for(size_t k=0;k<adviceLabels.size();++k){
+            adviceLabels[k].setVisible(collaborationPage);
+            adviceLabels[k].setText(juce::String::fromUTF8(parts[k])+" : "+juce::String::fromUTF8(collaborationInstrumentName(advice[k].primary))+" / "+juce::String::fromUTF8(collaborationInstrumentName(advice[k].alternate)),juce::dontSendNotification);
+        }
+        repaint();
+    }
     void loadRows(size_t selected){
         selectedSection.clear(juce::dontSendNotification);
         for(size_t i=0;i<rows.size();++i){
@@ -150,7 +216,8 @@ private:
         if(active&&(!isShowing()||(isPlaying&&!isPlaying()))){stopListening();refresh();}
     }
     void refresh(){
-        const int bars=customSongBars(sections());const bool ok=bars>0&&validSongMix(mix())&&validSongOrchestrationChoice(orchestration());
+        const int bars=customSongBars(sections());const bool ok=bars>0&&validSongMix(mix())&&validSongCollaborationOptions(proposal());
+        updateCollaborationPage();
         status.setText(bars?juce::String(bars)+" mesures / 4 pistes":"Structure invalide (40 mes. max.)",juce::dontSendNotification);
         if(active)status.setText(juce::String::fromUTF8("Préécoute en cours"),juce::dontSendNotification);
         const int index=selectedSection.getSelectedId()-1,role=addedRole.getSelectedId();
@@ -164,6 +231,9 @@ private:
         exportButton.setEnabled(ok&&bool(onExport)&&!active);listenButton.setEnabled(ok&&bool(onPreview)&&!active);stopButton.setEnabled(active);insertButton.setEnabled(ok&&bool(onInsert)&&!active);
     }
     SongSections plan;Export onExport;Preview onPreview;std::function<void()> onStop;std::function<bool()> isPlaying;Insert onInsert;bool active=false;std::array<Row,8> rows;juce::ComboBox selectedSection,addedRole,profileA,profileB,compareSlot;juce::TextButton addSection,removeSection,moveUp,moveDown;std::array<juce::ToggleButton,4> enable;std::array<juce::Slider,4> gain;
+    std::array<SongCollaborationSlot,2> collaborationSlots{};bool collaborationPage=false;
+    juce::TextButton pageButton;juce::ComboBox collaborationStyle;juce::Slider rhythmStrength,melodyStrength;
+    juce::Label styleLabel,rhythmLabel,melodyLabel;std::array<juce::Label,4> adviceLabels;
     juce::Label status;juce::TextButton exportButton,listenButton,stopButton,insertButton;
 };
 }

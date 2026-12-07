@@ -1,7 +1,7 @@
 name: MUSES Song Creator QA
 on:
   push:
-    branches: ['qa/muses-song-custom-sections-v0.2.50', 'feature/liberty-daw-three-editions']
+    branches: ['qa/muses-song-custom-sections-v0.2.50', 'qa/muses-collaboration-final-v0.2.57', 'feature/liberty-daw-three-editions']
   workflow_dispatch:
 jobs:
   song:
@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [g++, clang++]
-        suite: [LibertyMusesCustomSongSmoke, LibertyMusesPhraseSmoke, LibertyMusesSongAudioSmoke, LibertyMusesSongInsertionSmoke, LibertyMusesSongStructureSmoke, LibertyMusesOrchestrationSmoke, LibertyMusesCollaborationSmoke, LibertyMusesInstrumentAdviceSmoke]
+        suite: [LibertyMusesCustomSongSmoke, LibertyMusesPhraseSmoke, LibertyMusesSongAudioSmoke, LibertyMusesSongInsertionSmoke, LibertyMusesSongStructureSmoke, LibertyMusesOrchestrationSmoke, LibertyMusesCollaborationSmoke, LibertyMusesInstrumentAdviceSmoke, LibertyMusesCollaborationPipelineSmoke]
     name: ${{ matrix.compiler }} - ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4

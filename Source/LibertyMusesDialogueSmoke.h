@@ -120,10 +120,11 @@ inline bool runDialogueSmoke(){
         }
     }
     int exportedChoice=-1,previewedChoice=-1,insertedChoice=-1,previewStops=0;
-    MusesSongEditor editor(65,true,[&](SongSections,SongMix,SongOrchestrationChoice choice){exportedChoice=int(choice);},
-        [&](SongSections,SongMix,SongOrchestrationChoice choice){previewedChoice=int(choice);return true;},
+    SongCollaborationOptions exportedProposal,previewedProposal,insertedProposal;
+    MusesSongEditor editor(65,true,[&](SongSections,SongMix,SongCollaborationOptions choice){exportedChoice=int(choice.orchestration);exportedProposal=choice;},
+        [&](SongSections,SongMix,SongCollaborationOptions choice){previewedChoice=int(choice.orchestration);previewedProposal=choice;return true;},
         [&]{++previewStops;},[]{return true;},
-        [&](SongSections,SongMix,SongOrchestrationChoice choice,juce::Component&){insertedChoice=int(choice);});
+        [&](SongSections,SongMix,SongCollaborationOptions choice,juce::Component&){insertedChoice=int(choice.orchestration);insertedProposal=choice;});
     const auto find=[&](const char* id)->juce::Component*{
         for(int i=0;i<editor.getNumChildComponents();++i)if(editor.getChildComponent(i)->getComponentID()==id)return editor.getChildComponent(i);
         return nullptr;
@@ -176,6 +177,40 @@ inline bool runDialogueSmoke(){
     ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
     if(editor.orchestration()!=SongOrchestrationChoice::Pop||bProfile->getSelectedId()!=5)return fail("orchestration A/B retention");
     std::printf("MUSES ORCHESTRATION UI: original default, independent A/B, preview cancellation, export and insertion routing passed\n");
+    auto* page=dynamic_cast<juce::TextButton*>(find("muses-song-collaboration-page"));
+    auto* styleControl=dynamic_cast<juce::ComboBox*>(find("muses-song-collaboration-style"));
+    auto* rhythmControl=dynamic_cast<juce::Slider*>(find("muses-song-rhythm"));
+    auto* melodyControl=dynamic_cast<juce::Slider*>(find("muses-song-melody"));
+    auto* bassAdvice=dynamic_cast<juce::Label*>(find("muses-song-advice-2"));
+    if(!page||!styleControl||!rhythmControl||!melodyControl||!bassAdvice||
+       editor.proposal().collaboration.rhythm||editor.proposal().collaboration.melody)return fail("collaboration controls/default");
+    page->onClick();
+    if(sectionSelect->isVisible()||!rhythmControl->isVisible()||!bassAdvice->isVisible())return fail("collaboration page visibility");
+    styleControl->setSelectedId(3,juce::dontSendNotification);styleControl->onChange();
+    rhythmControl->setValue(73,juce::dontSendNotification);rhythmControl->onValueChange();
+    melodyControl->setValue(27,juce::dontSendNotification);melodyControl->onValueChange();
+    if(!bassAdvice->getText().contains(juce::String::fromUTF8("Basse électrique")))return fail("collaboration instrument labels");
+    songListenControl->onClick();
+    if(previewedProposal.collaboration.rhythm!=73||previewedProposal.collaboration.melody!=27||previewedProposal.collaboration.style!=CollaborationStyle::Soul)return fail("collaboration preview A");
+    ab->setSelectedId(2,juce::dontSendNotification);ab->onChange();
+    if(previewStops!=2||rhythmControl->getValue()!=0.||melodyControl->getValue()!=0.)return fail("collaboration B independent");
+    styleControl->setSelectedId(4,juce::dontSendNotification);styleControl->onChange();
+    rhythmControl->setValue(19,juce::dontSendNotification);rhythmControl->onValueChange();
+    melodyControl->setValue(96,juce::dontSendNotification);melodyControl->onValueChange();
+    songExportControl->onClick();songInsertControl->onClick();
+    if(exportedProposal.collaboration.rhythm!=19||insertedProposal.collaboration.melody!=96||insertedProposal.collaboration.style!=CollaborationStyle::Cinematic||
+       exportedProposal.orchestration!=insertedProposal.orchestration)return fail("collaboration B export/insert");
+    ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
+    if(rhythmControl->getValue()!=73.||melodyControl->getValue()!=27.||styleControl->getSelectedId()!=3)return fail("collaboration A recall");
+    for(int i=0;i<editor.getNumChildComponents();++i){
+        auto* a=editor.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!editor.getLocalBounds().contains(a->getBounds()))return fail("collaboration editor bounds");
+        for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("collaboration editor overlap");}
+    }
+    if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("collaboration editor snapshot");
+    page->onClick();
+    if(!sectionSelect->isVisible()||rhythmControl->isVisible()||editor.sections().size()!=8)return fail("collaboration return structure");
+    std::printf("MUSES COLLABORATION UI: separate page, A/B strength and style retention, instrument advice, callback routing, bounds and snapshot passed\n");
     auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
     const auto custom=makeCustomSong(2,true,1,0,customPlan);
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;

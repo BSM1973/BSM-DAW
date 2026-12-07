@@ -1,5 +1,6 @@
 #include "LibertyMusesPhrase.h"
 #include "LibertyMusesSongInsertion.h"
+#include "LibertyMusesCollaboration.h"
 #include "LibertyDeferredUi.h"
 #include "LibertyPrecisionUI.h"
 #define private public
@@ -487,7 +488,7 @@ bool runMusesArrangementTransactionTests(){
     if(!restoredClips||originalClips->toString()!=restoredClips->toString())return fail("song project reload MIDI fidelity");
     // Real file round-trip, not just the MIDI XML fragment. Exercise the longest arrangement.
     auto longSections=defaultCustomSongSections(65,true);for(auto& section:longSections)section.bars=8;
-    const auto longSong=makeCustomSong(0,false,0,0,longSections);
+    const auto longSong=applySongCollaboration(makeCustomSong(0,false,0,0,longSections),0,false,{SongOrchestrationChoice::Cinematic,{CollaborationStyle::Soul,100,100,42}});
     SongMix longMix;longMix.enabled[1]=false;longMix.gain[2]=75;
     const auto longPlan=prepareSongInsertion(longSong,longMix,dest,0,{});
     if(!validCustomSong(longSong)||longSong.bars!=40)return fail("40-bar song generation");

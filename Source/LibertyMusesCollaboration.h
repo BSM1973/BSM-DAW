@@ -117,4 +117,33 @@ inline CollaborationResult collaborateCustomSong(const CustomSong& source,const 
     if(!coherentCollaboration(source,out.song,s))return {};
     out.available=true;return out;
 }
+// Separate A/B proposal settings. A zero-strength proposal leaves the
+// existing orchestration pipeline and the original score unchanged.
+struct SongCollaborationSlot{
+    CollaborationStyle style=CollaborationStyle::Balanced;
+    int rhythm=0,melody=0;
+    std::uint32_t seed=42;
+};
+struct SongCollaborationOptions{
+    SongOrchestrationChoice orchestration=SongOrchestrationChoice::Original;
+    SongCollaborationSlot collaboration;
+};
+inline bool validSongCollaborationOptions(const SongCollaborationOptions& o) noexcept{
+    return validSongOrchestrationChoice(o.orchestration)&&validCollaborationStyle(o.collaboration.style)&&
+        o.collaboration.rhythm>=0&&o.collaboration.rhythm<=100&&o.collaboration.melody>=0&&o.collaboration.melody<=100;
+}
+inline CustomSong applySongCollaboration(CustomSong source,int root,bool minor,const SongCollaborationOptions& o){
+    if(!validCustomSong(source)||root<0||root>11||!validSongCollaborationOptions(o))return {};
+    const auto& c=o.collaboration;
+    if(c.rhythm||c.melody){
+        auto result=collaborateCustomSong(source,{root,minor,c.style,c.rhythm,c.melody,c.seed});
+        if(!result.available)return {};
+        source=std::move(result.song);
+    }
+    return applySongOrchestration(std::move(source),o.orchestration);
+}
+inline const char* collaborationInstrumentName(InstrumentFamily family) noexcept{
+    constexpr const char* names[]={"Piano","Piano électrique","Lead analogique","Cordes","Pad","Basse électrique","Basse synthétique","Basse acoustique","Bois","Pluck"};
+    return unsigned(family)<10?names[unsigned(family)]:"?";
+}
 }
