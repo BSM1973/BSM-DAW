@@ -2,7 +2,7 @@ name: MUSES Hosted AU VST3 Qualification
 on:
   push:
     branches: ['qa/muses-audio-awareness-v0.2.59']
-    paths: ['Source/LibertyMusesHostedPrePostSmoke.h', 'Source/LibertyMusesAudioAwareness.h', 'Tests/MusesHostedFixture.cpp', 'CMakeLists.txt', '.github/workflows/muses-hosted-qa.yml']
+    paths: ['Source/LibertyMusesHostedPrePostSmoke.h', 'Source/LibertyMusesAudioAwareness.h', 'Tests/MusesHostedFixture.cpp', 'CMakeLists.txt', '.github/workflows/muses-hosted-qa.yml', 'scripts/muses-register-au-fixture.sh']
   workflow_dispatch:
 jobs:
   mac:
@@ -23,9 +23,7 @@ jobs:
         run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedVST3$'
       - name: Register dedicated AU fixture and test actual wrapper
         run: |
-          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
-          ditto "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component" "$HOME/Library/Audio/Plug-Ins/Components/Liberty Muses QA.component"
-          auval -v aufx Lmqa Lbsm
+          bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component"
           ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$'
   windows:
     runs-on: windows-2022
