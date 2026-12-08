@@ -63,10 +63,12 @@ void AudioEngine::runSpectralWorker()
                 if (index >= tracks.size()) continue;
                 auto& track = *tracks[index];
                 markers = std::atomic_load(&track.warpMarkerSnapshot);
+                // Avoid touching PCM shared ownership on inactive/non-spectral tracks.
+                if (!markers || !markers->enabled || markers->count != 2
+                    || (markers->mode != 0 && markers->mode != 2))
+                    continue;
                 source = std::atomic_load(&track.buffer);
-                if (!markers || !source || !markers->enabled || markers->count != 2
-                    || (markers->mode != 0 && markers->mode != 2)
-                    || source->getNumSamples() < LibertySpectralWarp::fftSize)
+                if (!source || source->getNumSamples() < LibertySpectralWarp::fftSize)
                     continue;
                 generation = track.spectralGeneration.load(std::memory_order_acquire);
                 if (generation == track.spectralReadyGeneration.load(std::memory_order_acquire))
