@@ -18,13 +18,31 @@ jobs:
           restore-keys: |
             liberty-ccache-arm64-${{ runner.os }}-
       - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: Build macOS native and hosted fixtures
+        id: mac_build
+        run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
       - name: VST3 actual wrapper and paced callback
         run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedVST3$'
       - name: Register dedicated AU fixture and test actual wrapper
+        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' }}
         run: |
-          bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component"
-          ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$'
+          mkdir -p hosted-report
+          set -o pipefail
+          bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component" 2>&1 | tee hosted-report/au-registration.log
+          ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON
+      - run: cmake --build build-win --config Release --parallel 2
+      - run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "^LibertyMusesHostedVST3$"
+ 2>&1 | tee hosted-report/au-short.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-hosted-au-report
+          path: hosted-report
   windows:
     runs-on: windows-2022
     timeout-minutes: 60
