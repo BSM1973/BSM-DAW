@@ -3,6 +3,10 @@
 #include "PluginHost.h"
 #include "LibertyMusesAudioAwareness.h"
 #include <cstdio>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <pthread/qos.h>
+#endif
 namespace liberty::muses {
 // Dedicated process. Explicitly built QA wrapper, never installed by Liberty.
 inline bool runHostedPrePostSmoke(const juce::StringArray& args){
@@ -97,6 +101,24 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     if(!tap.arm(0))return fail("arm");
     engine->setCpuProfiling(true,false);engine->resetCpuPerformanceWhileStopped();
     juce::AudioBuffer<float> block(2,paced?blockSize:rate*duration);
+    // Dedicated hosted QA process only: compare default scheduling against
+    // user-interactive QoS without changing the engine or deadline criteria.
+    const int interactiveQos=readInt("LIBERTY_MUSES_QA_INTERACTIVE_QOS",0);
+    if(interactiveQos<0||interactiveQos>1||(interactiveQos==1&&(!paced||duration!=3600)))return fail("QA QoS parameters");
+#if defined(__APPLE__)
+    qos_class_t originalQos=QOS_CLASS_UNSPECIFIED;
+    int originalPriority=0;
+    if(pthread_get_qos_class_np(pthread_self(),&originalQos,&originalPriority)!=0)return fail("QA QoS query");
+    if(interactiveQos&&pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0)!=0)return fail("QA QoS request");
+    qos_class_t actualQos=QOS_CLASS_UNSPECIFIED;int actualPriority=0;
+    if(pthread_get_qos_class_np(pthread_self(),&actualQos,&actualPriority)!=0)return fail("QA QoS verification");
+    if(interactiveQos&&actualQos!=QOS_CLASS_USER_INTERACTIVE)return fail("QA QoS not applied");
+    std::printf("MUSES QA SCHEDULING: requested=%d original=%u actual=%u relative=%d\n",interactiveQos,unsigned(originalQos),unsigned(actualQos),actualPriority);
+    // This command is a one-shot QA process; its requested QoS is never used
+    // by the installed DAW or a live hardware callback.
+#else
+    if(interactiveQos)return fail("QA QoS unsupported on this platform");
+#endif
     const auto started=std::chrono::steady_clock::now();
     std::uint64_t outerOverruns=0;
     const bool ok=engine->renderOfflineForTesting(block,double(rate),blockSize,false,[](AudioEngine& e,int,void* context){
