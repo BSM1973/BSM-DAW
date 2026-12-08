@@ -25,6 +25,24 @@ void processLibertyRecordingInput(AudioEngine*, const float* const*, int, int);
 #include <time.h>
 #endif
 
+namespace {
+// QA-only scoped stage trace. No allocation, locks or logging in the callback.
+// A null pointer leaves normal device callbacks uninstrumented.
+using MusesStageClock=std::chrono::steady_clock;
+struct MusesStageTrace {
+    std::array<double,8> seconds{};
+    MusesStageClock::time_point last{};
+};
+thread_local MusesStageTrace* musesStageTrace=nullptr;
+inline void musesStage(unsigned stage) noexcept {
+    if(auto* trace=musesStageTrace){
+        const auto now=MusesStageClock::now();
+        trace->seconds[stage]+=std::chrono::duration<double>(now-trace->last).count();
+        trace->last=now;
+    }
+}
+}
+
 AudioEngine::AudioEngine()
 {
     for(auto& word:groupMacroCCWords)word.store(0,std::memory_order_relaxed);
@@ -2285,7 +2303,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     const int totalFrames=pacedSeconds>0?(int)std::llround(renderSampleRate*pacedSeconds):destination.getNumSamples();
     const auto soakStart=std::chrono::steady_clock::now();double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
     // Fixed-capacity diagnostic records; no output or allocation on the paced path.
-    struct DeadlineSample {int frame=0; double wall=0.,cpu=-1.,budget=0.;};
+    struct DeadlineSample {int frame=0; double wall=0.,cpu=-1.,budget=0.; std::array<double,8> stages{};};
     std::array<DeadlineSample,64> deadlineSamples{};
     const auto threadCpuSeconds=[]() noexcept -> double {
 #if defined(__APPLE__)
@@ -2321,8 +2339,13 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         const auto started=usedParallel&&offlineAdaptive?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
         const auto before=transportSamples.load(std::memory_order_relaxed);
         const double cpuStart=pacedSeconds>0?threadCpuSeconds():-1.;
+        MusesStageTrace trace;
         const auto callbackStart=std::chrono::steady_clock::now();
+        trace.last=callbackStart;
+        if(pacedSeconds==3600)musesStageTrace=&trace;
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
+        musesStage(7);
+        musesStageTrace=nullptr;
         const auto callbackEnd=std::chrono::steady_clock::now();
         const double cpuEnd=pacedSeconds>0?threadCpuSeconds():-1.;
         expectedPosition=before+count;
@@ -2332,7 +2355,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             if(elapsed>count/renderSampleRate){
                 ++overruns;
                 // Distinguish wall-time stalls from on-thread CPU work; neither is waived.
-                if(overruns<=deadlineSamples.size())deadlineSamples[size_t(overruns-1)]={offset,elapsed,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.,count/renderSampleRate};
+                if(overruns<=deadlineSamples.size())deadlineSamples[size_t(overruns-1)]={offset,elapsed,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.,count/renderSampleRate,trace.seconds};
             }
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
@@ -2350,6 +2373,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     if(pacedSeconds>0)for(size_t i=0;i<deadlineSamples.size()&&i<overruns;++i){
         const auto& d=deadlineSamples[i];
         std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,thread_cpu_ms=%.6f,budget_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.cpu<0.?-1.:d.cpu*1000.,d.budget*1000.);
+        if(pacedSeconds==3600)std::fprintf(stderr,"muses_deadline_stages,frame=%d,setup_ms=%.6f,timeline_ms=%.6f,clips_ms=%.6f,channel_ms=%.6f,inserts_ms=%.6f,post_meter_ms=%.6f,instruments_ms=%.6f,master_ms=%.6f\n",d.frame,d.stages[0]*1000.,d.stages[1]*1000.,d.stages[2]*1000.,d.stages[3]*1000.,d.stages[4]*1000.,d.stages[5]*1000.,d.stages[6]*1000.,d.stages[7]*1000.);
     }
     if(pacedOverruns)*pacedOverruns=overruns;
     if(pacedSeconds>0)std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count(),callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
@@ -2425,8 +2449,6 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
     std::int64_t position,float* const* outputChannelData,int numOutputChannels,int numSamples,bool applyAudition)
 {
     if(rate<=0)return;
-    const auto mask=applyAudition?getGroupAudition():std::shared_ptr<const GroupAuditionMask>{};
-    const float auditionTarget=mask&&!mask->audioIds.count(track.clipId)?0.f:1.f;
     do {
         if (!track.loaded.load(std::memory_order_acquire) || track.clipMuted.load()) continue;
         const auto startSample = static_cast<std::int64_t>(std::llround(track.startSeconds.load() * rate));
@@ -2443,6 +2465,9 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
         const auto mixEnd = juce::jmin(blockEnd, clipEnd);
         const auto samplesToMix = static_cast<int>(juce::jmax<std::int64_t>(0, mixEnd - mixStart));
         if (samplesToMix <= 0) continue;
+        // Inactive regions do not need a shared audition snapshot.
+        const auto mask=applyAudition?getGroupAudition():std::shared_ptr<const GroupAuditionMask>{};
+        const float auditionTarget=mask&&!mask->audioIds.count(track.clipId)?0.f:1.f;
         // Only continuous playback needs a transition; seeks and new clips
         // start at the intended level. State is owned by this voice's renderer.
         if(applyAudition){
@@ -3242,6 +3267,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         return;
     }
 
+    musesStage(0);
     const auto position = transportSamples.load();
     const auto projectLength = getProjectLengthSamples();
     const bool hasBoundedAudioProject = projectLength > 0;
@@ -3264,6 +3290,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         parallelWorkerJobs+=static_cast<std::uint64_t>(offlinePool->run((int)tracks.size(),&AudioEngine::renderOfflineTrack,&batch,numSamples<=128?4:2));
         ++parallelBlocks;
     }
+    musesStage(1);
     for(int trackIndex=0;trackIndex<(int)tracks.size();++trackIndex){
         LibertyCpu::Scope trackCpu(measureTracks&&trackIndex<cpuProfileTrackCapacity?&cpuAudio[(size_t)trackIndex]:nullptr,cpuBudget);
         auto& track=*tracks[(size_t)trackIndex];
@@ -3287,6 +3314,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 juce::FloatVectorOperations::copy(outputChannelData[ch], preInsertBaseline.getReadPointer(ch), numSamples);
             }
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
+            musesStage(2);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
             const float input=juce::Decibels::decibelsToGain(track.inputGainDb.load());
             const float hp=track.highPassHz.load(), low=juce::Decibels::decibelsToGain(track.eqLowDb.load());
@@ -3319,11 +3347,13 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     for(int ch=0;ch<insertChannels;++ch)trackBus.setSample(ch,n,trackBus.getSample(ch,n)*gain);
                 }
             }
+            musesStage(3);
             for (int slot = 0; slot < LibertyPluginHost::effectSlotsPerTrack; ++slot)
             {
                 pluginHost.processAudioEffectSlot(trackIndex, slot, trackBus);
                 oneKnob.processInsertSlot(trackIndex, slot, trackBus);
             }
+            musesStage(4);
             prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Post channel processing and post-inserts; shared with the real
             // mixer output before the summing bus. No DSP parameter changes.
@@ -3352,6 +3382,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 mixAudioVoice(*voice,track.gain.load(),track.pan.load(),rate,position,outputChannelData,numOutputChannels,numSamples);
         }
         processTrackInsertChain();
+        musesStage(5);
     }
 
     const bool midiLaneMuted = midiTrackMuted.load(std::memory_order_relaxed);
@@ -3504,6 +3535,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         }
     }
 
+    musesStage(6);
     flushBuses();
     if(offlinePdcActive)++offlinePdcBlocks;
     if (metronomeEnabled.load(std::memory_order_relaxed) && rate > 0.0)
