@@ -2575,28 +2575,32 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             if (sourceRate <= 0.0) continue;
             const int lastSample = juce::jmax(0, audioBuffer->getNumSamples() - 1);
             const double sourceStep = sourceRate / rate * clipPitchRatio;
+            // Trim edits take effect at block boundaries; avoid two atomic loads per sample.
+            if(sourceChannels<1)continue;
+            const double trimStart=track.clipTrimStart.load()*audioBuffer->getNumSamples();
+            const double trimEnd=track.clipTrimEnd.load()*audioBuffer->getNumSamples();
+            const float* leftSource=audioBuffer->getReadPointer(0);
+            const float* rightSource=audioBuffer->getReadPointer(sourceChannels==1?0:1);
+            float* leftOut=numOutputChannels>0?outputChannelData[0]:nullptr;
+            float* rightOut=numOutputChannels>1?outputChannelData[1]:nullptr;
             for (int s = 0; s < samplesToMix; ++s)
             {
                 const double localSeconds=(double)(sourceOffset+s)/rate+offsetSeconds;
                 const auto automated=automatedGains(s);
                 const double forwardPosition = localSeconds*rate*sourceStep;
-                const double trimStart=track.clipTrimStart.load()*audioBuffer->getNumSamples();
-                const double trimEnd=track.clipTrimEnd.load()*audioBuffer->getNumSamples();
                 if(forwardPosition>=trimEnd-trimStart)continue;
                 const double sourcePosition = juce::jlimit(0.0, static_cast<double>(lastSample),
                     clipReversed ? trimEnd-1.0-forwardPosition : trimStart+forwardPosition);
                 const int i1 = static_cast<int>(std::floor(sourcePosition));
                 const int i2 = juce::jmin(lastSample, i1 + 1);
                 const float frac = static_cast<float>(sourcePosition - static_cast<double>(i1));
-                auto readLinear = [&](int channel)
+                const auto readLinear = [&](const float* data)
                 {
-                    const float* data = audioBuffer->getReadPointer(juce::jlimit(0, sourceChannels - 1, channel));
                     return data[i1] + (data[i2] - data[i1]) * frac;
                 };
-                if (numOutputChannels > 0 && outputChannelData[0] != nullptr && sourceChannels > 0)
-                    outputChannelData[0][outputOffset + s] += readLinear(0) * automated.first * envelopeAt(localSeconds);
-                if (numOutputChannels > 1 && outputChannelData[1] != nullptr && sourceChannels > 0)
-                    outputChannelData[1][outputOffset + s] += readLinear(sourceChannels == 1 ? 0 : 1) * automated.second * envelopeAt(localSeconds);
+                const float envelope=envelopeAt(localSeconds);
+                if(leftOut)leftOut[outputOffset+s]+=readLinear(leftSource)*automated.first*envelope;
+                if(rightOut)rightOut[outputOffset+s]+=readLinear(rightSource)*automated.second*envelope;
             }
 
             continue;
@@ -3317,14 +3321,16 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             musesStage(2);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
             const float input=juce::Decibels::decibelsToGain(track.inputGainDb.load());
-            const float hp=track.highPassHz.load(), low=juce::Decibels::decibelsToGain(track.eqLowDb.load());
-            const float mid=juce::Decibels::decibelsToGain(track.eqMidDb.load()), high=juce::Decibels::decibelsToGain(track.eqHighDb.load());
             const bool eqOn=track.eqEnabled.load(), gateOn=track.gateEnabled.load(), compOn=track.compressorEnabled.load();
+            const float hp=track.highPassHz.load();
+            const float low=eqOn?juce::Decibels::decibelsToGain(track.eqLowDb.load()):1.f;
+            const float mid=eqOn?juce::Decibels::decibelsToGain(track.eqMidDb.load()):1.f;
+            const float high=eqOn?juce::Decibels::decibelsToGain(track.eqHighDb.load()):1.f;
             const float threshold=track.compressorThresholdDb.load(), ratio=track.compressorRatio.load();
             const float gateThreshold=track.gateThresholdDb.load();
             const float hpAlpha=hp>0.f?std::exp(-6.2831853f*hp/(float)rate):0.f;
-            const float lowAlpha=std::exp(-6.2831853f*250.f/(float)rate);
-            const float highAlpha=std::exp(-6.2831853f*4000.f/(float)rate);
+            const float lowAlpha=eqOn?std::exp(-6.2831853f*250.f/(float)rate):0.f;
+            const float highAlpha=eqOn?std::exp(-6.2831853f*4000.f/(float)rate):0.f;
             const float release=std::exp(-1.f/(.080f*(float)rate));
             for(int n=0;n<numSamples;++n){
                 float peak=0.f;
