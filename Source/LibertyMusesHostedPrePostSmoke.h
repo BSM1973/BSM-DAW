@@ -77,8 +77,13 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
         if(t.take(*r.pair)){
             ++r.captures;
             const auto& p=*r.pair;
-            for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<prePostFrames-256;++i)
-                if(std::abs(p.pre[ch][i]*.5f-p.post[ch][i+256])>1.e-5f)r.valid=false;
+            double energy=0.;
+            for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<prePostFrames-256;++i){
+                const float a=p.pre[ch][i],b=p.post[ch][i+256];
+                if(!std::isfinite(a)||!std::isfinite(b)||std::abs(a*.5f-b)>1.e-5f)r.valid=false;
+                energy+=double(a)*a;
+            }
+            if(energy<1.)r.valid=false;
             if(!t.arm(0))r.valid=false;
         }
     },&repeated,30);
