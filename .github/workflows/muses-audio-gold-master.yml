@@ -18,7 +18,9 @@ jobs:
           restore-keys: |
             liberty-ccache-arm64-${{ runner.os }}-
       - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: Build macOS native and hosted fixtures
+        id: mac_build
+        run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
       - name: Short native and VST3 gates
         run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$'
       - name: VST3 matrix (20 tests)
@@ -29,9 +31,71 @@ jobs:
             done
           done
       - name: Register and qualify AU fixture
+        id: au_gate
+        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' }}
         run: |
-          bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component"
-          ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$'
+          mkdir -p gold-report
+          set -o pipefail
+          bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component" 2>&1 | tee gold-report/au-registration.log
+          ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU      - name: AU matrix (20 tests)
+        id: au_matrix
+        if: ${{ !cancelled() && steps.au_gate.outcome == 'success' }}
+        run: |
+          for rate in 44100 48000 96000 192000; do
+            for block in 32 64 128 256 512; do
+              LIBERTY_MUSES_QA_RATE=$rate LIBERTY_MUSES_QA_BLOCK=$block LIBERTY_MUSES_QA_SECONDS=2 LIBERTY_MUSES_QA_PACED=0 ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$'
+            done
+          done
+      - name: AU 60-minute paced PRE/POST soak
+        if: ${{ !cancelled() && steps.au_matrix.outcome == 'success' }}
+        run: |
+          mkdir -p gold-report
+          set -o pipefail
+          LIBERTY_MUSES_QA_RATE=48000 LIBERTY_MUSES_QA_BLOCK=256 LIBERTY_MUSES_QA_SECONDS=3600 LIBERTY_MUSES_QA_PACED=1 ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$' 2>&1 | tee gold-report/au-soak.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-gold-report
+          path: gold-report
+  windows:
+    name: Windows x64 - VST3 matrix + 60 min
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON
+      - run: cmake --build build-win --config Release --parallel 2
+      - name: Short native and hosted gates
+        run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$"
+      - name: Hosted matrix
+        shell: pwsh
+        run: |
+          $env:LIBERTY_MUSES_QA_SECONDS="2"
+          $env:LIBERTY_MUSES_QA_PACED="0"
+          foreach ($rate in 44100,48000,96000,192000) {
+            foreach ($block in 32,64,128,256,512) {
+              $env:LIBERTY_MUSES_QA_RATE="$rate"
+              $env:LIBERTY_MUSES_QA_BLOCK="$block"
+              ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "^LibertyMusesHostedVST3$"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - name: VST3 60-minute paced PRE/POST soak
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force gold-report | Out-Null
+          $env:LIBERTY_MUSES_QA_RATE="48000"
+          $env:LIBERTY_MUSES_QA_BLOCK="256"
+          $env:LIBERTY_MUSES_QA_SECONDS="3600"
+          $env:LIBERTY_MUSES_QA_PACED="1"
+          ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "^LibertyMusesHostedVST3$" 2>&1 | Tee-Object gold-report/vst3-soak.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-gold-report
+          path: gold-report
+ 2>&1 | tee gold-report/au-short.log
       - name: AU matrix (20 tests)
         run: |
           for rate in 44100 48000 96000 192000; do
