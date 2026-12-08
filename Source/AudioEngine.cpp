@@ -2308,7 +2308,12 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         expectedPosition=before+count;
         if(pacedSeconds>0){
             const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-callbackStart).count();
-            callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);if(elapsed>count/renderSampleRate)++overruns;
+            callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
+            if(elapsed>count/renderSampleRate){
+                ++overruns;
+                // Bounded diagnostics outside the measured audio callback.
+                if(overruns<=16)std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,budget_ms=%.6f\n",offset,offset/renderSampleRate,elapsed*1000.,count/renderSampleRate*1000.);
+            }
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
             if(!dynamicOk)break;
@@ -3278,11 +3283,15 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     trackBus.setSample(ch,n,v);peak=juce::jmax(peak,std::abs(v));
                 }
                 track.channelDynamicsEnvelope=juce::jmax(peak,track.channelDynamicsEnvelope*release);
-                const float levelDb=juce::Decibels::gainToDecibels(juce::jmax(1.e-9f,track.channelDynamicsEnvelope));
-                float gain=1.f;
-                if(gateOn&&levelDb<gateThreshold)gain=0.f;
-                if(compOn&&levelDb>threshold)gain*=juce::Decibels::decibelsToGain((threshold+(levelDb-threshold)/ratio)-levelDb);
-                for(int ch=0;ch<insertChannels;++ch)trackBus.setSample(ch,n,trackBus.getSample(ch,n)*gain);
+                // Preserve envelope history while avoiding logarithms and unity writes
+                // when both dynamics processors are disabled.
+                if(gateOn||compOn){
+                    const float levelDb=juce::Decibels::gainToDecibels(juce::jmax(1.e-9f,track.channelDynamicsEnvelope));
+                    float gain=1.f;
+                    if(gateOn&&levelDb<gateThreshold)gain=0.f;
+                    if(compOn&&levelDb>threshold)gain*=juce::Decibels::decibelsToGain((threshold+(levelDb-threshold)/ratio)-levelDb);
+                    for(int ch=0;ch<insertChannels;++ch)trackBus.setSample(ch,n,trackBus.getSample(ch,n)*gain);
+                }
             }
             for (int slot = 0; slot < LibertyPluginHost::effectSlotsPerTrack; ++slot)
             {

@@ -118,10 +118,11 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     tap.cancel();const auto meter=engine->getCpuPerformance();
     const auto minimum=std::max(1,int((double(rate)*duration/prePostFrames)*.90)-1);
     if(!ok||!repeated.valid||repeated.captures<minimum||meter.blocks==0||(paced&&elapsed<double(duration)-.1))return fail("hosted endurance/parity");
-    if(duration==3600&&meter.overruns!=0)return fail("60-minute callback deadline exceeded");
+    // Emit the full measurements before the strict deadline gate, even on failure.
     const auto aligned=analyzePrePostSnapshot(*repeated.pair,4096,256);
     if(!aligned.available||std::abs(aligned.rmsDeltaDb+6.0205999)>.01||std::abs(aligned.matchedPeakDeltaDb)>.01)return fail("hosted analytical alignment");
     std::printf("MUSES HOSTED PRE/POST: format=%s rate=%d block=%d captures=%d seconds=%d paced=%d elapsed=%.3f latency=256 delta=%.4f budget_avg=%.4f budget_peak=%.4f deadlines=%llu source_pcm_bytes=%zu tap_bytes=%zu\n",wanted.toRawUTF8(),rate,blockSize,repeated.captures,duration,paced,elapsed,aligned.rmsDeltaDb,meter.averagePercent(),meter.peakPercent(),(unsigned long long)meter.overruns,sourceBytes,sizeof(PrePostTap));
+    if(duration==3600&&meter.overruns!=0)return fail("60-minute callback deadline exceeded");
     // Deadline misses are reported, not silently equated with hardware xruns.
     return true;
 }
