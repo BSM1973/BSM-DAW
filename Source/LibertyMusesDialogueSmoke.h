@@ -482,7 +482,7 @@ inline bool runDialogueSmoke(){
             bool stereo=false;
             for(int ch=0;ch<2;++ch){
                 if(mix->getSample(ch,0)!=0.f||mix->getSample(ch,mix->getNumSamples()-1)!=0.f)return fail("ensemble edge");
-                const float peak=mix->getMagnitude(ch,mix->getNumSamples());
+                const float peak=mix->getMagnitude(ch,0,mix->getNumSamples());
                 if(!std::isfinite(peak)||peak<=0.f||peak>.70001f)return fail("ensemble peak");
                 for(int n=0;n<mix->getNumSamples();n+=97){
                     if(!std::isfinite(mix->getSample(ch,n)))return fail("ensemble finite PCM");

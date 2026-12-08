@@ -43,7 +43,7 @@ inline std::unique_ptr<juce::AudioBuffer<float>> renderPhraseEnsemble(const std:
             }
         }
     }
-    const float peak=std::max(out->getMagnitude(0,frames),out->getMagnitude(1,frames));
+    const float peak=std::max(out->getMagnitude(0,0,frames),out->getMagnitude(1,0,frames));
     if(cancel.load()||!std::isfinite(peak)||peak<=0.f)return {};
     if(peak>.7f)out->applyGain(.7f/peak);
     return out;

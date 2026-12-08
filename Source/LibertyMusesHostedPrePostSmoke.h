@@ -98,6 +98,7 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     engine->setCpuProfiling(true,false);engine->resetCpuPerformanceWhileStopped();
     juce::AudioBuffer<float> block(2,paced?blockSize:rate*duration);
     const auto started=std::chrono::steady_clock::now();
+    std::uint64_t outerOverruns=0;
     const bool ok=engine->renderOfflineForTesting(block,double(rate),blockSize,false,[](AudioEngine& e,int,void* context){
         auto& r=*static_cast<Repeated*>(context);auto& t=e.musesPrePostTap();
         if(t.take(*r.pair)){
@@ -113,7 +114,7 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
             if(r.captures%1000==0)std::printf("MUSES HOSTED SOAK: captures=%d valid=%d\n",r.captures,int(r.valid));
             if(!t.arm(0))r.valid=false;
         }
-    },&repeated,paced?duration:0);
+    },&repeated,paced?duration:0,&outerOverruns);
     const auto elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
     tap.cancel();const auto meter=engine->getCpuPerformance();
     const auto minimum=std::max(1,int((double(rate)*duration/prePostFrames)*.90)-1);
@@ -122,7 +123,8 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     const auto aligned=analyzePrePostSnapshot(*repeated.pair,4096,256);
     if(!aligned.available||std::abs(aligned.rmsDeltaDb+6.0205999)>.01||std::abs(aligned.matchedPeakDeltaDb)>.01)return fail("hosted analytical alignment");
     std::printf("MUSES HOSTED PRE/POST: format=%s rate=%d block=%d captures=%d seconds=%d paced=%d elapsed=%.3f latency=256 delta=%.4f budget_avg=%.4f budget_peak=%.4f deadlines=%llu source_pcm_bytes=%zu tap_bytes=%zu\n",wanted.toRawUTF8(),rate,blockSize,repeated.captures,duration,paced,elapsed,aligned.rmsDeltaDb,meter.averagePercent(),meter.peakPercent(),(unsigned long long)meter.overruns,sourceBytes,sizeof(PrePostTap));
-    if(duration==3600&&meter.overruns!=0)return fail("60-minute callback deadline exceeded");
+    std::printf("MUSES HOSTED DEADLINE COUNTS: inner=%llu outer=%llu\n",(unsigned long long)meter.overruns,(unsigned long long)outerOverruns);
+    if(duration==3600&&(meter.overruns!=0||outerOverruns!=0))return fail("60-minute callback deadline exceeded");
     // Deadline misses are reported, not silently equated with hardware xruns.
     return true;
 }

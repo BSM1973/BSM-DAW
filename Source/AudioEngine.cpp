@@ -67,10 +67,12 @@ void AudioEngine::runSpectralWorker()
                 if (index >= tracks.size()) continue;
                 auto& track = *tracks[index];
                 markers = std::atomic_load(&track.warpMarkerSnapshot);
+                // Avoid touching PCM shared ownership on inactive/non-spectral tracks.
+                if (!markers || !markers->enabled || markers->count != 2
+                    || (markers->mode != 0 && markers->mode != 2))
+                    continue;
                 source = std::atomic_load(&track.buffer);
-                if (!markers || !source || !markers->enabled || markers->count != 2
-                    || (markers->mode != 0 && markers->mode != 2)
-                    || source->getNumSamples() < LibertySpectralWarp::fftSize)
+                if (!source || source->getNumSamples() < LibertySpectralWarp::fftSize)
                     continue;
                 generation = track.spectralGeneration.load(std::memory_order_acquire);
                 if (generation == track.spectralReadyGeneration.load(std::memory_order_acquire))
@@ -2225,8 +2227,9 @@ void AudioEngine::renderOfflineTrack(void* ctx,int index) noexcept
 
 bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
                                           double renderSampleRate, int blockSamples,
-                                          bool allowSpectralCache,void (*beforeBlock)(AudioEngine&,int,void*),void* hookContext,int pacedSeconds)
+                                          bool allowSpectralCache,void (*beforeBlock)(AudioEngine&,int,void*),void* hookContext,int pacedSeconds,std::uint64_t* pacedOverruns)
 {
+    if(pacedOverruns)*pacedOverruns=0;
     // Dedicated headless test instances only: do not call concurrently with
     // the hardware callback or while the audio device is running.
     if (initialised.load(std::memory_order_acquire) || renderSampleRate <= 0.0
@@ -2348,6 +2351,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         const auto& d=deadlineSamples[i];
         std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,thread_cpu_ms=%.6f,budget_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.cpu<0.?-1.:d.cpu*1000.,d.budget*1000.);
     }
+    if(pacedOverruns)*pacedOverruns=overruns;
     if(pacedSeconds>0)std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count(),callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
     playing.store(false, std::memory_order_relaxed);
     offlineParallelActive=false;offlinePdcActive=false;
