@@ -5,18 +5,28 @@ on:
   workflow_dispatch:
 jobs:
   mac:
-    name: macOS ARM64 - AU and VST3 matrix + AU 60 min
-    runs-on: macos-26
+    name: macOS ARM64 ${{ matrix.runner }} - AU and VST3 matrix + AU 60 min
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+      - name: Record runner and architecture
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n hw.ncpu
+          test "$(uname -m)" = arm64
       - run: brew install ninja ccache
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: liberty-ccache-arm64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          key: liberty-ccache-arm64-${{ matrix.runner }}-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: |
-            liberty-ccache-arm64-${{ runner.os }}-
+            liberty-ccache-arm64-${{ matrix.runner }}-
       - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build macOS native and hosted fixtures
         id: mac_build
@@ -56,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-gold-report
+          name: macos-gold-report-${{ matrix.runner }}
           path: gold-report
   windows:
     name: Windows x64 - VST3 matrix + 60 min

@@ -20,6 +20,10 @@ void processLibertyRecordingInput(AudioEngine*, const float* const*, int, int);
 #include <limits>
 #include <chrono>
 #include <cstdio>
+#include <array>
+#if defined(__APPLE__)
+#include <time.h>
+#endif
 
 AudioEngine::AudioEngine()
 {
@@ -2277,6 +2281,16 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     bool dynamicOk=true;
     const int totalFrames=pacedSeconds>0?(int)std::llround(renderSampleRate*pacedSeconds):destination.getNumSamples();
     const auto soakStart=std::chrono::steady_clock::now();double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
+    // Fixed-capacity diagnostic records; no output or allocation on the paced path.
+    struct DeadlineSample {int frame=0; double wall=0.,cpu=-1.,budget=0.;};
+    std::array<DeadlineSample,64> deadlineSamples{};
+    const auto threadCpuSeconds=[]() noexcept -> double {
+#if defined(__APPLE__)
+        timespec ts{};
+        if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0)return double(ts.tv_sec)+double(ts.tv_nsec)*1.e-9;
+#endif
+        return -1.;
+    };
     for (int offset = 0; offset < totalFrames; offset += blockSamples)
     {
         if(beforeBlock)beforeBlock(*this,offset,hookContext);
@@ -2303,16 +2317,19 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(offlineAdaptive&&requestedOfflineWorkers&&!usedParallel)++adaptiveSerialBlocks;
         const auto started=usedParallel&&offlineAdaptive?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
         const auto before=transportSamples.load(std::memory_order_relaxed);
+        const double cpuStart=pacedSeconds>0?threadCpuSeconds():-1.;
         const auto callbackStart=std::chrono::steady_clock::now();
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
+        const auto callbackEnd=std::chrono::steady_clock::now();
+        const double cpuEnd=pacedSeconds>0?threadCpuSeconds():-1.;
         expectedPosition=before+count;
         if(pacedSeconds>0){
-            const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-callbackStart).count();
+            const double elapsed=std::chrono::duration<double>(callbackEnd-callbackStart).count();
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
             if(elapsed>count/renderSampleRate){
                 ++overruns;
-                // Bounded diagnostics outside the measured audio callback.
-                if(overruns<=16)std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,budget_ms=%.6f\n",offset,offset/renderSampleRate,elapsed*1000.,count/renderSampleRate*1000.);
+                // Distinguish wall-time stalls from on-thread CPU work; neither is waived.
+                if(overruns<=deadlineSamples.size())deadlineSamples[size_t(overruns-1)]={offset,elapsed,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.,count/renderSampleRate};
             }
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
@@ -2326,6 +2343,10 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(LibertyCpu::Clock::now()-started).count();
             offlineCooldown.observe(static_cast<std::uint64_t>(elapsed),LibertyCpu::budgetFor(renderSampleRate,count));
         }
+    }
+    if(pacedSeconds>0)for(size_t i=0;i<deadlineSamples.size()&&i<overruns;++i){
+        const auto& d=deadlineSamples[i];
+        std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,thread_cpu_ms=%.6f,budget_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.cpu<0.?-1.:d.cpu*1000.,d.budget*1000.);
     }
     if(pacedSeconds>0)std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count(),callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
     playing.store(false, std::memory_order_relaxed);
