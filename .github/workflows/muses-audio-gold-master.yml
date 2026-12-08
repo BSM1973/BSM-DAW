@@ -68,6 +68,48 @@ jobs:
         with:
           name: macos-gold-report-${{ matrix.runner }}
           path: gold-report
+  mac_vst3_control:
+    name: macOS 26 ARM64 - VST3 comparison 60 min
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner and architecture
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n hw.ncpu
+          test "$(uname -m)" = arm64
+      - run: brew install ninja ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: liberty-ccache-arm64-macos-26-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            liberty-ccache-arm64-macos-26-
+      - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build macOS native and hosted fixtures
+        id: mac_build
+        run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: Short native and VST3 gates
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$'
+      - name: VST3 matrix (20 tests)
+        run: |
+          for rate in 44100 48000 96000 192000; do
+            for block in 32 64 128 256 512; do
+              LIBERTY_MUSES_QA_RATE=$rate LIBERTY_MUSES_QA_BLOCK=$block LIBERTY_MUSES_QA_SECONDS=2 LIBERTY_MUSES_QA_PACED=0 ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedVST3$'
+            done
+          done
+      - name: VST3 60-minute paced PRE/POST soak
+        run: |
+          mkdir -p gold-report
+          set -o pipefail
+          LIBERTY_MUSES_QA_RATE=48000 LIBERTY_MUSES_QA_BLOCK=256 LIBERTY_MUSES_QA_SECONDS=3600 LIBERTY_MUSES_QA_PACED=1 ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedVST3$' 2>&1 | tee gold-report/vst3-soak.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos26-vst3-control-report
+          path: gold-report
   windows:
     name: Windows x64 - VST3 matrix + 60 min
     runs-on: windows-2022
