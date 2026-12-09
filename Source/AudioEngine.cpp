@@ -2583,6 +2583,19 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             const float* rightSource=audioBuffer->getReadPointer(sourceChannels==1?0:1);
             float* leftOut=numOutputChannels>0?outputChannelData[0]:nullptr;
             float* rightOut=numOutputChannels>1?outputChannelData[1]:nullptr;
+            // Exact-rate, untrimmed, forward PCM with static gain and no fades.
+            // Keep the interpolated path for every other case (including automation).
+            if(!warpActive&&sourceRate==rate&&clipPitchRatio==1.0&&offsetSeconds==0.0
+                &&!clipReversed&&trimStart==0.0&&trimEnd==audioBuffer->getNumSamples()
+                &&!gainCurve&&!panCurve&&!smooth&&!auditionRamp&&fi<=0.0&&fo<=0.0
+                &&crossInEnd<=crossInStart&&crossOutEnd<=crossOutStart
+                &&sourceOffset>=0&&sourceOffset<=audioBuffer->getNumSamples()
+                &&samplesToMix<=audioBuffer->getNumSamples()-sourceOffset){
+                const auto first=static_cast<int>(sourceOffset);
+                if(leftOut)juce::FloatVectorOperations::addWithMultiply(leftOut+outputOffset,leftSource+first,leftGain,samplesToMix);
+                if(rightOut)juce::FloatVectorOperations::addWithMultiply(rightOut+outputOffset,rightSource+first,rightGain,samplesToMix);
+                continue;
+            }
             for (int s = 0; s < samplesToMix; ++s)
             {
                 const double localSeconds=(double)(sourceOffset+s)/rate+offsetSeconds;
@@ -3332,7 +3345,16 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             const float lowAlpha=eqOn?std::exp(-6.2831853f*250.f/(float)rate):0.f;
             const float highAlpha=eqOn?std::exp(-6.2831853f*4000.f/(float)rate):0.f;
             const float release=std::exp(-1.f/(.080f*(float)rate));
-            for(int n=0;n<numSamples;++n){
+            // Neutral strip: preserve the per-sample dynamics history so enabling
+            // gate/compressor later behaves identically; do not rewrite unity PCM.
+            if(input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn){
+                const float* l=trackBus.getReadPointer(0);
+                const float* r=insertChannels>1?trackBus.getReadPointer(1):nullptr;
+                for(int n=0;n<numSamples;++n){
+                    const float peak=r?juce::jmax(std::abs(l[n]),std::abs(r[n])):std::abs(l[n]);
+                    track.channelDynamicsEnvelope=juce::jmax(peak,track.channelDynamicsEnvelope*release);
+                }
+            }else for(int n=0;n<numSamples;++n){
                 float peak=0.f;
                 for(int ch=0;ch<insertChannels;++ch){
                     float v=trackBus.getSample(ch,n)*input;
