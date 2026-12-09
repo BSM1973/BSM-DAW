@@ -2,7 +2,7 @@ name: MUSES Realtime Crisis - Stage and CPU Diagnosis
 on:
   push:
     branches: ['qa/muses-realtime-crisis-trace-v0.2.59']
-    paths: ['.github/workflows/muses-realtime-crisis-trace.yml']
+    paths: ['.github/workflows/muses-realtime-crisis-trace.yml', 'Source/AudioEngine.cpp']
   workflow_dispatch:
 permissions:
   contents: read
