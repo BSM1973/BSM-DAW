@@ -1,0 +1,59 @@
+name: MUSES Realtime Crisis - Stage and CPU Diagnosis
+on:
+  push:
+    branches: ['qa/muses-realtime-crisis-trace-v0.2.59']
+    paths: ['.github/workflows/muses-realtime-crisis-trace.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trace:
+    name: ${{ matrix.runner }} / ${{ matrix.format }} / 5 min strict
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+        format: [AU, VST3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          test "$(uname -m)" = arm64
+          mkdir -p trace-report
+          git rev-parse HEAD | tee trace-report/source-sha.txt
+          sw_vers
+      - run: brew install ninja ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: liberty-ccache-arm64-${{ matrix.runner }}-trace-${{ github.sha }}
+          restore-keys: |
+            liberty-ccache-arm64-${{ matrix.runner }}-
+      - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: Native regression gates
+        run: ctest --test-dir build-fast --output-on-failure --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^AudioClipPlaybackSmoke$|^LibertyDelayCompensationSmoke$|^LibertyRealtimePlanSmoke$'
+      - name: Register AU
+        if: matrix.format == 'AU'
+        run: bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component"
+      - name: Five-minute strict traced comparison
+        env:
+          FORMAT: ${{ matrix.format }}
+          LIBERTY_MUSES_QA_RATE: '48000'
+          LIBERTY_MUSES_QA_BLOCK: '256'
+          LIBERTY_MUSES_QA_SECONDS: '300'
+          LIBERTY_MUSES_QA_PACED: '1'
+        run: |
+          set -o pipefail
+          ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R "^LibertyMusesHosted${FORMAT}$" 2>&1 | tee trace-report/soak.log
+          grep -q 'muses_deadline_classification,cpu=' trace-report/soak.log
+          grep -q 'MUSES HOSTED DEADLINE COUNTS: inner=0 outer=0' trace-report/soak.log
+          grep -q 'MUSES HOSTED LOCK MISSES: 0$' trace-report/soak.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trace-${{ matrix.runner }}-${{ matrix.format }}
+          path: trace-report
