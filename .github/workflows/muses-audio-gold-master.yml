@@ -32,7 +32,7 @@ jobs:
         id: mac_build
         run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
       - name: Short native and VST3 gates
-        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$'
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$|^AudioClipPlaybackSmoke$|^LibertyDelayCompensationSmoke$|^LibertyRealtimePlanSmoke$'
       - name: VST3 matrix (20 tests)
         run: |
           for rate in 44100 48000 96000 192000; do
@@ -92,7 +92,7 @@ jobs:
         id: mac_build
         run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
       - name: Short native and VST3 gates
-        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$'
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$|^AudioClipPlaybackSmoke$|^LibertyDelayCompensationSmoke$|^LibertyRealtimePlanSmoke$'
       - name: VST3 matrix (20 tests)
         run: |
           for rate in 44100 48000 96000 192000; do
@@ -134,7 +134,7 @@ jobs:
         id: mac_build
         run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
       - name: Short native and VST3 gates
-        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$'
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$|^AudioClipPlaybackSmoke$|^LibertyDelayCompensationSmoke$|^LibertyRealtimePlanSmoke$'
       - name: VST3 matrix (20 tests)
         run: |
           for rate in 44100 48000 96000 192000; do
@@ -161,7 +161,7 @@ jobs:
       - run: cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON
       - run: cmake --build build-win --config Release --parallel 2
       - name: Short native and hosted gates
-        run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$"
+        run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^LibertyMusesHostedVST3$|^AudioClipPlaybackSmoke$|^LibertyDelayCompensationSmoke$|^LibertyRealtimePlanSmoke$"
       - name: Hosted matrix
         shell: pwsh
         run: |

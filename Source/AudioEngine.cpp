@@ -3313,23 +3313,18 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         auto& track=*tracks[(size_t)trackIndex];
         if(track.muted.load() || (anyPlaybackSolo&&!track.solo.load()))continue;
         const int insertChannels = juce::jlimit(1, 2, numOutputChannels);
-        // Tracks are processed serially; reuse scratch storage across tracks and blocks.
-        auto& preInsertBaseline=callbackScratch.baseline;
-        preInsertBaseline.setSize(insertChannels, numSamples, false, false, true);
-        for (int ch = 0; ch < insertChannels; ++ch)
-            if (outputChannelData[ch] != nullptr) preInsertBaseline.copyFrom(ch, 0, outputChannelData[ch], numSamples);
-            else preInsertBaseline.clear(ch, 0, numSamples);
+        // Render each lane directly to its preallocated isolated scratch bus.
+        // Avoid mixing into the master and subtracting the previous sum, which
+        // costs three extra passes and can lose quiet signals to cancellation.
+        auto& trackBus=callbackScratch.track;
+        trackBus.setSize(insertChannels, numSamples, false, false, true);
+        trackBus.clear();
+        float* laneChannels[2]={nullptr,nullptr};
+        for(int ch=0;ch<insertChannels;++ch)
+            if(ch<numOutputChannels&&outputChannelData[ch])
+                laneChannels[ch]=trackBus.getWritePointer(ch);
         auto processTrackInsertChain = [&]()
         {
-            auto& trackBus=callbackScratch.track;
-            trackBus.setSize(insertChannels, numSamples, false, false, true);
-            for (int ch = 0; ch < insertChannels; ++ch)
-            {
-                if (outputChannelData[ch] == nullptr) { trackBus.clear(ch, 0, numSamples); continue; }
-                trackBus.copyFrom(ch, 0, outputChannelData[ch], numSamples);
-                trackBus.addFrom(ch, 0, preInsertBaseline, ch, 0, numSamples, -1.0f);
-                juce::FloatVectorOperations::copy(outputChannelData[ch], preInsertBaseline.getReadPointer(ch), numSamples);
-            }
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             musesStage(2);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
@@ -3400,14 +3395,15 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         {
             const auto& rendered=offlineTrackBuffers[(size_t)trackIndex];
             for(int ch=0;ch<insertChannels;++ch)
-                if(outputChannelData[ch])juce::FloatVectorOperations::add(outputChannelData[ch],rendered.getReadPointer(ch),numSamples);
+                if(laneChannels[ch])juce::FloatVectorOperations::copy(laneChannels[ch],rendered.getReadPointer(ch),numSamples);
         }
         else
         {
-        mixAudioVoice(track,track.gain.load(),track.pan.load(),rate,position,outputChannelData,numOutputChannels,numSamples);
-        if(const auto voices=std::atomic_load(&track.regionVoices))
-            for(const auto& voice:*voices)
-                mixAudioVoice(*voice,track.gain.load(),track.pan.load(),rate,position,outputChannelData,numOutputChannels,numSamples);
+            const auto laneGain=track.gain.load(),lanePan=track.pan.load();
+            mixAudioVoice(track,laneGain,lanePan,rate,position,laneChannels,insertChannels,numSamples);
+            if(const auto voices=std::atomic_load(&track.regionVoices))
+                for(const auto& voice:*voices)
+                    mixAudioVoice(*voice,laneGain,lanePan,rate,position,laneChannels,insertChannels,numSamples);
         }
         processTrackInsertChain();
         musesStage(5);
