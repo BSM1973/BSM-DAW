@@ -120,6 +120,7 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     if(interactiveQos)return fail("QA QoS unsupported on this platform");
 #endif
     const auto started=std::chrono::steady_clock::now();
+    const auto hostMissesBefore=host.getRealtimeLockMisses();
     std::uint64_t outerOverruns=0;
     const bool ok=engine->renderOfflineForTesting(block,double(rate),blockSize,false,[](AudioEngine& e,int,void* context){
         auto& r=*static_cast<Repeated*>(context);auto& t=e.musesPrePostTap();
@@ -146,7 +147,10 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     if(!aligned.available||std::abs(aligned.rmsDeltaDb+6.0205999)>.01||std::abs(aligned.matchedPeakDeltaDb)>.01)return fail("hosted analytical alignment");
     std::printf("MUSES HOSTED PRE/POST: format=%s rate=%d block=%d captures=%d seconds=%d paced=%d elapsed=%.3f latency=256 delta=%.4f budget_avg=%.4f budget_peak=%.4f deadlines=%llu source_pcm_bytes=%zu tap_bytes=%zu\n",wanted.toRawUTF8(),rate,blockSize,repeated.captures,duration,paced,elapsed,aligned.rmsDeltaDb,meter.averagePercent(),meter.peakPercent(),(unsigned long long)meter.overruns,sourceBytes,sizeof(PrePostTap));
     std::printf("MUSES HOSTED DEADLINE COUNTS: inner=%llu outer=%llu\n",(unsigned long long)meter.overruns,(unsigned long long)outerOverruns);
+    const auto hostMisses=host.getRealtimeLockMisses()-hostMissesBefore;
+    std::printf("MUSES HOSTED LOCK MISSES: %llu\n",(unsigned long long)hostMisses);
     if(duration==3600&&(meter.overruns!=0||outerOverruns!=0))return fail("60-minute callback deadline exceeded");
+    if(duration==3600&&hostMisses!=0)return fail("60-minute hosted lock miss");
     // Deadline misses are reported, not silently equated with hardware xruns.
     return true;
 }

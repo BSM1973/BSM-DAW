@@ -144,6 +144,8 @@ private:
         juce::PluginDescription description;
         juce::AudioBuffer<float> baseline;
         juce::AudioBuffer<float> work;
+        // Reusable, slot-local MIDI scratch for audio effects. Guarded by host lock.
+        juce::MidiBuffer effectMidi;
         std::unique_ptr<juce::DocumentWindow> editorWindow;
     };
 

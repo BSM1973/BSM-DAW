@@ -437,6 +437,8 @@ juce::Array<juce::PluginDescription> LibertyPluginHost::getPluginDescriptions() 
 void LibertyPluginHost::prepareSlot(Slot& slot)
 {
     if (!slot.processor) return;
+    slot.effectMidi.ensureSize(4096);
+    slot.effectMidi.clear();
     slot.processor->setRateAndBufferSizeDetails(currentSampleRate, currentBlockSize);
     slot.processor->prepareToPlay(currentSampleRate, currentBlockSize);
 }
@@ -1041,8 +1043,10 @@ void LibertyPluginHost::processAudioEffectSlot(int t,int si,juce::AudioBuffer<fl
     if(!lock.tryEnter()){realtimeLockMisses.fetch_add(1,std::memory_order_relaxed);return;}
     if(t<(int)trackEffects.size()&&trackEffects[(size_t)t][(size_t)si]&&trackEffects[(size_t)t][(size_t)si]->processor)
     {
-        juce::MidiBuffer empty;
-        trackEffects[(size_t)t][(size_t)si]->processor->processBlock(buffer,empty);
+        auto& slot=*trackEffects[(size_t)t][(size_t)si];
+        slot.effectMidi.clear();
+        slot.processor->processBlock(buffer,slot.effectMidi);
+        slot.effectMidi.clear();
     }
     lock.exit();
 }
@@ -1052,8 +1056,10 @@ void LibertyPluginHost::processInstrumentEffectSlot(int t,int si,juce::AudioBuff
     if(!lock.tryEnter()){realtimeLockMisses.fetch_add(1,std::memory_order_relaxed);return;}
     if(t<(int)instrumentEffects.size()&&instrumentEffects[(size_t)t][(size_t)si]&&instrumentEffects[(size_t)t][(size_t)si]->processor)
     {
-        juce::MidiBuffer empty;
-        instrumentEffects[(size_t)t][(size_t)si]->processor->processBlock(buffer,empty);
+        auto& slot=*instrumentEffects[(size_t)t][(size_t)si];
+        slot.effectMidi.clear();
+        slot.processor->processBlock(buffer,slot.effectMidi);
+        slot.effectMidi.clear();
     }
     lock.exit();
 }
