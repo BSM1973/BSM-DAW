@@ -2483,7 +2483,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             if(auditionTarget==0.f&&track.groupAuditionLevel==0.f)continue;
         }
         const bool auditionRamp=applyAudition&&track.groupAuditionLevel!=auditionTarget;
-        const float auditionStep=(float)(1./juce::jmax(1.,std::ceil(rate*.005)));
+        const float auditionStep=auditionRamp?(float)(1./juce::jmax(1.,std::ceil(rate*.005))):0.f;
         const auto outputOffset = static_cast<int>(mixStart - position);
         const auto sourceOffset = mixStart - startSample;
         const double offsetSeconds=track.clipOffset.load();
@@ -2517,7 +2517,8 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
         };
         const float staticGain=track.clipGain.load();
         const auto gain = laneGain * staticGain; const auto pan = lanePan;
-        const double clipPitchRatio = std::pow(2.0, track.clipPitch.load() / 12.0);
+        const auto pitchSemitones=track.clipPitch.load();
+        const double clipPitchRatio = pitchSemitones==0.0?1.0:std::pow(2.0,pitchSemitones / 12.0);
         const bool clipReversed = track.clipReverse.load();
         // Independent cascaded balance: a centred clip is exactly unity.
         // Preserve existing track pan law and stereo channel separation.
@@ -2537,7 +2538,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             }
             track.macroSmoothing=true;track.macroNextSample=mixEnd;
         }
-        const float smoothing=(float)(1.-std::exp(-1./juce::jmax(1.,rate*.005)));
+        const float smoothing=smooth?(float)(1.-std::exp(-1./juce::jmax(1.,rate*.005))):0.f;
         const auto gainCurve=std::atomic_load(&track.gainAutomation);
         const auto panCurve=std::atomic_load(&track.panAutomation);
         const double clipSamples=(double)juce::jmax<std::int64_t>(1,clipEnd-startSample);
