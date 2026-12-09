@@ -2305,6 +2305,9 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     // Fixed-capacity diagnostic records; no output or allocation on the paced path.
     struct DeadlineSample {int frame=0; double wall=0.,cpu=-1.,budget=0.; std::array<double,8> stages{};};
     std::array<DeadlineSample,64> deadlineSamples{};
+    std::uint64_t cpuDeadlineMisses=0,wallOnlyDeadlineMisses=0,unknownCpuDeadlineMisses=0;
+    // Short, headless MUSES diagnostic only; keep hardware callbacks unchanged.
+    const bool traceStages=pacedSeconds==3600||pacedSeconds==300;
     const auto threadCpuSeconds=[]() noexcept -> double {
 #if defined(__APPLE__)
         timespec ts{};
@@ -2342,7 +2345,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         MusesStageTrace trace;
         const auto callbackStart=std::chrono::steady_clock::now();
         trace.last=callbackStart;
-        if(pacedSeconds==3600)musesStageTrace=&trace;
+        if(traceStages)musesStageTrace=&trace;
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
         musesStage(7);
         musesStageTrace=nullptr;
@@ -2354,6 +2357,9 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
             if(elapsed>count/renderSampleRate){
                 ++overruns;
+                if(cpuStart<0.||cpuEnd<cpuStart)++unknownCpuDeadlineMisses;
+                else if(cpuEnd-cpuStart>count/renderSampleRate)++cpuDeadlineMisses;
+                else ++wallOnlyDeadlineMisses;
                 // Distinguish wall-time stalls from on-thread CPU work; neither is waived.
                 if(overruns<=deadlineSamples.size())deadlineSamples[size_t(overruns-1)]={offset,elapsed,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.,count/renderSampleRate,trace.seconds};
             }
@@ -2373,8 +2379,9 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     if(pacedSeconds>0)for(size_t i=0;i<deadlineSamples.size()&&i<overruns;++i){
         const auto& d=deadlineSamples[i];
         std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,thread_cpu_ms=%.6f,budget_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.cpu<0.?-1.:d.cpu*1000.,d.budget*1000.);
-        if(pacedSeconds==3600)std::fprintf(stderr,"muses_deadline_stages,frame=%d,setup_ms=%.6f,timeline_ms=%.6f,clips_ms=%.6f,channel_ms=%.6f,inserts_ms=%.6f,post_meter_ms=%.6f,instruments_ms=%.6f,master_ms=%.6f\n",d.frame,d.stages[0]*1000.,d.stages[1]*1000.,d.stages[2]*1000.,d.stages[3]*1000.,d.stages[4]*1000.,d.stages[5]*1000.,d.stages[6]*1000.,d.stages[7]*1000.);
+        if(traceStages)std::fprintf(stderr,"muses_deadline_stages,frame=%d,setup_ms=%.6f,timeline_ms=%.6f,clips_ms=%.6f,channel_ms=%.6f,inserts_ms=%.6f,post_meter_ms=%.6f,instruments_ms=%.6f,master_ms=%.6f\n",d.frame,d.stages[0]*1000.,d.stages[1]*1000.,d.stages[2]*1000.,d.stages[3]*1000.,d.stages[4]*1000.,d.stages[5]*1000.,d.stages[6]*1000.,d.stages[7]*1000.);
     }
+    if(pacedSeconds>0)std::fprintf(stderr,"muses_deadline_classification,cpu=%llu,wall_only=%llu,unknown=%llu,total=%llu\n",(unsigned long long)cpuDeadlineMisses,(unsigned long long)wallOnlyDeadlineMisses,(unsigned long long)unknownCpuDeadlineMisses,(unsigned long long)overruns);
     if(pacedOverruns)*pacedOverruns=overruns;
     if(pacedSeconds>0)std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count(),callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
     playing.store(false, std::memory_order_relaxed);
