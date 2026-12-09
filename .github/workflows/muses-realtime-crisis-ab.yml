@@ -1,0 +1,78 @@
+name: MUSES Realtime Crisis - Short A-B Diagnostic
+on:
+  push:
+    branches: ['qa/muses-realtime-crisis-ab-v0.2.59']
+    paths: ['.github/workflows/muses-realtime-crisis-ab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: ${{ matrix.label }} / ${{ matrix.runner }} / AU + VST3
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: baseline, runner: macos-26, sha: cda1865b4415eff167572b1db8a5f2575fb54ceb}
+          - {label: midi-scratch, runner: macos-26, sha: 1fade6dc657b79c345faf71a8f4336bf7fc67152}
+          - {label: isolated-bus, runner: macos-26, sha: a32c2577d5b07bc0fa7958f41e91ee89086cde8d}
+          - {label: end-cache, runner: macos-26, sha: 08c0b9595fcbc4f08e4b7fab065ab4742af2c689}
+          - {label: baseline, runner: macos-15, sha: cda1865b4415eff167572b1db8a5f2575fb54ceb}
+          - {label: end-cache, runner: macos-15, sha: 08c0b9595fcbc4f08e4b7fab065ab4742af2c689}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Confirm exact source and architecture
+        env:
+          EXPECTED_SHA: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n hw.ncpu
+          mkdir -p crisis-report
+          git rev-parse HEAD > crisis-report/source-sha.txt
+      - run: brew install ninja ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: liberty-ccache-arm64-${{ matrix.runner }}-crisis-${{ matrix.sha }}
+          restore-keys: |
+            liberty-ccache-arm64-${{ matrix.runner }}-
+      - run: cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DLIBERTY_MUSES_HOSTED_QA=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: Native regression gates
+        run: |
+          ctest --test-dir build-fast --output-on-failure --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|^AudioClipPlaybackSmoke$|^LibertyDelayCompensationSmoke$|^LibertyRealtimePlanSmoke$'
+      - name: Strict VST3 five-minute screening
+        id: vst
+        run: |
+          set -o pipefail
+          LIBERTY_MUSES_QA_RATE=48000 LIBERTY_MUSES_QA_BLOCK=256 LIBERTY_MUSES_QA_SECONDS=300 LIBERTY_MUSES_QA_PACED=1 ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedVST3$' 2>&1 | tee crisis-report/vst3.log
+          grep -q 'MUSES HOSTED DEADLINE COUNTS: inner=0 outer=0' crisis-report/vst3.log
+          if grep -q 'MUSES HOSTED LOCK MISSES:' crisis-report/vst3.log; then
+            grep -q 'MUSES HOSTED LOCK MISSES: 0$' crisis-report/vst3.log
+          else
+            echo "Historical source does not report hosted lock misses; not certified."
+          fi
+      - name: Register AU and strict five-minute screening
+        if: ${{ !cancelled() && (steps.vst.outcome == 'success' || steps.vst.outcome == 'failure') }}
+        run: |
+          set -o pipefail
+          bash scripts/muses-register-au-fixture.sh "build-fast/MusesHostedFixture_artefacts/Release/AU/Liberty Muses QA.component" 2>&1 | tee crisis-report/au-register.log
+          LIBERTY_MUSES_QA_RATE=48000 LIBERTY_MUSES_QA_BLOCK=256 LIBERTY_MUSES_QA_SECONDS=300 LIBERTY_MUSES_QA_PACED=1 ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R '^LibertyMusesHostedAU$' 2>&1 | tee crisis-report/au.log
+          grep -q 'MUSES HOSTED DEADLINE COUNTS: inner=0 outer=0' crisis-report/au.log
+          if grep -q 'MUSES HOSTED LOCK MISSES:' crisis-report/au.log; then
+            grep -q 'MUSES HOSTED LOCK MISSES: 0$' crisis-report/au.log
+          else
+            echo "Historical source does not report hosted lock misses; not certified."
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crisis-${{ matrix.label }}-${{ matrix.runner }}
+          path: crisis-report
