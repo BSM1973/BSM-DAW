@@ -305,9 +305,9 @@ std::int64_t AudioEngine::getProjectLengthSamples() const noexcept
     for (const auto& trackPtr : tracks)
     {
         const auto& track = *trackPtr;
-        if(const auto clips=std::atomic_load(&track.playbackClips))
-            for(const auto& clip:*clips)
-                length=juce::jmax(length,(std::int64_t)std::llround((clip.startSeconds+clip.lengthSeconds)*rate));
+        // For a positive rate, rounding the maximum region end is equivalent
+        // to taking the maximum of the individually rounded end positions.
+        length=juce::jmax(length,(std::int64_t)std::llround(track.playbackEndSeconds.load(std::memory_order_acquire)*rate));
         if (!track.loaded.load(std::memory_order_acquire)) continue;
         const auto audioBuffer = std::atomic_load(&track.buffer);
         if (audioBuffer == nullptr) continue;
@@ -1481,8 +1481,7 @@ bool AudioEngine::loadAudioFileIntoTrack(int trackIndex, const juce::File& file,
     track.autoCrossfadeOverlapStart.store(-1);track.autoCrossfadeOverlapEnd.store(-1);
     track.clipTrimStart.store(0);track.clipTrimEnd.store(1);track.warpFormant.store(0);
     track.clipMetadata.clear();std::atomic_store(&track.regionVoices,std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>>{});
-    std::atomic_store(&track.playbackClips,
-        std::shared_ptr<const std::vector<AudioClipMetadata>>{});
+    track.playbackEndSeconds.store(0.0,std::memory_order_release);
     track.fileName = std::move(newFileName); track.lengthSeconds.store(newLengthSeconds); track.bufferSampleRate.store(outputRate); track.startSeconds.store(0.0);
     track.warpSourceSeconds[0].store(0.0, std::memory_order_relaxed);
     track.warpTargetSeconds[0].store(0.0, std::memory_order_relaxed);
@@ -1511,6 +1510,7 @@ void AudioEngine::clearAudioTrack(int trackIndex)
     auto& track = *tracks[(size_t)trackIndex];
     track.loaded.store(false, std::memory_order_release);
     std::atomic_store(&track.buffer, std::shared_ptr<juce::AudioBuffer<float>>{}); track.contentRevision.fetch_add(1, std::memory_order_relaxed); track.lengthSeconds.store(0.0); track.bufferSampleRate.store(0.0); track.startSeconds.store(0.0); track.fileName.clear(); track.clipId.clear(); track.clipMetadata.clear();std::atomic_store(&track.regionVoices,std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>>{});
+    track.playbackEndSeconds.store(0.0,std::memory_order_release);
     track.warpEnabled.store(false, std::memory_order_relaxed);
     track.warpMode.store(0, std::memory_order_relaxed);
     track.warpMarkerCount.store(0, std::memory_order_release);
@@ -1911,12 +1911,13 @@ bool AudioEngine::replaceAudioClips(int trackIndex, const std::vector<AudioClipM
         auto voices=std::make_shared<std::vector<std::shared_ptr<AudioTrackState>>>();
         for(const auto& clip:clips)voices->push_back(prepareAudioVoice(clip));
         std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>> voiceSnapshot=voices;
-        std::shared_ptr<const std::vector<AudioClipMetadata>> snapshot=
-            std::make_shared<const std::vector<AudioClipMetadata>>(prepared);
+        double endSeconds=0.0;
+        for(const auto& clip:prepared)
+            endSeconds=juce::jmax(endSeconds,clip.startSeconds+clip.lengthSeconds);
         const juce::ScopedLock lock(stateLock);
         tracks[(size_t)trackIndex]->clipMetadata.swap(prepared);
         std::atomic_store(&tracks[(size_t)trackIndex]->regionVoices,std::move(voiceSnapshot));
-        std::atomic_store(&tracks[(size_t)trackIndex]->playbackClips,std::move(snapshot));
+        tracks[(size_t)trackIndex]->playbackEndSeconds.store(endSeconds,std::memory_order_release);
         return true;
     }catch(...){return false;}
 }
@@ -1980,8 +1981,7 @@ void AudioEngine::clearAudioClipMetadata(int trackIndex)
         return;
     const juce::ScopedLock lock(stateLock);
     tracks[(size_t)trackIndex]->clipMetadata.clear();std::atomic_store(&tracks[(size_t)trackIndex]->regionVoices,std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>>{});
-    std::atomic_store(&tracks[(size_t)trackIndex]->playbackClips,
-        std::shared_ptr<const std::vector<AudioClipMetadata>>{});
+    tracks[(size_t)trackIndex]->playbackEndSeconds.store(0.0,std::memory_order_release);
 }
 
 juce::String AudioEngine::getAudioClipId(int trackIndex) const
