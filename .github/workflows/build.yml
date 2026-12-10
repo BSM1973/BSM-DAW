@@ -1,8 +1,8 @@
 name: Liberty Build
 
+# Native development builds and tests run on every main push in fast-diagnostic.yml.
+# Universal packaging, signing and notarization are reserved for manual release builds.
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
