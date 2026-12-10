@@ -334,3 +334,27 @@ set_tests_properties(LibertyMusesRecognitionSmoke PROPERTIES TIMEOUT 60)
 
 add_test(NAME LibertyMusesDialogueSmoke COMMAND BSM_DAW --muses-dialogue-test)
 set_tests_properties(LibertyMusesDialogueSmoke PROPERTIES TIMEOUT 60)
+
+# Dedicated CI-only plugin. Not part of the retail editions or installer.
+option(LIBERTY_MUSES_HOSTED_QA "Build actual AU/VST3 PRE/POST fixture" OFF)
+if(LIBERTY_MUSES_HOSTED_QA)
+  set(MUSES_QA_FORMATS VST3)
+  if(APPLE)
+    list(APPEND MUSES_QA_FORMATS AU)
+  endif()
+  juce_add_plugin(MusesHostedFixture COMPANY_NAME "Liberty QA" BUNDLE_ID "com.bsm.liberty.musesqa"
+    PLUGIN_MANUFACTURER_CODE Lbsm PLUGIN_CODE Lmqa PRODUCT_NAME "Liberty Muses QA"
+    FORMATS ${MUSES_QA_FORMATS} IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+  target_sources(MusesHostedFixture PRIVATE Tests/MusesHostedFixture.cpp)
+  target_compile_definitions(MusesHostedFixture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+  target_link_libraries(MusesHostedFixture PRIVATE juce::juce_audio_processors)
+  add_test(NAME LibertyMusesHostedVST3 COMMAND BSM_DAW --muses-hosted-prepost-test VST3
+    "${CMAKE_CURRENT_BINARY_DIR}/MusesHostedFixture_artefacts/$<CONFIG>/VST3/Liberty Muses QA.vst3")
+  set_tests_properties(LibertyMusesHostedVST3 PROPERTIES TIMEOUT 120
+    ENVIRONMENT "LIBERTY_MUSES_QA_VST3_PATH=${CMAKE_CURRENT_BINARY_DIR}/MusesHostedFixture_artefacts/$<CONFIG>/VST3/Liberty Muses QA.vst3")
+  if(APPLE)
+    add_test(NAME LibertyMusesHostedAU COMMAND BSM_DAW --muses-hosted-prepost-test AudioUnit)
+    set_tests_properties(LibertyMusesHostedAU PROPERTIES TIMEOUT 120)
+  endif()
+endif()

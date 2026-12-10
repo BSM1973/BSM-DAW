@@ -450,6 +450,35 @@ std::shared_ptr<juce::AudioBuffer<float>> AudioEngine::renderArrangementAudioCli
         return output;
     }catch(...){return {};}
 }
+std::shared_ptr<juce::AudioBuffer<float>> AudioEngine::renderMusesTimelineWindow(const std::vector<AudioClipMetadata>& clips,double start,double seconds,double rate,const std::atomic<bool>& cancel)
+{
+    if(isPlaying()||clips.empty()||clips.size()>32||!std::isfinite(start)||start<0||start>86400.||
+       !std::isfinite(seconds)||seconds<=0||seconds>10.||!std::isfinite(rate)||rate<44100.||rate>192000.||cancel.load())return {};
+    const auto first=std::int64_t(std::llround(start*rate));
+    const auto frames=int(std::llround(seconds*rate));
+    if(frames<1)return {};
+    try{
+        auto output=std::make_shared<juce::AudioBuffer<float>>(2,frames);output->clear();
+        bool found=false;
+        for(const auto& clip:clips){
+            if(cancel.load())return {};
+            if(!validAudioClip(clip)||clip.startSeconds>86410.||clip.lengthSeconds>86410.||clip.offsetSeconds>86410.)return {};
+            if(clip.muted||clip.startSeconds>=start+seconds||clip.startSeconds+clip.lengthSeconds<=start)continue;
+            if(!clip.sourceBuffer||clip.sourceSampleRate<44100.||clip.sourceSampleRate>192000.||clip.sourceBuffer->getNumChannels()>2)return {};
+            // The live spectral cache may not correspond to this independent
+            // voice's generation. Use the existing native time-domain path.
+            auto copy=clip;copy.spectralCache.reset();
+            auto voice=prepareAudioVoice(copy);if(!voice)return {};
+            for(int offset=0;offset<frames;offset+=256){
+                if(cancel.load())return {};
+                float* channels[]={output->getWritePointer(0,offset),output->getWritePointer(1,offset)};
+                mixAudioVoice(*voice,1.f,0.f,rate,first+offset,channels,2,std::min(256,frames-offset),false);
+            }
+            found=true;
+        }
+        return found?output:std::shared_ptr<juce::AudioBuffer<float>>{};
+    }catch(...){return {};}
+}
 bool AudioEngine::prepareStretchedArrangementClip(const AudioClipMetadata& clip,double seconds,AudioClipMetadata& result,double pitchShift,bool preserveFormants)
 {
     if(!validAudioClip(clip)||!std::isfinite(seconds)||seconds<=0||!std::isfinite(pitchShift)||std::abs(pitchShift)>12)return false;

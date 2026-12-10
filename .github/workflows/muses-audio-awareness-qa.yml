@@ -1,0 +1,21 @@
+name: MUSES Audio Awareness QA
+on:
+  push:
+    branches: ['main']
+    paths: ['Source/LibertyMusesAudioAwareness.h', 'Source/LibertyMusesAudioAwarenessPanel.h', 'Source/LibertyMusesPrePostTap.h', 'Source/LibertyMusesPrePostPanel.h', 'Tests/LibertyMusesAudio*AwarenessSmoke.cpp', '.github/workflows/muses-audio-awareness-qa.yml']
+  workflow_dispatch:
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+        suite: [LibertyMusesAudioMetricsAwarenessSmoke, LibertyMusesAudioSpectrumAwarenessSmoke, LibertyMusesAudioPrePostAwarenessSmoke]
+    name: ${{ matrix.compiler }} - ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          ${{ matrix.compiler }} -std=c++17 -O1 -g -Wall -Wextra -Werror -UNDEBUG -fsanitize=address,undefined -fno-omit-frame-pointer -I Source Tests/${{ matrix.suite }}.cpp -o /tmp/muses-audio-qa
+          /tmp/muses-audio-qa

@@ -1,0 +1,147 @@
+#pragma once
+#include "LibertyMusesAudioAwareness.h"
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <chrono>
+#include <future>
+#include <functional>
+#include <memory>
+namespace liberty::muses {
+// Message-thread callbacks resolve the host through a safe pointer. The worker
+// owns only a copied one-shot snapshot, never a project or plugin pointer.
+struct PrePostControls{
+    std::function<int()> laneCount;
+    std::function<bool(int)> arm;
+    std::function<bool(PrePostSnapshot&)> take;
+    std::function<void()> cancel;
+    explicit operator bool()const{return bool(laneCount)&&bool(arm)&&bool(take)&&bool(cancel);}
+};
+class PrePostPanel final:public juce::Component,private juce::Timer{
+public:
+    explicit PrePostPanel(PrePostControls c):controls(std::move(c)){
+        setOpaque(true);
+        for(auto* item:std::array<juce::Component*,8>{{&lane,&capture,&cancelButton,&matched,&status,&advice,&delayLabel,&delaySamples}})addAndMakeVisible(*item);
+        lane.setComponentID("muses-prepost-lane");capture.setComponentID("muses-prepost-capture");
+        cancelButton.setComponentID("muses-prepost-cancel");matched.setComponentID("muses-prepost-match");
+        status.setComponentID("muses-prepost-status");advice.setComponentID("muses-prepost-advice");
+        capture.setButtonText("Capturer");cancelButton.setButtonText("Annuler");
+        matched.setButtonText(juce::String::fromUTF8("Comparer à RMS égal"));
+        matched.setToggleState(true,juce::dontSendNotification);
+        delayLabel.setText("Retard POST (samples)",juce::dontSendNotification);
+        delaySamples.setRange(0,4096,1);delaySamples.setSliderStyle(juce::Slider::LinearHorizontal);
+        delaySamples.setTextBoxStyle(juce::Slider::TextBoxRight,false,56,22);
+        delaySamples.setComponentID("muses-prepost-delay");
+        delaySamples.setTooltip(juce::String::fromUTF8("Retard manuel connu, appliqué uniquement aux mesures de la prochaine capture."));
+        matched.onClick=[this]{refresh();};
+        capture.onClick=[this]{begin();};cancelButton.onClick=[this]{cancelCapture();};
+        advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(false);
+        setSize(660,500);refreshLanes();setStatus("Lancez la lecture du projet, puis capturez.");refresh();startTimerHz(15);
+    }
+    ~PrePostPanel()override{stopTimer();cancelCapture();if(worker.valid())worker.wait();}
+    void cancelCapture(){
+        if(waiting&&controls.cancel)controls.cancel();
+        waiting=false;
+        if(worker.valid())discard=true;
+        setStatus(juce::String::fromUTF8("Capture annulée."));refresh();
+    }
+    void pollCapture(){timerCallback();}
+    bool hasResult()const{return report.available;}
+    bool busy()const{return waiting||worker.valid();}
+    void resized()override{
+        lane.setBounds(12,48,180,28);capture.setBounds(200,48,100,28);cancelButton.setBounds(308,48,90,28);
+        matched.setBounds(406,48,242,28);status.setBounds(12,82,636,26);delayLabel.setBounds(12,110,164,24);delaySamples.setBounds(180,110,468,24);advice.setBounds(12,332,636,156);
+    }
+    void paint(juce::Graphics& g)override{
+        g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff769aff));g.setFont(18.f);
+        g.drawText("NEXUS - PRE/POST FX",12,8,636,28,juce::Justification::centredLeft);
+        constexpr const char* labels[]={"0-60","60-120","120-250","250-500","500-2k","2-6k","6-12k","12k+"};
+        const bool match=matched.getToggleState();
+        for(size_t k=0;k<8;++k){
+            const float x=12.f+float(k)*79.5f;
+            g.setColour(juce::Colour(0xff263544));g.fillRect(x+3,138.f,73.f,129.f);
+            if(report.available){
+                // RMS-scaled bars show absolute energy proxy; matched bars
+                // show normalized spectral power, independent of gain.
+                const auto height=[&](const AudioAwarenessFacts& f){
+                    const double v=f.bands[k]*(match?1.:std::pow(10.,f.rmsDb/10.));
+                    return 129.f*float(std::clamp(v,0.,1.));
+                };
+                const float a=height(report.pre),b=height(report.post);
+                g.setColour(juce::Colour(0xff72d7a3));g.fillRect(x+5,267.f-a,31.f,a);
+                g.setColour(juce::Colour(0xffbf88ed));g.fillRect(x+41,267.f-b,31.f,b);
+            }
+            g.setColour(juce::Colour(0xffb7cad6));g.setFont(11.f);g.drawText(labels[k],int(x),270,79,20,juce::Justification::centred);
+        }
+        g.setColour(juce::Colour(0xff72d7a3));g.drawText("PRE",12,297,60,24,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffbf88ed));g.drawText("POST",72,297,60,24,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffb7cad6));g.drawText(match?"Puissance relative (RMS normalise)":"Puissance ponderee par le RMS",140,297,508,24,juce::Justification::centredLeft);
+    }
+private:
+    void setStatus(const juce::String& s){status.setText(s,juce::dontSendNotification);}
+    void refreshLanes(){
+        if(busy()||!controls)return;
+        const int count=std::clamp(controls.laneCount(),0,512);
+        if(lane.getNumItems()==count)return;
+        const int previous=lane.getSelectedId();lane.clear(juce::dontSendNotification);
+        for(int i=0;i<count;++i)lane.addItem("Audio "+juce::String(i+1),i+1);
+        if(count)lane.setSelectedId(std::clamp(previous,1,count),juce::dontSendNotification);
+    }
+    void begin(){
+        if(busy()||!controls)return;
+        refreshLanes();const int selected=lane.getSelectedId()-1;
+        if(selected<0||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
+        report={};discard=false;waiting=true;requestedLane=selected;deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        setStatus(juce::String::fromUTF8("Capture de 8 192 échantillons en cours…"));refresh();
+    }
+    void timerCallback()override{
+        if(waiting){
+            auto snapshot=std::make_unique<PrePostSnapshot>();
+            if(controls.take(*snapshot)){
+                waiting=false;
+                if(snapshot->lane!=requestedLane){setStatus("Capture incompatible.");refresh();return;}
+                const size_t delay=size_t(delaySamples.getValue());
+                try{worker=std::async(std::launch::async,[s=std::move(snapshot),delay]{return analyzePrePostSnapshot(*s,4096,delay);});}
+                catch(...){setStatus("Analyse indisponible.");refresh();return;}
+                setStatus("Analyse spectrale en cours.");
+            }else if(std::chrono::steady_clock::now()>=deadline){
+                cancelCapture();setStatus(juce::String::fromUTF8("Délai dépassé : lecture, mute ou solo à vérifier."));
+            }
+        }
+        if(worker.valid()&&worker.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try{auto r=worker.get();report=discard?PrePostReport{}:r;}catch(...){report={};}
+            setStatus(report.available?juce::String::fromUTF8("Capture terminée — piste Audio ")+juce::String(requestedLane+1):juce::String::fromUTF8("Aucun résultat exploitable."));
+        }
+        refreshLanes();refresh();
+    }
+    void refresh(){
+        capture.setEnabled(bool(controls)&&!busy()&&lane.getSelectedId()>0);lane.setEnabled(!busy());delaySamples.setEnabled(!busy());cancelButton.setEnabled(busy());
+        auto message=juce::String::fromUTF8("NEXUS : la comparaison concerne toute la chaîne de traitement, avec alignement analytique manuel, sans modification du mix.");
+        if(report.available){
+            const auto review=suggestPrePostReview(report);
+            message+=juce::String::fromUTF8("\nRetard appliqué : ")+juce::String(int(report.alignmentSamples))+" samples | "+juce::String(int(report.comparedFrames))+" samples comparables.";
+            if(report.levelComparable){
+                message+="\nDelta RMS "+juce::String(report.rmsDeltaDb,2)+" dB | Peak "+juce::String(report.peakDeltaDb,2)+" dB | Crest "+juce::String(report.crestDeltaDb,2)+" dB.";
+                if(matched.getToggleState())message+=juce::String::fromUTF8("\nNormalisation analytique POST : ")+juce::String(report.rmsMatchGainDb,2)+" dB | Peak relatif "+juce::String(report.matchedPeakDeltaDb,2)+" dB.";
+            }else message+=juce::String::fromUTF8("\nNiveaux non comparables (silence).");
+            if(review.signalLost)message+=juce::String::fromUTF8("\nSignal POST silencieux : vérifier la chaîne.");
+            if(review.checkLevel)message+=juce::String::fromUTF8("\nVérifier la différence de niveau à volume égal.");
+            if(review.checkDynamics)message+=juce::String::fromUTF8("\nVérifier les attaques et la dynamique.");
+            if(review.checkSpectrum&&review.changedBand>=0){
+                const auto k=size_t(review.changedBand);
+                message+=juce::String::fromUTF8("\nVérifier la bande ")+juce::String(audioBandEdges[k],0)+"-"+juce::String(std::min(audioBandEdges[k+1],report.pre.rate/2.),0)+" Hz.";
+            }
+        }
+        if(advice.getText()!=message)advice.setText(message,false);repaint();
+    }
+    PrePostControls controls;PrePostReport report;std::future<PrePostReport> worker;
+    bool waiting=false,discard=false;int requestedLane=-1;std::chrono::steady_clock::time_point deadline{};
+    juce::ComboBox lane;juce::TextButton capture,cancelButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
+};
+class PrePostWindow final:public juce::DocumentWindow{
+public:
+    explicit PrePostWindow(PrePostControls controls):juce::DocumentWindow("MUSES - PRE/POST FX",juce::Colour(0xff101821),juce::DocumentWindow::closeButton){
+        setUsingNativeTitleBar(true);setContentOwned(new PrePostPanel(std::move(controls)),true);setResizable(false,false);centreWithSize(660,500);
+    }
+    ~PrePostWindow()override{clearContentComponent();}
+    void closeButtonPressed()override{if(auto* p=dynamic_cast<PrePostPanel*>(getContentComponent()))p->cancelCapture();setVisible(false);}
+};
+}

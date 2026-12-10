@@ -6,6 +6,134 @@
 namespace liberty::muses {
 inline bool runDialogueSmoke(){
     auto fail=[](const char* reason){std::fprintf(stderr,"MUSES DIALOGUE: %s\n",reason);return false;};
+    auto audioFixture=std::make_shared<juce::AudioBuffer<float>>(2,48000);
+    for(int i=0;i<48000;++i){const float v=float(.5*std::sin(2.*awarenessPi*1000.*double(i)/48000.));audioFixture->setSample(0,i,v);audioFixture->setSample(1,i,-v);}
+    const auto nativeAudio=analyzeNativeAudioSource({0,48000.,audioFixture},4096);
+    if(!validAudioAwareness(nativeAudio.facts)||std::abs(nativeAudio.facts.rmsDb+9.0309)>.01||nativeAudio.facts.bands[4]<.9)return fail("native audio PCM bridge");
+    std::atomic<bool> audioCancel{true};
+    if(!analyzeNativeAudioSources({{0,48000.,audioFixture}},4096,audioCancel).empty())return fail("native audio cancellation");
+    AudioAwarenessPanel audioPanel([audioFixture]{return AudioSources{{0,48000.,audioFixture},{1,48000.,audioFixture}};});
+    for(int i=0;i<audioPanel.getNumChildComponents();++i){
+        auto* child=audioPanel.getChildComponent(i);
+        if(child->getBounds().isEmpty()||!audioPanel.getLocalBounds().contains(child->getBounds()))return fail("audio panel bounds");
+        for(int j=i+1;j<audioPanel.getNumChildComponents();++j)if(child->getBounds().intersects(audioPanel.getChildComponent(j)->getBounds()))return fail("audio panel overlap");
+    }
+    juce::TextButton* analyzeButton=nullptr;
+    for(int i=0;i<audioPanel.getNumChildComponents();++i)if(audioPanel.getChildComponent(i)->getComponentID()=="muses-audio-analyze")analyzeButton=dynamic_cast<juce::TextButton*>(audioPanel.getChildComponent(i));
+    if(!analyzeButton||!analyzeButton->isEnabled())return fail("audio panel analyze control");
+    analyzeButton->onClick();
+    for(int i=0;i<500&&audioPanel.busy();++i){juce::Thread::sleep(10);audioPanel.pollAnalysis();}
+    if(audioPanel.busy()||audioPanel.resultCount()!=2||!audioPanel.createComponentSnapshot(audioPanel.getLocalBounds(),true,1.f).isValid())return fail("audio panel async result");
+    if(audioFixture->getSample(0,12)!=.5f||audioFixture->getSample(1,12)!=-.5f)return fail("audio source immutability");
+    std::printf("MUSES AUDIO NATIVE: immutable stereo PCM, worker, cancellation, A/B panel geometry and snapshot passed\n");
+    // Real 24-bit WAV, imported by Liberty's native track loader, not a
+    // mock provider. Detached engine: no hardware or hosted plugins.
+    {
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Liberty-Muses-WAV-"+juce::Uuid().toString());
+        struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+        if(dir.createDirectory().failed())return fail("audio WAV fixture directory");
+        const auto wavFile=dir.getChildFile("reference.wav");
+        {
+            auto stream=wavFile.createOutputStream();if(!stream)return fail("audio WAV stream");
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(stream.get(),48000.,2,24,{},0));
+            if(!writer)return fail("audio WAV writer");stream.release();
+            if(!writer->writeFromAudioSampleBuffer(*audioFixture,0,48000))return fail("audio WAV write");
+        }
+        AudioEngine engine;juce::String error;
+        if(!engine.loadAudioFileIntoTrack(0,wavFile,error))return fail("audio WAV load");
+        const auto snapshot=engine.getAudioTrackSnapshot(0);
+        if(!snapshot.loaded||!snapshot.valid||snapshot.sampleRate!=48000.||snapshot.numSamples!=48000)return fail("audio WAV snapshot");
+        const auto sourceFacts=analyzeNativeAudioSource({0,snapshot.sampleRate,snapshot.buffer},4096);
+        if(!validAudioAwareness(sourceFacts.facts)||std::abs(sourceFacts.facts.rmsDb+9.0309)>.01)return fail("audio WAV RMS");
+        auto clips=engine.getArrangementAudioClips(0);
+        if(clips.size()!=1)return fail("audio WAV native clip");
+        auto clip=clips.front();clip.id="muses-wav-clip";clip.startSeconds=1.;clip.lengthSeconds=1.;clip.clipGain=.5f;
+        std::atomic<bool> notCancelled{false};
+        const auto rendered=engine.renderMusesTimelineWindow({clip},0.,2.,48000.,notCancelled);
+        if(!rendered||rendered->getNumSamples()!=96000||rendered->getMagnitude(0,48000)>.00001f||
+           std::abs(rendered->getMagnitude(48000,48000)-.25f)>.001f)return fail("audio timeline placement/gain");
+        clip.fadeInSeconds=.25;clip.fadeOutSeconds=.25;
+        const auto faded=engine.renderMusesTimelineWindow({clip},1.,1.,48000.,notCancelled);
+        if(!faded||faded->getMagnitude(0,1200)>.03f||faded->getMagnitude(18000,12000)<.24f||faded->getMagnitude(46800,1200)>.03f)return fail("audio timeline fades");
+        clip.fadeInSeconds=clip.fadeOutSeconds=0.;clip.clipGain=1.f;clip.warp.enabled=true;clip.warp.mode=6;clip.warp.count=2;
+        clip.warp.source[0]=clip.warp.target[0]=0.;clip.warp.source[1]=1.;clip.warp.target[1]=.5;clip.lengthSeconds=.5;
+        const auto warped=engine.renderMusesTimelineWindow({clip},1.,.5,48000.,notCancelled);
+        if(!warped||warped->getNumSamples()!=24000||warped->getMagnitude(0,24000)<.1f)return fail("audio timeline repitch");
+        int crossings=0;for(int i=1;i<24000;++i)if(warped->getSample(0,i-1)<=0&&warped->getSample(0,i)>0)++crossings;
+        if(crossings<990||crossings>1010)return fail("audio timeline repitch frequency");
+        auto muted=clip;muted.muted=true;
+        if(engine.renderMusesTimelineWindow({muted},1.,.5,48000.,notCancelled))return fail("audio timeline mute");
+        notCancelled.store(true);if(engine.renderMusesTimelineWindow({clip},1.,.5,48000.,notCancelled))return fail("audio timeline cancel");
+        notCancelled.store(false);
+        const auto timed=analyzeNativeAudioSources({{0,48000.,snapshot.buffer,{clip},1.,false}},4096,notCancelled,true);
+        if(timed.size()!=1||!validAudioAwareness(timed[0].facts)||timed[0].renderBytes!=3840000u||timed[0].elapsedMs<0.)return fail("audio timeline analysis budget");
+        if(engine.getAudioTrackSnapshot(0).buffer!=snapshot.buffer||engine.getArrangementAudioClips(0).front().clipGain!=clips.front().clipGain)return fail("audio timeline source unchanged");
+        std::printf("MUSES AUDIO WAV: real 24-bit WAV, native load, timeline placement, gain, fades, REPITCH, mute and cancellation passed; elapsed_ms=%.3f render_bytes=%zu\n",timed[0].elapsedMs,timed[0].renderBytes);
+        // Headless driver calls the real callback and channel strip.
+        // No third-party effects or hardware device needed for this fixture.
+        engine.setTrackGain(0,1.f);engine.setTrackPan(0,0.f);
+        engine.setChannelInputGainDb(0,0.f);engine.setChannelEq(0,false,0.f,0.f,0.f);
+        engine.setChannelCompressor(0,false,-18.f,4.f);
+        juce::AudioBuffer<float> baseline(2,48000),captured(2,48000);
+        const auto startDisabled=std::chrono::steady_clock::now();
+        if(!engine.renderOfflineForTesting(baseline,48000.,128,false))return fail("pre/post baseline callback");
+        const auto disabledMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startDisabled).count();
+        auto& tap=engine.musesPrePostTap();
+        auto pair=std::make_unique<PrePostSnapshot>();
+        if(!tap.arm(0))return fail("pre/post arm");
+        const auto startEnabled=std::chrono::steady_clock::now();
+        if(!engine.renderOfflineForTesting(captured,48000.,128,false)||!tap.take(*pair))return fail("pre/post capture callback");
+        const auto enabledMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startEnabled).count();
+        for(int ch=0;ch<2;++ch)for(int i=0;i<48000;++i)
+            if(std::abs(baseline.getSample(ch,i)-captured.getSample(ch,i))>1.e-6f)return fail("pre/post non-destructive output");
+        const auto neutral=analyzePrePostSnapshot(*pair);
+        if(!neutral.available||!neutral.levelComparable||std::abs(neutral.rmsDeltaDb)>.01)return fail("pre/post neutral chain");
+        engine.setChannelEq(0,true,-9.f,-9.f,-9.f);
+        if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,128,false)||!tap.take(*pair))return fail("pre/post EQ capture");
+        const auto eq=analyzePrePostSnapshot(*pair);
+        if(!eq.available||!eq.levelComparable||std::abs(eq.rmsDeltaDb+9.)>.1||!suggestPrePostReview(eq).checkLevel)return fail("pre/post EQ level");
+        engine.setChannelEq(0,false,0.f,0.f,0.f);
+        engine.setChannelCompressor(0,true,-24.f,4.f);
+        if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,128,false)||!tap.take(*pair))return fail("pre/post compressor capture");
+        const auto comp=analyzePrePostSnapshot(*pair);
+        if(!comp.available||!comp.levelComparable||comp.rmsDeltaDb>-3.||!suggestPrePostReview(comp).checkLevel)return fail("pre/post compressor level");
+        std::printf("MUSES PRE/POST FX: real callback, neutral parity, EQ delta=%.3f dB, compressor delta=%.3f dB, disabled_render_ms=%.3f enabled_render_ms=%.3f tap_bytes=%zu\n",eq.rmsDeltaDb,comp.rmsDeltaDb,disabledMs,enabledMs,sizeof(PrePostTap));
+        if(std::abs(eq.rmsMatchGainDb-9.)>.1||std::abs(eq.matchedPeakDeltaDb)>.1||!eq.matchedBandAvailable[4]||std::abs(eq.matchedBandDeltaDb[4])>.1)return fail("pre/post RMS match");
+        bool panelArmed=false,panelDelivered=false;
+        PrePostPanel livePanel({[]{return 2;},[&](int lane){panelArmed=lane==0;return panelArmed;},
+            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;}});
+        juce::TextButton* liveCapture=nullptr;
+        for(int i=0;i<livePanel.getNumChildComponents();++i){
+            auto* a=livePanel.getChildComponent(i);
+            if(a->getComponentID()=="muses-prepost-capture")liveCapture=dynamic_cast<juce::TextButton*>(a);
+            if(a->getBounds().isEmpty()||!livePanel.getLocalBounds().contains(a->getBounds()))return fail("pre/post UI bounds");
+            for(int j=i+1;j<livePanel.getNumChildComponents();++j)if(a->getBounds().intersects(livePanel.getChildComponent(j)->getBounds()))return fail("pre/post UI overlap");
+        }
+        if(!liveCapture||!liveCapture->isEnabled())return fail("pre/post UI capture");
+        liveCapture->onClick();
+        for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
+        if(livePanel.busy()||!livePanel.hasResult()||!livePanel.createComponentSnapshot(livePanel.getLocalBounds(),true,1.f).isValid())return fail("pre/post UI result");
+        engine.setChannelCompressor(0,false,-18.f,4.f);
+        engine.setCpuProfiling(true,false);
+        for(int block:{32,64,128,256,512}){
+            engine.resetCpuPerformanceWhileStopped();
+            if(!engine.renderOfflineForTesting(baseline,48000.,block,false))return fail("pre/post perf baseline");
+            const auto off=engine.getCpuPerformance();
+            struct Repeated{PrePostSnapshot* pair;int count=0;bool valid=true;} repeated{pair.get()};
+            engine.resetCpuPerformanceWhileStopped();
+            if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,block,false,
+                [](AudioEngine& e,int,void* context){
+                    auto& r=*static_cast<Repeated*>(context);auto& t=e.musesPrePostTap();
+                    if(t.take(*r.pair)){++r.count;if(!t.arm(0))r.valid=false;}
+                },&repeated))return fail("pre/post perf repeated capture");
+            const auto on=engine.getCpuPerformance();tap.cancel();
+            if(!repeated.valid||repeated.count<5||off.blocks==0||off.blocks!=on.blocks)return fail("pre/post repeated count");
+            for(int ch=0;ch<2;++ch)for(int i=0;i<48000;++i)if(std::abs(baseline.getSample(ch,i)-captured.getSample(ch,i))>1.e-6f)return fail("pre/post repeated parity");
+            std::printf("MUSES PRE/POST PERF: block=%d captures=%d off_avg=%.4f on_avg=%.4f off_peak=%.4f on_peak=%.4f off_deadline=%llu on_deadline=%llu\n",block,repeated.count,off.averagePercent(),on.averagePercent(),off.peakPercent(),on.peakPercent(),(unsigned long long)off.overruns,(unsigned long long)on.overruns);
+        }
+        std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
+    }
     DialogueHistory memory;
     for(auto id:identities)for(int i=0;i<12;++i)memory.add(id.id,"question "+juce::String(i),"answer "+juce::String(i));
     for(auto id:identities)if(memory.get(id.id).size()!=8||memory.get(id.id).front().question!="question 4")return fail("bounded memory");
@@ -141,7 +269,12 @@ inline bool runDialogueSmoke(){
     MusesSongEditor editor(65,true,[&](SongSections,SongMix,SongCollaborationOptions choice){exportedChoice=int(choice.orchestration);exportedProposal=choice;},
         [&](SongSections,SongMix,SongCollaborationOptions choice){previewedChoice=int(choice.orchestration);previewedProposal=choice;return true;},
         [&]{++previewStops;},[]{return true;},
-        [&](SongSections,SongMix,SongCollaborationOptions choice,juce::Component&){insertedChoice=int(choice.orchestration);insertedProposal=choice;});
+        [&](SongSections,SongMix,SongCollaborationOptions choice,juce::Component&){insertedChoice=int(choice.orchestration);insertedProposal=choice;},
+        [](SongSections sections,SongCollaborationOptions){
+            ProjectFacts p;p.available=true;p.inventoryAvailable=true;p.instruments=4;
+            for(int i=0;i<4;++i){ProjectTrackFacts t;t.instrument=true;t.lane=i;t.sound=ProjectTrackSound::Plugin;t.clips=1;t.notes=1;t.melodicNotes=1;t.lowPitch=48+i*12;t.highPitch=60+i*12;t.clipTicks=960;p.tracks.push_back(t);}
+            return suggestProjectSongDestination(makeCustomSong(0,false,0,0,sections),p);
+        });
     const auto find=[&](const char* id)->juce::Component*{
         for(int i=0;i<editor.getNumChildComponents();++i)if(editor.getChildComponent(i)->getComponentID()==id)return editor.getChildComponent(i);
         return nullptr;
@@ -228,6 +361,31 @@ inline bool runDialogueSmoke(){
     page->onClick();
     if(!sectionSelect->isVisible()||rhythmControl->isVisible()||editor.sections().size()!=8)return fail("collaboration return structure");
     std::printf("MUSES COLLABORATION UI: separate page, A/B strength and style retention, instrument advice, callback routing, bounds and snapshot passed\n");
+    auto* contextPageControl=dynamic_cast<juce::TextButton*>(find("muses-song-context-page"));
+    auto* contextToggle=dynamic_cast<juce::ToggleButton*>(find("muses-song-adapt-context"));
+    auto* contextRow=dynamic_cast<juce::Label*>(find("muses-song-context-row-0"));
+    if(!contextPageControl||!contextToggle||!contextRow||editor.proposal().collaboration.adaptContext)return fail("context controls/default");
+    contextPageControl->onClick();
+    if(sectionSelect->isVisible()||!contextToggle->isVisible()||!contextToggle->isEnabled()||
+       !contextRow->getText().contains("48-60"))return fail("context inventory page");
+    contextToggle->setToggleState(true,juce::dontSendNotification);contextToggle->onClick();
+    songListenControl->onClick();
+    if(!previewedProposal.collaboration.adaptContext)return fail("context preview A");
+    ab->setSelectedId(2,juce::dontSendNotification);ab->onChange();
+    if(contextToggle->getToggleState()||editor.proposal().collaboration.adaptContext)return fail("context B original");
+    ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
+    if(!contextToggle->getToggleState())return fail("context A recall");
+    songExportControl->onClick();songInsertControl->onClick();
+    if(!exportedProposal.collaboration.adaptContext||!insertedProposal.collaboration.adaptContext)return fail("context export/insert");
+    for(int i=0;i<editor.getNumChildComponents();++i){
+        auto* a=editor.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!editor.getLocalBounds().contains(a->getBounds()))return fail("context bounds");
+        for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("context overlap");}
+    }
+    if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("context snapshot");
+    contextPageControl->onClick();
+    if(!sectionSelect->isVisible()||contextToggle->isVisible())return fail("context return structure");
+    std::printf("MUSES PROJECT AWARENESS UI: page, register display, A/B contextual state and callback routing passed\n");
     auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
     const auto custom=makeCustomSong(2,true,1,0,customPlan);
     SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
@@ -324,7 +482,7 @@ inline bool runDialogueSmoke(){
             bool stereo=false;
             for(int ch=0;ch<2;++ch){
                 if(mix->getSample(ch,0)!=0.f||mix->getSample(ch,mix->getNumSamples()-1)!=0.f)return fail("ensemble edge");
-                const float peak=mix->getMagnitude(ch,mix->getNumSamples());
+                const float peak=mix->getMagnitude(ch,0,mix->getNumSamples());
                 if(!std::isfinite(peak)||peak<=0.f||peak>.70001f)return fail("ensemble peak");
                 for(int n=0;n<mix->getNumSamples();n+=97){
                     if(!std::isfinite(mix->getSample(ch,n)))return fail("ensemble finite PCM");

@@ -128,6 +128,14 @@ public:
     int getMusesSelectedLogicalTrack()const noexcept{return selectedTrack;}
     std::uint64_t getMusesDestinationRevision()const noexcept{return musesDestinationRevision;}
     bool canMusesListen()const noexcept{return !isAudioPlaying()&&!audioEngine.isInputMonitoringEnabled()&&!audioEngine.isStepPreviewPlaying();}
+    bool armMusesPrePost(int lane)noexcept{
+        return lane>=0&&lane<getAudioTrackCount()&&isAudioPlaying()&&!audioEngine.isInputMonitoringEnabled()&&
+            !audioEngine.isStepPreviewPlaying()&&audioEngine.musesPrePostTap().arm(lane);
+    }
+    bool takeMusesPrePost(liberty::muses::PrePostSnapshot& result)noexcept{return audioEngine.musesPrePostTap().take(result);}
+    void cancelMusesPrePost()noexcept{audioEngine.musesPrePostTap().cancel();}
+    AudioEngine::AudioBufferSnapshot getMusesAudioTrackSnapshot(int lane)const noexcept{return audioEngine.getAudioTrackSnapshot(lane);}
+    std::vector<AudioEngine::AudioClipMetadata> getMusesTimelineClips(int lane)const{return audioEngine.getArrangementAudioClips(lane);}
     juce::AudioDeviceManager& getMusesAudioDeviceManager() noexcept { return audioEngine.getDeviceManager(); }
     double getTempoBpm() const noexcept { return tempoBpm; }
     int getTimeSignatureNumerator() const noexcept { return timeSignatureNumerator; }

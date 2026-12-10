@@ -1,6 +1,7 @@
 #pragma once
 #include "MixConsoleMeter.h"
 #include "LibertyImmersiveAnalysis.h"
+#include "LibertyMusesPrePostTap.h"
 #include "MixerBusRouting.h"
 #include "LibertyCpuMeter.h"
 #include "LibertyOfflinePool.h"
@@ -352,6 +353,7 @@ public:
     float consumeInstrumentMeterPeak(int instrumentTrack) noexcept;
     float consumeMasterMeterPeak() noexcept;
     LibertyImmersive::Tap& immersiveTap() noexcept { return masterAnalysis; }
+    liberty::muses::PrePostTap& musesPrePostTap() noexcept{return prePostAnalysis;}
     // Post-FX sample peaks separated by channel, always {left, right}.
     // The older mono methods remain as compatibility wrappers.
     std::array<float,2> consumeTrackStereoMeterPeaks(int trackIndex) noexcept;
@@ -535,6 +537,8 @@ public:
     ClipRhythmAnalysis analyseArrangementClipRhythm(const AudioClipMetadata& clip);
     static ClipRhythmAnalysis analyseRawClipRhythm(const AudioClipMetadata& clip);
     std::shared_ptr<juce::AudioBuffer<float>> renderArrangementAudioClip(const AudioClipMetadata& clip);
+    // Detached worker engine only; native clip renderer, no inserts or buses.
+    std::shared_ptr<juce::AudioBuffer<float>> renderMusesTimelineWindow(const std::vector<AudioClipMetadata>& clips,double start,double seconds,double rate,const std::atomic<bool>& cancel);
     bool loadAudioClipSource(int trackIndex, const juce::String& clipId,
                              const juce::File& sourceFile, juce::String& error);
     void clearAudioClipMetadata(int trackIndex);
@@ -863,6 +867,7 @@ private:
     std::atomic<bool> deviceRunning{false};
     std::array<LibertyCpu::Meter,cpuProfileTrackCapacity> cpuAudio{},cpuInstrument{};
     LibertyImmersive::Tap masterAnalysis;
+    liberty::muses::PrePostTap prePostAnalysis;
     std::atomic<float> masterMeterPeak { 0.0f }; // post-master left
     std::atomic<float> masterMeterPeakRight { 0.0f }; // post-master right
     std::atomic<std::uint64_t> masterMeterRmsLeft { 0 }, masterMeterRmsRight { 0 };

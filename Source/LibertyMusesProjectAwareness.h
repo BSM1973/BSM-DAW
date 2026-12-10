@@ -1,6 +1,6 @@
 #pragma once
 #include "LibertyMusesProjectFacts.h"
-#include "LibertyMusesCustomSong.h"
+#include "LibertyMusesCollaboration.h"
 namespace liberty::muses {
 struct ProjectRegister{int low=0,high=0;bool available=false;};
 inline ProjectRegister songPartRegister(const std::vector<Note>& notes) noexcept{
@@ -29,6 +29,8 @@ struct ContextualSongProposal{
     int firstLane=-1,loadedPlugins=0,observedRegisters=0,overlappingRegisters=0;
     std::array<int,4> octaveShift{};
     std::array<double,4> destinationDensity{};
+    std::array<ProjectRegister,4> observed{},proposed{};
+    std::array<int,4> overlaps{};
     bool available=false,partial=false;
 };
 inline ContextualSongProposal adaptSongToProject(const CustomSong& source,const ProjectFacts& project,int first){
@@ -41,6 +43,7 @@ inline ContextualSongProposal adaptSongToProject(const CustomSong& source,const 
         out.loadedPlugins+=track->sound==ProjectTrackSound::Plugin;
         out.destinationDensity[k]=track->density();out.partial|=track->limited;
         const auto wanted=trackRegister(*track);
+        out.observed[k]=wanted;
         const auto own=songPartRegister(source.tracks[k]);
         if(wanted.available){
             ++out.observedRegisters;
@@ -55,10 +58,10 @@ inline ContextualSongProposal adaptSongToProject(const CustomSong& source,const 
             out.octaveShift[k]=shift;
             for(auto& note:out.song.tracks[k])note.pitch+=shift;
         }
-        const auto adjusted=songPartRegister(out.song.tracks[k]);
+        const auto adjusted=songPartRegister(out.song.tracks[k]);out.proposed[k]=adjusted;
         for(const auto& other:project.tracks){
             if(other.instrument&&other.lane>=first&&other.lane<first+4)continue;
-            if(registerOverlap(adjusted,trackRegister(other))>0)++out.overlappingRegisters;
+            if(registerOverlap(adjusted,trackRegister(other))>0){++out.overlappingRegisters;++out.overlaps[k];}
         }
     }
     out.available=validCustomSong(out.song);return out.available?out:ContextualSongProposal{};
@@ -78,5 +81,15 @@ inline ContextualSongProposal suggestProjectSongDestination(const CustomSong& so
         }
     }
     return best;
+}
+// All actions consume the same candidate; no fallback to an unrelated score.
+inline CustomSong applyContextualSong(CustomSong source,const ProjectFacts& p,bool adapt,int* first=nullptr){
+    if(first)*first=-1;
+    if(!validCustomSong(source))return {};
+    if(!adapt)return source;
+    auto proposal=suggestProjectSongDestination(source,p);
+    if(!proposal.available)return {};
+    if(first)*first=proposal.firstLane;
+    return std::move(proposal.song);
 }
 }

@@ -5,6 +5,8 @@
 #include "LibertyMusesAvatar.h"
 #include "LibertyMusesPhraseWorkshop.h"
 #include "LibertyMusesLocalSettings.h"
+#include "LibertyMusesAudioAwarenessPanel.h"
+#include "LibertyMusesPrePostPanel.h"
 #include <ctime>
 #include <juce_gui_basics/juce_gui_basics.h>
 namespace liberty::muses {
@@ -12,8 +14,8 @@ namespace liberty::muses {
 // MUSES controls are hidden before this window becomes active.
 class DialoguePanel final:public juce::Component,private juce::Timer{
 public:
-    DialoguePanel(VoiceEngine& engine,std::function<DialogueContext()> context,std::function<bool()> safe,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr,PhraseWorkshop::InsertPhrase insertPhrase={},PhraseWorkshop::InsertEnsemble ensembleInsert={},PhraseWorkshop::InsertSong songInsert={})
-        :voice(engine),getContext(std::move(context)),safeToSpeak(std::move(safe)),reducedMotion(std::move(reduced)),phraseDevice(previewDevice),phraseInsert(std::move(insertPhrase)),insertAll(std::move(ensembleInsert)),insertSong(std::move(songInsert)){
+    DialoguePanel(VoiceEngine& engine,std::function<DialogueContext()> context,std::function<bool()> safe,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr,PhraseWorkshop::InsertPhrase insertPhrase={},PhraseWorkshop::InsertEnsemble ensembleInsert={},PhraseWorkshop::InsertSong songInsert={},AudioSourceProvider audioSources={},PrePostControls prePost={})
+        :voice(engine),getContext(std::move(context)),safeToSpeak(std::move(safe)),reducedMotion(std::move(reduced)),phraseDevice(previewDevice),phraseInsert(std::move(insertPhrase)),insertAll(std::move(ensembleInsert)),insertSong(std::move(songInsert)),audioProvider(std::move(audioSources)),prePostControls(std::move(prePost)){
         setOpaque(true);
         historyView.setMultiLine(true);historyView.setReadOnly(true);historyView.setScrollbarsShown(true);addAndMakeVisible(historyView);
         question.setMultiLine(true);question.setInputRestrictions(800);question.setTextToShowWhenEmpty(utf8("Votre question musicale…"),juce::Colour(0xff91a8b7));addAndMakeVisible(question);
@@ -22,6 +24,22 @@ public:
         collective.setButtonText(utf8("Collectif (3 MUSES max.)"));addAndMakeVisible(collective);
         collective.onClick=[this]{cancelWork();lastAnswer.clear();renderHistory();resized();refresh();repaint();};
         workshop.setButtonText("Atelier MIDI");addAndMakeVisible(workshop);
+        audioAnalysis.setButtonText("Audio");addAndMakeVisible(audioAnalysis);
+        audioAnalysis.onClick=[this]{
+            if(!audioProvider||future.valid()||!safeToSpeak||!safeToSpeak())return;
+            cancelWork();juce::DialogWindow::LaunchOptions options;options.dialogTitle="MUSES - AUDIO AWARENESS";
+            options.dialogBackgroundColour=juce::Colour(0xff101821);
+            options.content.setOwned(new AudioAwarenessPanel(audioProvider));options.componentToCentreAround=this;
+            options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();
+        };
+        prePostButton.setButtonText("PRE/POST");addAndMakeVisible(prePostButton);
+        prePostButton.onClick=[this]{
+            if(!prePostControls||future.valid())return;
+            cancelWork();
+            if(!prePostWindow)prePostWindow=std::make_unique<PrePostWindow>(prePostControls);
+            prePostWindow->setVisible(true);prePostWindow->toFront(true);
+        };
+        collective.setButtonText("Collectif");collective.setTooltip(utf8("Collectif : 3 MUSES maximum"));
         settings.setButtonText(utf8("Réglages"));addAndMakeVisible(settings);
         settings.onClick=[this]{cancelWork();juce::DialogWindow::LaunchOptions options;options.dialogTitle=utf8("MUSES — Réglages locaux");options.dialogBackgroundColour=juce::Colour(0xff101821);auto* p=new LocalSettingsPanel();p->setSize(550,490);options.content.setOwned(p);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
         workshop.onClick=[this]{if(!getContext||future.valid())return;cancelWork();auto ctx=getContext();juce::DialogWindow::LaunchOptions options;options.dialogTitle="LIBERTY MUSES - ATELIER MIDI";options.dialogBackgroundColour=juce::Colour(0xff101821);auto* content=new PhraseWorkshop(std::move(ctx),phraseDevice,safeToSpeak,phraseInsert,insertAll,insertSong);content->setSize(620,554);options.content.setOwned(content);options.componentToCentreAround=this;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;options.launchAsync();refresh();};
@@ -43,7 +61,7 @@ public:
         renderHistory();setStatus(utf8("Moteur local : 127.0.0.1:8080"));refresh();repaint();
     }
     void activate(){startTimerHz(30);refresh();}
-    void deactivate(){stopTimer();cancelWork();}
+    void deactivate(){stopTimer();cancelWork();if(prePostWindow)prePostWindow->closeButtonPressed();}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));
         const auto visibleMuse=voiceStatus.playing||voiceStatus.preparing?voiceStatus.speaker:muse;
@@ -87,7 +105,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(collective.getToggleState()?174:110);
-        auto modeRow=a.removeFromTop(24);settings.setBounds(modeRow.removeFromRight(82));modeRow.removeFromRight(6);workshop.setBounds(modeRow.removeFromRight(95));modeRow.removeFromRight(6);collective.setBounds(modeRow);
+        auto modeRow=a.removeFromTop(24);settings.setBounds(modeRow.removeFromRight(82));modeRow.removeFromRight(6);workshop.setBounds(modeRow.removeFromRight(95));modeRow.removeFromRight(6);audioAnalysis.setBounds(modeRow.removeFromRight(64));modeRow.removeFromRight(6);prePostButton.setBounds(modeRow.removeFromRight(82));modeRow.removeFromRight(6);collective.setBounds(modeRow);
         status.setBounds(a.removeFromTop(24));a.removeFromTop(5);
         auto bottom=a.removeFromBottom(30);const int third=(bottom.getWidth()-12)/3;
         clear.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);speak.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);stop.setBounds(bottom);
@@ -156,23 +174,25 @@ private:
         send.setEnabled(!busy&&safe&&!question.getText().trim().isEmpty());cancel.setEnabled(busy);
         settings.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         workshop.setEnabled(!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
+        audioAnalysis.setEnabled(bool(audioProvider)&&!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
+        prePostButton.setEnabled(bool(prePostControls)&&!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         question.setEnabled(!busy);clear.setEnabled(!busy);collective.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         speak.setEnabled(!busy&&safe&&!lastAnswer.isEmpty()&&!voiceStatus.preparing&&!voiceStatus.playing);
         stop.setEnabled(voiceStatus.preparing||voiceStatus.playing);
         if(voiceStatus.message.isNotEmpty()&&!busy)status.setText(voiceStatus.message,juce::dontSendNotification);
     }
-    VoiceEngine& voice;std::function<DialogueContext()> getContext;std::function<bool()> safeToSpeak,reducedMotion;juce::AudioDeviceManager* phraseDevice=nullptr;PhraseWorkshop::InsertPhrase phraseInsert;PhraseWorkshop::InsertEnsemble insertAll;PhraseWorkshop::InsertSong insertSong;
+    VoiceEngine& voice;std::function<DialogueContext()> getContext;std::function<bool()> safeToSpeak,reducedMotion;juce::AudioDeviceManager* phraseDevice=nullptr;PhraseWorkshop::InsertPhrase phraseInsert;PhraseWorkshop::InsertEnsemble insertAll;PhraseWorkshop::InsertSong insertSong;AudioSourceProvider audioProvider;PrePostControls prePostControls;std::unique_ptr<PrePostWindow> prePostWindow;
     FacePose displayed,transitionFrom;Activity lastActivity=Activity::Idle;double avatarStart=juce::Time::getMillisecondCounterHiRes(),transitionAt=avatarStart;
     Muse muse=Muse::Luma,lastSpeaker=Muse::Luma;int speed=100;DialogueHistory history,shared;
     TeamSpeechQueue speechQueue;bool requestGroup=false;juce::ToggleButton collective;
-    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop,settings;
+    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop,settings,audioAnalysis,prePostButton;
     std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
 };
 class DialogueWindow final:public juce::DocumentWindow{
 public:
-    DialogueWindow(VoiceEngine& voice,std::function<DialogueContext()> ctx,std::function<bool()> safe,std::function<void()> closed,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr,PhraseWorkshop::InsertPhrase insertPhrase={},PhraseWorkshop::InsertEnsemble ensembleInsert={},PhraseWorkshop::InsertSong songInsert={})
+    DialogueWindow(VoiceEngine& voice,std::function<DialogueContext()> ctx,std::function<bool()> safe,std::function<void()> closed,std::function<bool()> reduced={},juce::AudioDeviceManager* previewDevice=nullptr,PhraseWorkshop::InsertPhrase insertPhrase={},PhraseWorkshop::InsertEnsemble ensembleInsert={},PhraseWorkshop::InsertSong songInsert={},AudioSourceProvider audioSources={},PrePostControls prePost={})
         :juce::DocumentWindow(utf8("MUSES — CONVERSATION"),juce::Colour(0xff101821),juce::DocumentWindow::closeButton),onClose(std::move(closed)){
-        setUsingNativeTitleBar(true);setContentOwned(new DialoguePanel(voice,std::move(ctx),std::move(safe),std::move(reduced),previewDevice,std::move(insertPhrase),std::move(ensembleInsert),std::move(songInsert)),true);
+        setUsingNativeTitleBar(true);setContentOwned(new DialoguePanel(voice,std::move(ctx),std::move(safe),std::move(reduced),previewDevice,std::move(insertPhrase),std::move(ensembleInsert),std::move(songInsert),std::move(audioSources),std::move(prePost)),true);
         setResizable(true,false);setResizeLimits(480,460,1000,900);centreWithSize(560,540);
     }
     ~DialogueWindow()override{clearContentComponent();}
