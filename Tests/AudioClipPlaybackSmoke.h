@@ -114,6 +114,11 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             checkEnd(.175);
             auto shortened=native.getArrangementAudioClips(copy);
             if(shortened.size()!=2)throw std::runtime_error("end cache copied regions");
+            // Rejecting an invalid edit must not change the published end.
+            auto invalid=shortened;
+            invalid[1].id=invalid[0].id;
+            if(native.replaceAudioClips(copy,invalid))throw std::runtime_error("end cache invalid edit accepted");
+            checkEnd(.175);
             shortened.resize(1);
             if(!native.replaceAudioClips(copy,shortened))
                 throw std::runtime_error("end cache shorten");

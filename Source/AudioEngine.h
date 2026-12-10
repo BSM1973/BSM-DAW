@@ -664,7 +664,8 @@ private:
         juce::String fileName;
         juce::String clipId;
         std::vector<AudioClipMetadata> clipMetadata;
-        std::shared_ptr<const std::vector<AudioClipMetadata>> playbackClips;
+        // Maximum region end in seconds, published by the editing thread.
+        std::atomic<double> playbackEndSeconds{0.0};
     };
 
     static std::unique_ptr<AudioTrackState> prepareUniqueAudioVoice(const AudioClipMetadata&);

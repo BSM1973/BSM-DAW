@@ -144,7 +144,10 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
             for(const auto& clip:regions)voices->push_back(prepareAudioVoice(clip));
             track->clipMetadata=regions;
             track->regionVoices=voices;
-            track->playbackClips=std::make_shared<const std::vector<AudioClipMetadata>>(regions);
+            double endSeconds=0.0;
+            for(const auto& clip:regions)
+                endSeconds=juce::jmax(endSeconds,clip.startSeconds+clip.lengthSeconds);
+            track->playbackEndSeconds.store(endSeconds,std::memory_order_release);
             const auto& original=*tracks[(size_t)lane];
             track->gain.store(original.gain.load());track->pan.store(original.pan.load());
             track->muted.store(original.muted.load());track->solo.store(original.solo.load());
