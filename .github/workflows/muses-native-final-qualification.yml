@@ -1,0 +1,43 @@
+name: MUSES Native Final Qualification
+on:
+  push:
+    branches: ['qa/muses-song-final-structure-v0.2.55', 'qa/muses-collaboration-final-v0.2.57']
+  workflow_dispatch:
+jobs:
+  mac:
+    name: MUSES native macOS ARM64
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja ccache
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: liberty-ccache-arm64-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: |
+            liberty-ccache-arm64-${{ runner.os }}-
+      - run: python3 Tests/FrenchTextRegression.py
+      - name: Configure native ARM64 preview
+        run: |
+          cmake -S . -B build-fast -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBERTY_NATIVE_PREVIEW=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build native application
+        env:
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_COMPRESS: "true"
+          CCACHE_MAXSIZE: "2G"
+        run: cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
+      - name: Native MUSES editor and arrangement tests
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke'
+  windows:
+    name: MUSES native Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: python Tests/FrenchTextRegression.py
+      - run: cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DLIBERTY_NATIVE_PREVIEW=ON
+      - run: cmake --build build-win --config Release --parallel 2
+      - name: Native MUSES editor and arrangement tests
+        run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke"

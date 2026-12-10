@@ -1,0 +1,17 @@
+#pragma once
+#include <map>
+#include <array>
+#include <vector>
+#include <functional>
+#include <cmath>
+#include <memory>
+#include <atomic>
+#include <thread>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <algorithm>
+#include <chrono>
+#include <sstream>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_basics/juce_gui_basics.h>

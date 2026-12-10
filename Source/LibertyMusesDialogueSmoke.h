@@ -1,0 +1,456 @@
+#pragma once
+#include "LibertyMusesOrchestration.h"
+#include "LibertyMusesCollaboration.h"
+#include "LibertyMusesDialogueWindow.h"
+#include <cstdio>
+namespace liberty::muses {
+inline bool runDialogueSmoke(){
+    auto fail=[](const char* reason){std::fprintf(stderr,"MUSES DIALOGUE: %s\n",reason);return false;};
+    DialogueHistory memory;
+    for(auto id:identities)for(int i=0;i<12;++i)memory.add(id.id,"question "+juce::String(i),"answer "+juce::String(i));
+    for(auto id:identities)if(memory.get(id.id).size()!=8||memory.get(id.id).front().question!="question 4")return fail("bounded memory");
+    memory.clear(Muse::Luma);if(!memory.get(Muse::Luma).empty()||memory.get(Muse::Pulse).size()!=8)return fail("isolated memory");
+    DialogueContext ctx{Muse::Pulse,137.5,false,true,64,"Metal"};
+    const auto body=dialogueRequest(ctx,memory.get(Muse::Pulse),utf8("Quel rythme pour ce morceau ?"));
+    juce::var root;if(juce::JSON::parse(body,root).failed())return fail("request JSON");
+    const auto messages=root.getProperty("messages",juce::var());const auto* a=messages.getArray();
+    if(!a||a->size()!=18||root.getProperty("stream",true)!=juce::var(false))return fail("message inventory");
+    const auto system=a->getReference(0).getProperty("content",juce::var()).toString();
+    if(!system.contains("137.50")||!system.contains("PULSE")||!system.contains("Metal")||!system.contains("64"))return fail("actual context");
+    if(a->getReference(17).getProperty("content",juce::var()).toString()!=utf8("Quel rythme pour ce morceau ?"))return fail("question content");
+    const auto good=parseDialogueResponse(utf8("{\"choices\":[{\"message\":{\"content\":\"Essayez un rythme en doubles croches.\"}}]}"));
+    if(good.answer!=utf8("Essayez un rythme en doubles croches.")||good.error.isNotEmpty())return fail("model response");
+    for(const auto& bad:juce::StringArray{"{}","not json","{\"choices\":[{\"message\":{\"content\":null}}]}","{\"choices\":[{\"message\":{\"content\":\" \"}}]}"})
+        if(parseDialogueResponse(bad).error.isEmpty())return fail("invalid model response");
+    std::atomic<bool> cancelled{true};if(!askLocalModel(body,cancelled).cancelled)return fail("cancel before request");
+    struct TestNote{std::int64_t startTick,lengthTicks;int pitch,velocity;bool muted;int probability;};
+    const std::vector<TestNote> notes{{0,240,60,100,false,100},{0,240,64,100,false,100},{0,240,67,100,false,100},{241,120,62,80,false,100},{480,120,61,80,true,100}};
+    const auto facts=analyzeMusesClip(notes,960,false);
+    if(!facts.available||facts.notes!=4||facts.offGrid!=1||facts.simultaneous!=2||facts.density!=4.||facts.pitchClasses[0]!=1||facts.pitchClasses[4]!=1||facts.pitchClasses[7]!=1)return fail("active clip facts");
+    if(facts.lowPitch!=60||facts.highPitch!=67||facts.meanVelocity!=95.||std::abs(facts.meanDurationBeats-.21875)>1.e-9||std::abs(facts.durationWeights[0]-2./7.)>1.e-9)return fail("weighted context metrics");
+    const auto drums=analyzeMusesClip(notes,960,true);
+    if(!drums.available||!drums.percussion||std::any_of(drums.pitchClasses.begin(),drums.pitchClasses.end(),[](int n){return n!=0;}))return fail("percussion harmonic exclusion");
+    if(analyzeMusesClip(notes,0,false).available)return fail("invalid clip");
+    auto invalidNotes=notes;invalidNotes[0].lengthTicks=961;if(analyzeMusesClip(invalidNotes,960,false).available)return fail("out of range note duration");
+    invalidNotes=notes;invalidNotes[0].pitch=-1;if(analyzeMusesClip(invalidNotes,960,false).available)return fail("negative MIDI pitch");
+    ctx.project={true,2,3,4,7,8,3,1,facts};
+    ctx.project.inventoryAvailable=true;
+    ProjectTrackFacts inventoryTrack;inventoryTrack.instrument=true;inventoryTrack.lane=0;
+    inventoryTrack.sound=ProjectTrackSound::Plugin;inventoryTrack.clips=1;inventoryTrack.notes=4;
+    inventoryTrack.melodicNotes=4;inventoryTrack.lowPitch=60;inventoryTrack.highPitch=67;inventoryTrack.clipTicks=960;
+    ctx.project.tracks.push_back(inventoryTrack);
+    const auto enriched=dialogueRequest(ctx,{},utf8("Analyse musicale"));
+    juce::var parsedContext;
+    if(juce::JSON::parse(enriched,parsedContext).failed())return fail("project context JSON parse");
+    const auto inventoryContextMessages=parsedContext.getProperty("messages",juce::var());
+    const auto* contextMessages=inventoryContextMessages.getArray();
+    if(!contextMessages||contextMessages->isEmpty())return fail("project context messages");
+    const auto& systemMessage=contextMessages->getReference(0);
+    if(systemMessage.getProperty("role",juce::var()).toString()!="system")return fail("project context system role");
+    const auto systemText=systemMessage.getProperty("content",juce::var()).toString();
+    if(!systemText.contains("registre=60-67"))return fail("project inventory register");
+    if(!systemText.contains(utf8("plugin instrument identifié")))return fail("project inventory instrument UTF-8");
+    if(!systemText.contains(utf8("densité par noire de clip=4.00")))return fail("project inventory density UTF-8");
+    if(!systemText.contains("7/8")||!systemText.contains("2/3/4")||!systemText.contains("4.00")||!systemText.contains("1/16"))return fail("project context serialization");
+    if(!systemText.contains(utf8("inventaire borné de clips MIDI natifs enregistrés")))return fail("project inventory scope UTF-8");
+    int routes=0;
+    for(auto lead:identities)for(const auto& query:juce::StringArray{"rythme batterie","accord harmonie","arrangement refrain","synth filtre","apprendre","inconnu"}){
+        auto plan=planTeam(lead.id,query);
+        if(plan.size<2||plan.size>3||plan.members[0]!=lead.id)return fail("team routing");
+        for(int i=0;i<plan.size;++i)for(int j=i+1;j<plan.size;++j)if(plan.members[size_t(i)]==plan.members[size_t(j)])return fail("duplicate speaker");
+        ++routes;
+    }
+    std::atomic<bool> teamCancel{false};int calls=0;
+    const auto plan=planTeam(Muse::Luma,utf8("rythme et harmonie"));
+    auto team=runTeam(ctx,plan,{},utf8("rythme et harmonie"),teamCancel,[&](const juce::String& body,const std::atomic<bool>&){
+        ++calls;if(calls>1&&!body.contains("Conseil test"))return DialogueResult{{},"missing preceding reply",false};
+        return DialogueResult{utf8("Conseil test ")+juce::String(calls),{},false};
+    });
+    if(team.turns.size()!=3||calls!=3||team.error.isNotEmpty())return fail("sequential team dialogue");
+    TeamSpeechQueue queue;queue.assign(team.turns);
+    for(const auto& turn:team.turns){const auto next=queue.next();if(!next||next->speaker!=turn.speaker||next->answer!=turn.answer)return fail("speech order");}
+    if(!queue.empty()||queue.next())return fail("speech queue bound");
+    queue.assign(team.turns);queue.clear();if(queue.next())return fail("cancel speech queue");
+    calls=0;teamCancel.store(false);
+    const auto cancelledTeam=runTeam(ctx,plan,{},"test",teamCancel,[&](const juce::String&,const std::atomic<bool>&){++calls;teamCancel.store(true);return DialogueResult{"ignored",{},false};});
+    if(!cancelledTeam.cancelled||!cancelledTeam.turns.empty()||calls!=1)return fail("cancel team inference");
+    std::printf("MUSES TEAM: %d routes, serial model calls, shared context, playback queue and cancellation; project MIDI pitch/rhythm facts passed (mock inference only)\n",routes);
+    const auto phrase=generatePhrase({2,true,PhraseKind::Harmony,1,65});
+    juce::MemoryOutputStream midi;
+    if(!writeMusesPhraseMidi(phrase,137.5,midi))return fail("phrase MIDI export");
+    juce::MemoryInputStream input(midi.getData(),midi.getDataSize(),false);juce::MidiFile parsed;
+    if(!parsed.readFrom(input)||parsed.getTimeFormat()!=Phrase::ppq||parsed.getNumTracks()!=1)return fail("phrase MIDI round trip");
+    const auto* seq=parsed.getTrack(0);int on=0,off=0;
+    for(int i=0;i<seq->getNumEvents();++i){const auto& msg=seq->getEventPointer(i)->message;if(msg.isNoteOn())++on;else if(msg.isNoteOff())++off;}
+    if(on!=int(phrase.notes.size())||off!=on)return fail("phrase MIDI note inventory");
+    DialogueContext workshopContext=ctx;workshopContext.project.numerator=4;workshopContext.project.denominator=4;
+    PhraseWorkshop workshop(workshopContext);workshop.setSize(620,554);workshop.generateNow();
+    if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase())||!workshop.createComponentSnapshot(workshop.getLocalBounds(),true,1.f).isValid())return fail("native phrase workshop");
+    juce::ComboBox* creativeSelector=nullptr;juce::ComboBox* articulationSelector=nullptr;
+    juce::ComboBox* kindSelector=nullptr;juce::ComboBox* variantSelector=nullptr;juce::Slider* intensity=nullptr;
+    for(int i=0;i<workshop.getNumChildComponents();++i){
+        if(auto* box=dynamic_cast<juce::ComboBox*>(workshop.getChildComponent(i))){
+            if(box->getItemText(0)==utf8("Mélodie"))kindSelector=box;
+            if(box->getItemText(0)=="Variante 1")variantSelector=box;
+            if(box->getItemText(0)=="Progressions classiques")creativeSelector=box;
+            if(box->getItemText(0)=="Articulation originale")articulationSelector=box;
+        }
+        if(auto* slider=dynamic_cast<juce::Slider*>(workshop.getChildComponent(i)))if(slider->getTooltip()==utf8("Intensité des vélocités MIDI"))intensity=slider;
+    }
+    if(!kindSelector||!variantSelector||!intensity)return fail("bank controls");
+    for(int k=1;k<=3;++k)for(int v=1;v<=3;++v){
+        kindSelector->setSelectedId(k,juce::dontSendNotification);kindSelector->onChange();
+        variantSelector->setSelectedId(v,juce::dontSendNotification);variantSelector->onChange();
+        if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("retained bank selection");
+    }
+    intensity->setValue(90,juce::dontSendNotification);intensity->onValueChange();
+    if(workshop.hasBank()||!workshop.currentPhrase().notes.empty())return fail("energy invalidates bank");
+    workshop.generateNow();
+    if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("bank regeneration");
+    if(!creativeSelector||!articulationSelector)return fail("creative controls");
+    for(int family=1;family<=9;++family)for(int articulation=1;articulation<=3;++articulation){
+        creativeSelector->setSelectedId(family,juce::dontSendNotification);creativeSelector->onChange();
+        articulationSelector->setSelectedId(articulation,juce::dontSendNotification);articulationSelector->onChange();
+        if(workshop.hasBank())return fail("creative invalidation");
+        workshop.generateNow();if(!workshop.hasBank()||!validPhrase(workshop.currentPhrase()))return fail("creative native generation");
+    }
+    kindSelector->setSelectedId(4,juce::dontSendNotification);kindSelector->onChange();
+    if(!validPhrase(workshop.currentPhrase())||workshop.currentPhrase().notes.size()>8)return fail("native counterpoint selection");
+    for(bool bridge:{false,true}){
+        const auto song=makeMusesSong(2,true,65,1,0,bridge);
+        juce::MemoryOutputStream bytes;
+        if(!writeMusesSongMidi(song,137.5,bytes))return fail("song MIDI export");
+        juce::MemoryInputStream stream(bytes.getData(),bytes.getDataSize(),false);juce::MidiFile file;
+        if(!file.readFrom(stream)||file.getNumTracks()!=5||file.getTimeFormat()!=Phrase::ppq)return fail("song MIDI track inventory");
+        for(int k=0;k<4;++k){
+            const auto* seq=file.getTrack(k+1);size_t on=0,off=0;
+            for(int i=0;i<seq->getNumEvents();++i){
+                const auto& m=seq->getEventPointer(i)->message;
+                if(m.isNoteOn()){
+                    if(m.getChannel()!=k+1)return fail("song MIDI channel");
+                    const auto& notes=song.tracks[size_t(k)];
+                    if(std::none_of(notes.begin(),notes.end(),[&](const auto& n){return n.tick==int(m.getTimeStamp())&&n.pitch==m.getNoteNumber()&&n.velocity==int(m.getVelocity());}))return fail("song MIDI note");
+                    ++on;
+                }else if(m.isNoteOff())++off;
+            }
+            if(on!=song.tracks[size_t(k)].size()||off!=on)return fail("song MIDI note count");
+        }
+    }
+    int exportedChoice=-1,previewedChoice=-1,insertedChoice=-1,previewStops=0;
+    SongCollaborationOptions exportedProposal,previewedProposal,insertedProposal;
+    MusesSongEditor editor(65,true,[&](SongSections,SongMix,SongCollaborationOptions choice){exportedChoice=int(choice.orchestration);exportedProposal=choice;},
+        [&](SongSections,SongMix,SongCollaborationOptions choice){previewedChoice=int(choice.orchestration);previewedProposal=choice;return true;},
+        [&]{++previewStops;},[]{return true;},
+        [&](SongSections,SongMix,SongCollaborationOptions choice,juce::Component&){insertedChoice=int(choice.orchestration);insertedProposal=choice;});
+    const auto find=[&](const char* id)->juce::Component*{
+        for(int i=0;i<editor.getNumChildComponents();++i)if(editor.getChildComponent(i)->getComponentID()==id)return editor.getChildComponent(i);
+        return nullptr;
+    };
+    auto* sectionSelect=dynamic_cast<juce::ComboBox*>(find("muses-song-section"));
+    auto* roleSelect=dynamic_cast<juce::ComboBox*>(find("muses-song-role"));
+    auto* add=dynamic_cast<juce::TextButton*>(find("muses-song-add"));
+    auto* remove=dynamic_cast<juce::TextButton*>(find("muses-song-remove"));
+    auto* up=dynamic_cast<juce::TextButton*>(find("muses-song-up"));
+    auto* down=dynamic_cast<juce::TextButton*>(find("muses-song-down"));
+    if(!sectionSelect||!roleSelect||!add||!remove||!up||!down)return fail("song edit control inventory");
+    sectionSelect->setSelectedId(1,juce::dontSendNotification);sectionSelect->onChange();
+    roleSelect->setSelectedId(3,juce::dontSendNotification);roleSelect->onChange();
+    if(add->isEnabled()||remove->isEnabled()||up->isEnabled()||down->isEnabled())return fail("song protected intro controls");
+    sectionSelect->setSelectedId(2,juce::dontSendNotification);sectionSelect->onChange();
+    roleSelect->setSelectedId(1,juce::dontSendNotification);roleSelect->onChange();
+    if(!add->isEnabled())return fail("song add disabled");
+    add->onClick();
+    if(editor.sections().size()!=6||editor.sections()[2].role!=SongRole::Verse)return fail("song add action");
+    if(!down->isEnabled())return fail("song move down disabled");
+    down->onClick();
+    if(editor.sections()[3].role!=SongRole::Verse)return fail("song move down action");
+    if(!up->isEnabled())return fail("song move up disabled");
+    up->onClick();
+    if(editor.sections()[2].role!=SongRole::Verse||!remove->isEnabled())return fail("song move up action");
+    remove->onClick();
+    if(editor.sections().size()!=5)return fail("song remove action");
+    for(int i=0;i<3;++i){
+        sectionSelect->setSelectedId(2,juce::dontSendNotification);sectionSelect->onChange();
+        if(!add->isEnabled())return fail("song add capacity");
+        add->onClick();
+    }
+    if(editor.sections().size()!=8||add->isEnabled()||customSongBars(editor.sections())!=32)return fail("song eight-section capacity");
+    auto* aProfile=dynamic_cast<juce::ComboBox*>(find("muses-song-profile-a"));
+    auto* bProfile=dynamic_cast<juce::ComboBox*>(find("muses-song-profile-b"));
+    auto* ab=dynamic_cast<juce::ComboBox*>(find("muses-song-ab"));
+    auto* songExportControl=dynamic_cast<juce::TextButton*>(find("muses-song-export"));
+    auto* songListenControl=dynamic_cast<juce::TextButton*>(find("muses-song-listen"));
+    auto* songInsertControl=dynamic_cast<juce::TextButton*>(find("muses-song-insert"));
+    if(!aProfile||!bProfile||!ab||!songExportControl||!songListenControl||!songInsertControl||
+       editor.orchestration()!=SongOrchestrationChoice::Original)return fail("orchestration UI inventory/default");
+    songExportControl->onClick();if(exportedChoice!=0)return fail("orchestration original callback");
+    aProfile->setSelectedId(3,juce::dontSendNotification);aProfile->onChange();
+    bProfile->setSelectedId(5,juce::dontSendNotification);bProfile->onChange();
+    songListenControl->onClick();if(previewedChoice!=2||songExportControl->isEnabled())return fail("orchestration A preview");
+    ab->setSelectedId(2,juce::dontSendNotification);ab->onChange();
+    if(previewStops!=1||editor.orchestration()!=SongOrchestrationChoice::Cinematic||!songExportControl->isEnabled())return fail("orchestration B cancels A");
+    songExportControl->onClick();songInsertControl->onClick();
+    if(exportedChoice!=4||insertedChoice!=4)return fail("orchestration B export/insert");
+    ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
+    if(editor.orchestration()!=SongOrchestrationChoice::Pop||bProfile->getSelectedId()!=5)return fail("orchestration A/B retention");
+    std::printf("MUSES ORCHESTRATION UI: original default, independent A/B, preview cancellation, export and insertion routing passed\n");
+    auto* page=dynamic_cast<juce::TextButton*>(find("muses-song-collaboration-page"));
+    auto* styleControl=dynamic_cast<juce::ComboBox*>(find("muses-song-collaboration-style"));
+    auto* rhythmControl=dynamic_cast<juce::Slider*>(find("muses-song-rhythm"));
+    auto* melodyControl=dynamic_cast<juce::Slider*>(find("muses-song-melody"));
+    auto* bassAdvice=dynamic_cast<juce::Label*>(find("muses-song-advice-2"));
+    if(!page||!styleControl||!rhythmControl||!melodyControl||!bassAdvice||
+       editor.proposal().collaboration.rhythm||editor.proposal().collaboration.melody)return fail("collaboration controls/default");
+    page->onClick();
+    if(sectionSelect->isVisible()||!rhythmControl->isVisible()||!bassAdvice->isVisible())return fail("collaboration page visibility");
+    styleControl->setSelectedId(3,juce::dontSendNotification);styleControl->onChange();
+    rhythmControl->setValue(73,juce::dontSendNotification);rhythmControl->onValueChange();
+    melodyControl->setValue(27,juce::dontSendNotification);melodyControl->onValueChange();
+    if(!bassAdvice->getText().contains(juce::String::fromUTF8("Basse électrique")))return fail("collaboration instrument labels");
+    songListenControl->onClick();
+    if(previewedProposal.collaboration.rhythm!=73||previewedProposal.collaboration.melody!=27||previewedProposal.collaboration.style!=CollaborationStyle::Soul)return fail("collaboration preview A");
+    ab->setSelectedId(2,juce::dontSendNotification);ab->onChange();
+    if(previewStops!=2||rhythmControl->getValue()!=0.||melodyControl->getValue()!=0.)return fail("collaboration B independent");
+    styleControl->setSelectedId(4,juce::dontSendNotification);styleControl->onChange();
+    rhythmControl->setValue(19,juce::dontSendNotification);rhythmControl->onValueChange();
+    melodyControl->setValue(96,juce::dontSendNotification);melodyControl->onValueChange();
+    songExportControl->onClick();songInsertControl->onClick();
+    if(exportedProposal.collaboration.rhythm!=19||insertedProposal.collaboration.melody!=96||insertedProposal.collaboration.style!=CollaborationStyle::Cinematic||
+       exportedProposal.orchestration!=insertedProposal.orchestration)return fail("collaboration B export/insert");
+    ab->setSelectedId(1,juce::dontSendNotification);ab->onChange();
+    if(rhythmControl->getValue()!=73.||melodyControl->getValue()!=27.||styleControl->getSelectedId()!=3)return fail("collaboration A recall");
+    for(int i=0;i<editor.getNumChildComponents();++i){
+        auto* a=editor.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!editor.getLocalBounds().contains(a->getBounds()))return fail("collaboration editor bounds");
+        for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("collaboration editor overlap");}
+    }
+    if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("collaboration editor snapshot");
+    page->onClick();
+    if(!sectionSelect->isVisible()||rhythmControl->isVisible()||editor.sections().size()!=8)return fail("collaboration return structure");
+    std::printf("MUSES COLLABORATION UI: separate page, A/B strength and style retention, instrument advice, callback routing, bounds and snapshot passed\n");
+    auto customPlan=editor.sections();customPlan[0].bars=2;customPlan[1].bars=8;customPlan.back().bars=2;
+    const auto custom=makeCustomSong(2,true,1,0,customPlan);
+    SongMix customMix;customMix.enabled[1]=false;customMix.gain[2]=50;
+    const auto arranged=orchestrateCustomSong(custom,OrchestrationProfile::Cinematic);
+    if(!arranged.available||!validCustomSong(arranged.song)||arranged.song.bars!=custom.bars)return fail("orchestration native bridge");
+    const auto collaborative=collaborateCustomSong(custom,{2,true,CollaborationStyle::Soul,100,100,42});
+    if(!collaborative.available||!coherentCollaboration(custom,collaborative.song,{2,true,CollaborationStyle::Soul,100,100,42}))return fail("collaboration native bridge");
+    juce::MemoryOutputStream collaborationBytes;
+    if(!writeMusesCustomSongMidi(collaborative.song,customMix,137.5,collaborationBytes))return fail("collaboration native MIDI export");
+    juce::MemoryInputStream collaborationStream(collaborationBytes.getData(),collaborationBytes.getDataSize(),false);
+    juce::MidiFile collaborationFile;
+    if(!collaborationFile.readFrom(collaborationStream)||collaborationFile.getNumTracks()!=5||collaborationFile.getTimeFormat()!=Phrase::ppq)return fail("collaboration native MIDI readback");
+    std::printf("MUSES COLLABORATION ENGINE: candidate score and native MIDI export passed\n");
+    juce::MemoryOutputStream arrangedBytes;
+    if(!writeMusesCustomSongMidi(arranged.song,customMix,137.5,arrangedBytes))return fail("orchestration native MIDI export");
+    juce::MemoryInputStream arrangedStream(arrangedBytes.getData(),arrangedBytes.getDataSize(),false);juce::MidiFile arrangedFile;
+    if(!arrangedFile.readFrom(arrangedStream)||arrangedFile.getNumTracks()!=5||arrangedFile.getTimeFormat()!=Phrase::ppq)return fail("orchestration MIDI readback");
+    juce::MemoryOutputStream customBytes;
+    if(!writeMusesCustomSongMidi(custom,customMix,137.5,customBytes))return fail("custom song MIDI write");
+    juce::MemoryInputStream customStream(customBytes.getData(),customBytes.getDataSize(),false);juce::MidiFile customFile;
+    if(!customFile.readFrom(customStream)||customFile.getNumTracks()!=5||customFile.getTimeFormat()!=Phrase::ppq)return fail("custom song MIDI tracks");
+    const auto mixed=renderSongMixMidi(custom,customMix);
+    for(int k=0;k<4;++k){
+        const auto* seq=customFile.getTrack(k+1);size_t on=0,off=0;
+        for(int i=0;i<seq->getNumEvents();++i){
+            const auto& m=seq->getEventPointer(i)->message;
+            if(m.isNoteOn()){
+                const auto& notes=mixed[size_t(k)];
+                if(m.getChannel()!=k+1||std::none_of(notes.begin(),notes.end(),[&](const auto& n){return n.tick==int(m.getTimeStamp())&&n.pitch==m.getNoteNumber()&&n.velocity==int(m.getVelocity());}))return fail("custom song mix MIDI event");
+                ++on;
+            }else if(m.isNoteOff())++off;
+        }
+        if(on!=mixed[size_t(k)].size()||off!=on)return fail("custom song mix MIDI count");
+    }
+    for(int i=0;i<editor.getNumChildComponents();++i){
+        auto* a=editor.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!editor.getLocalBounds().contains(a->getBounds()))return fail("song editor bounds");
+        for(int j=i+1;j<editor.getNumChildComponents();++j){auto* b=editor.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("song editor overlap");}
+    }
+    if(!editor.createComponentSnapshot(editor.getLocalBounds(),true,1.f).isValid())return fail("song editor snapshot");
+    std::printf("MUSES SONG: native counterpoint, eight-section edit actions, protected controls, geometry and MIDI export passed\n");
+    std::printf("MUSES CREATIVE UI: 27 profile combinations and regeneration passed\n");
+    std::printf("MUSES BANK UI: 9 retained selections, intensity invalidation and regeneration passed\n");
+    for(int i=0;i<workshop.getNumChildComponents();++i){
+        auto* a=workshop.getChildComponent(i);if(!a->isVisible())continue;
+        if(a->getBounds().isEmpty()||!workshop.getLocalBounds().contains(a->getBounds()))return fail("phrase workshop bounds");
+        for(int j=i+1;j<workshop.getNumChildComponents();++j){auto* b=workshop.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("phrase workshop overlap");}
+    }
+    std::printf("MUSES COLLABORATION: native workshop, MIDI export and round trip passed\n");
+    std::atomic<bool> previewCancel{false};
+    {
+        const auto songAudio=makeCustomSong(0,false,0,0,defaultCustomSongSections(65,false));
+        SongMix audioMix;audioMix.enabled={{true,false,false,false}};
+        const auto a=renderCustomSongPreview(songAudio,audioMix,400.,previewCancel);
+        audioMix.gain[0]=50;
+        const auto b=renderCustomSongPreview(songAudio,audioMix,400.,previewCancel);
+        if(!a||!b||a->getNumChannels()!=2||a->getNumSamples()!=songPreviewFrames(songAudio.bars,400.))return fail("full song PCM dimensions");
+        for(int ch=0;ch<2;++ch)for(int n=0;n<a->getNumSamples();n+=127)
+            if(std::abs(a->getSample(ch,n)*.5f-b->getSample(ch,n))>1.e-6f)return fail("full song audio gain");
+        const auto reduced=renderCustomSongPreview(songAudio,audioMix,400.,previewCancel,16000);
+        if(!reduced||reduced->getNumChannels()!=2||reduced->getNumSamples()!=songPreviewFrames(songAudio.bars,400.,16000)||
+           std::abs(double(reduced->getNumSamples())/16000.-double(a->getNumSamples())/44100.)>1./16000.||
+           reduced->getMagnitude(0,reduced->getNumSamples())<=0.f)return fail("adaptive native PCM duration");
+        previewCancel.store(true);
+        if(renderCustomSongPreview(songAudio,audioMix,400.,previewCancel))return fail("full song cancellation");
+        previewCancel.store(false);
+    }
+    std::printf("MUSES SONG AUDIO: native stereo PCM, gain and cancellation passed; physical output not tested\n");
+    int previewChecks=0;
+    for(int kind=0;kind<3;++kind)for(double bpm:{90.,120.,180.}){
+        auto score=generatePhrase({2,true,PhraseKind(kind),1,65});
+        auto audio=renderPhrasePreview(score,bpm,previewCancel);
+        if(!audio||audio->getNumChannels()!=2||audio->getNumSamples()!=int(std::lround(44100.*960./bpm)))return fail("phrase preview length");
+        const auto peak=audio->getMagnitude(0,audio->getNumSamples());
+        if(!std::isfinite(peak)||peak<=0.f||peak>.70001f)return fail("phrase preview peak");
+        if(audio->getSample(0,0)!=0.f||audio->getSample(0,audio->getNumSamples()-1)!=0.f)return fail("phrase preview edges");
+        for(int i=0;i<audio->getNumSamples();i+=97)if(audio->getSample(0,i)!=audio->getSample(1,i))return fail("phrase preview stereo");
+        ++previewChecks;
+    }
+    previewCancel.store(true);
+    if(renderPhrasePreview(phrase,120.,previewCancel))return fail("phrase preview cancellation");
+    previewCancel.store(false);
+    if(renderPhrasePreview(phrase,0.,previewCancel)||renderPhrasePreview(Phrase{},120.,previewCancel))return fail("phrase preview invalid input");
+    std::printf("MUSES PHRASE PREVIEW: %d PCM renders, length, peak, stereo, cancellation and invalid inputs passed; physical output not tested\n",previewChecks);
+    const auto coordinated=makePhraseBank(2,true,90);
+    int ensembleChecks=0;size_t maxBuffer=0;double elapsedMs=0.;
+    const auto beginEnsemble=std::chrono::steady_clock::now();
+    for(int variant=0;variant<3;++variant){
+        std::array<Phrase,3> parts;
+        for(int k=0;k<3;++k)parts[size_t(k)]=*coordinated.get(k,variant);
+        for(double bpm:{20.,90.,120.,180.,400.}){
+            auto mix=renderPhraseEnsemble(parts,7,bpm,previewCancel);
+            if(!mix||mix->getNumChannels()!=2||mix->getNumSamples()!=int(std::lround(44100.*960./bpm)))return fail("ensemble duration");
+            bool stereo=false;
+            for(int ch=0;ch<2;++ch){
+                if(mix->getSample(ch,0)!=0.f||mix->getSample(ch,mix->getNumSamples()-1)!=0.f)return fail("ensemble edge");
+                const float peak=mix->getMagnitude(ch,mix->getNumSamples());
+                if(!std::isfinite(peak)||peak<=0.f||peak>.70001f)return fail("ensemble peak");
+                for(int n=0;n<mix->getNumSamples();n+=97){
+                    if(!std::isfinite(mix->getSample(ch,n)))return fail("ensemble finite PCM");
+                    stereo=stereo||std::abs(mix->getSample(0,n)-mix->getSample(1,n))>1.e-5f;
+                }
+            }
+            if(!stereo)return fail("ensemble stereo panorama");
+            maxBuffer=std::max(maxBuffer,size_t(mix->getNumSamples())*2*sizeof(float));++ensembleChecks;
+        }
+        for(unsigned mask=1;mask<=7;++mask){
+            auto a=renderPhraseEnsemble(parts,mask,180.,previewCancel,{{1.f,1.f,1.f}});
+            auto b=renderPhraseEnsemble(parts,mask,180.,previewCancel,{{.25f,.25f,.25f}});
+            if(!a||!b)return fail("preview mixer masks");
+            for(int ch=0;ch<2;++ch)for(int n=0;n<a->getNumSamples();n+=127)
+                if(std::abs(a->getSample(ch,n)*.25f-b->getSample(ch,n))>1.e-5f)return fail("preview mixer gain");
+        }
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{0.f,0.f,0.f}}))return fail("silent ensemble accepted");
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{1.f,-1.f,1.f}}))return fail("negative ensemble gain accepted");
+        if(renderPhraseEnsemble(parts,1,120.,previewCancel,{{0.f,1.f,1.f}}))return fail("masked silent ensemble accepted");
+        if(renderPhraseEnsemble(parts,7,120.,previewCancel,{{1.f,1.01f,1.f}}))return fail("excess ensemble gain accepted");
+        juce::MemoryOutputStream bytes;if(!writeMusesEnsembleMidi(parts,137.5,bytes))return fail("ensemble MIDI write");
+        juce::MemoryInputStream stream(bytes.getData(),bytes.getDataSize(),false);juce::MidiFile file;
+        if(!file.readFrom(stream)||file.getNumTracks()!=4||file.getTimeFormat()!=Phrase::ppq)return fail("ensemble MIDI track inventory");
+        for(int k=0;k<3;++k){
+            const auto* seq=file.getTrack(k+1);int count=0;
+            for(int i=0;i<seq->getNumEvents();++i){
+                const auto& m=seq->getEventPointer(i)->message;
+                if(!m.isNoteOn())continue;
+                if(m.getChannel()!=k+1)return fail("ensemble MIDI channel");
+                const auto it=std::find_if(parts[size_t(k)].notes.begin(),parts[size_t(k)].notes.end(),[&](const auto& n){return n.tick==int(m.getTimeStamp())&&n.pitch==m.getNoteNumber()&&n.velocity==int(m.getVelocity());});
+                if(it==parts[size_t(k)].notes.end())return fail("ensemble MIDI note");++count;
+            }
+            if(count!=int(parts[size_t(k)].notes.size()))return fail("ensemble MIDI count");
+        }
+        previewCancel.store(true);if(renderPhraseEnsemble(parts,7,120.,previewCancel))return fail("ensemble cancellation");previewCancel.store(false);
+        if(renderPhraseEnsemble(parts,0,120.,previewCancel)||renderPhraseEnsemble(parts,8,120.,previewCancel))return fail("ensemble invalid mask");
+        parts[0]={};if(renderPhraseEnsemble(parts,7,120.,previewCancel))return fail("ensemble invalid part");
+    }
+    elapsedMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-beginEnsemble).count();
+    std::printf("MUSES ENSEMBLE: %d PCM renders, 3 multitrack MIDI round trips, cancellation; elapsed_ms=%.3f peak_single_pcm_bytes=%zu; physical playback not tested\n",ensembleChecks,elapsedMs,maxBuffer);
+    // Real sample blocks drive acoustic shapes. These are test signals,
+    // not phoneme ground truth or a physical playback test.
+    juce::AudioBuffer<float> pcm(2,960);
+    juce::AudioSourceChannelInfo block(&pcm,0,960);
+    const std::array<double,5> levels{{0.,.008,.2,.2,.2}};
+    const std::array<double,5> frequencies{{200.,200.,2000.,200.,10000.}};
+    const std::array<Viseme,5> expected{{Viseme::Rest,Viseme::Closed,Viseme::Open,Viseme::Rounded,Viseme::Spread}};
+    for(size_t n=0;n<expected.size();++n){
+        for(int ch=0;ch<2;++ch)for(int i=0;i<960;++i)
+            pcm.setSample(ch,i,float(levels[n]*std::sin(6.283185307179586*frequencies[n]*i/48000.)));
+        const auto cue=measureSpeechBlock(block);
+        if(cue.shape!=expected[n])return fail("acoustic mouth classification");
+        const auto packed=unpackMouth(packMouth(cue));
+        if(packed.shape!=cue.shape||std::abs(packed.envelope-cue.envelope)>2.e-5f)return fail("atomic cue encoding");
+    }
+    int freshnessChecks=0;
+    for(auto shape:expected)for(bool playing:{false,true})for(bool reduced:{false,true})
+        for(double age:{-.01,0.,.1,.25,.251,1.,std::numeric_limits<double>::quiet_NaN()}){
+            const auto cue=freshMouth({.65f,shape},playing,age,reduced);
+            const bool fresh=playing&&!reduced&&std::isfinite(age)&&age>=0.&&age<=.25;
+            if(cue.shape!=(fresh?shape:Viseme::Rest)||cue.envelope!=(fresh?.65f:0.f))return fail("stale cue gate");
+            ++freshnessChecks;
+        }
+    juce::AudioDeviceManager device;VoiceEngine voice(device);
+    LocalSettingsPanel localSettings(LocalPreferences{});
+    localSettings.setSize(550,490);
+    for(int i=0;i<localSettings.getNumChildComponents();++i){
+        const auto* child=localSettings.getChildComponent(i);
+        if(!localSettings.getLocalBounds().contains(child->getBounds())||child->getBounds().isEmpty())return fail("local settings bounds");
+        for(int j=i+1;j<localSettings.getNumChildComponents();++j)
+            if(child->getBounds().intersects(localSettings.getChildComponent(j)->getBounds()))return fail("local settings overlap");
+    }
+    if(!localSettings.createComponentSnapshot(localSettings.getLocalBounds(),true,1.f).isValid())return fail("native local settings render");
+    DialoguePanel panel(voice,[&]{return ctx;},[]{return true;},[]{return true;});
+    panel.configure(Muse::Pulse,100,utf8("Quel rythme ?"));
+    for(auto size:std::array<std::array<int,2>,3>{{{{480,460}},{{560,540}},{{760,650}}}}){
+        panel.setSize(size[0],size[1]);
+        for(int i=0;i<panel.getNumChildComponents();++i){
+            auto* child=panel.getChildComponent(i);if(!child->isVisible())continue;
+            if(child->getBounds().isEmpty()||!panel.getLocalBounds().contains(child->getBounds()))return fail("dialogue geometry");
+            for(int j=i+1;j<panel.getNumChildComponents();++j){auto* other=panel.getChildComponent(j);if(other->isVisible()&&child->getBounds().intersects(other->getBounds()))return fail("dialogue overlap");}
+        }
+        if(!panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid())return fail("native dialogue snapshot");
+    }
+    juce::ToggleButton* group=nullptr;
+    for(int i=0;i<panel.getNumChildComponents();++i)if(auto* b=dynamic_cast<juce::ToggleButton*>(panel.getChildComponent(i)))group=b;
+    if(!group)return fail("collective control");
+    group->setToggleState(true,juce::dontSendNotification);group->onClick();
+    for(auto size:std::array<std::array<int,2>,3>{{{{480,460}},{{560,540}},{{760,650}}}}){
+        panel.setSize(size[0],size[1]);
+        for(int i=0;i<panel.getNumChildComponents();++i){
+            auto* a=panel.getChildComponent(i);if(!a->isVisible())continue;
+            if(a->getBounds().isEmpty()||!panel.getLocalBounds().contains(a->getBounds()))return fail("collective geometry");
+            for(int j=i+1;j<panel.getNumChildComponents();++j){auto* b=panel.getChildComponent(j);if(b->isVisible()&&a->getBounds().intersects(b->getBounds()))return fail("collective overlap");}
+        }
+        if(!panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid())return fail("collective snapshot");
+    }
+    int avatarFrames=0;
+    std::size_t peakImageBytes=0;
+    const auto start=std::chrono::steady_clock::now();const auto cpu=std::clock();
+    for(auto id:identities)for(float scale:{.75f,1.f,1.25f}){
+        juce::Image rest(juce::Image::ARGB,juce::roundToInt(104*scale),juce::roundToInt(104*scale),true);
+        {juce::Graphics g(rest);g.addTransform(juce::AffineTransform::scale(scale));
+            drawMuseAvatar(g,{0,0,104,104},id.id,{},facePose(id.id,Activity::Idle,{},true));}
+        ++avatarFrames;
+        for(auto shape:{Viseme::Open,Viseme::Rounded,Viseme::Spread}){
+            juce::Image image(juce::Image::ARGB,rest.getWidth(),rest.getHeight(),true);
+            {juce::Graphics g(image);g.addTransform(juce::AffineTransform::scale(scale));
+                drawMuseAvatar(g,{0,0,104,104},id.id,{},facePose(id.id,Activity::Speaking,{},false,{id.id,true,.8,0.}),{.8f,shape});}
+            int changed=0;
+            for(int y=int(58*scale);y<int(66*scale);++y)for(int x=int(39*scale);x<int(65*scale);++x)
+                if(image.getPixelAt(x,y)!=rest.getPixelAt(x,y))++changed;
+            if(changed==0)return fail("visible mouth motion");
+            peakImageBytes=std::max(peakImageBytes,size_t(image.getWidth())*size_t(image.getHeight())*4);
+            ++avatarFrames;
+        }
+    }
+    // Stop command must not leave the voice/telemetry active even if a
+    // synthesis job is unavailable or cancelled before device playback.
+    voice.start(Muse::Pulse,100,utf8("Test de la parole."));
+    voice.stop();const auto stopped=voice.poll();
+    if(stopped.playing||stopped.preparing||stopped.envelope!=0.||stopped.viseme!=Viseme::Rest)return fail("voice stop clears telemetry");
+    std::printf("MUSES LIP: 5 PCM shapes, %d freshness cases, %d avatar frames, elapsed_ms=%.3f process_cpu_ms=%.3f max_avatar_image_bytes=%zu; phonetic alignment and physical speech not tested\n",
+        freshnessChecks,avatarFrames,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count(),1000.*double(std::clock()-cpu)/CLOCKS_PER_SEC,peakImageBytes);
+    if(avatarFrames!=60||freshnessChecks!=140)return fail("lip qualification inventory");
+    std::printf("MUSES DIALOGUE: 5 isolated histories, 8 turns each, read-only context, JSON response validation, cancellation and 3 native layouts passed; actual local model inference and reply audio not tested\n");
+    return true;
+}
+}
