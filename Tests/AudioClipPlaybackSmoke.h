@@ -90,6 +90,38 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                native.getArrangementAudioClips(0).front().id!="native-source-a")
                 throw std::runtime_error("native tail removal");
         }
+        // Arrangement end must follow the copied track, not its cleared source.
+        {
+            AudioEngine native;
+            auto early=clip,late=clip;
+            early.id="end-cache-early";early.startSeconds=0.;
+            late.id="end-cache-late";late.startSeconds=.075;
+            if(!native.replaceAudioClips(0,{early,late}))
+                throw std::runtime_error("end cache source setup");
+            juce::AudioBuffer<float> scratch(2,128);
+            if(!native.renderOfflineForTesting(scratch,48000,128))
+                throw std::runtime_error("end cache render preparation");
+            std::vector<int> copies;
+            if(!native.duplicateAudioTracksNative({0},copies)||copies.size()!=1)
+                throw std::runtime_error("end cache duplicate");
+            const int copy=copies.front();
+            native.clearAudioTrack(0);
+            auto checkEnd=[&](double expected){
+                native.setCurrentTimeSeconds(10.);
+                if(std::abs(native.getCurrentTimeSeconds()-expected)>1./48000.)
+                    throw std::runtime_error("arrangement end after clip mutation");
+            };
+            checkEnd(.175);
+            auto shortened=native.getArrangementAudioClips(copy);
+            if(shortened.size()!=2)throw std::runtime_error("end cache copied regions");
+            shortened.resize(1);
+            if(!native.replaceAudioClips(copy,shortened))
+                throw std::runtime_error("end cache shorten");
+            checkEnd(shortened.front().startSeconds+shortened.front().lengthSeconds);
+            native.setProjectExtraLengthSeconds(.025);
+            native.clearAudioClipMetadata(copy);
+            checkEnd(.025);
+        }
         // Instrument playback append preserves mix state and remaps clip IDs.
         {
             AudioEngine native;
