@@ -35,6 +35,21 @@ inline bool runLibertyAudioClipPlaybackSmoke()
                     + std::to_string(comparisonIndex) + ": actual="
                     + std::to_string(actual) + ", expected=" + std::to_string(expected));
         };
+        // Regions outside the current callback must stay silent, without
+        // changing their sample-accurate entry and exit across block sizes.
+        {
+            auto delayed=clip;
+            delayed.id="inactive-region-boundary";
+            delayed.startSeconds=.025;delayed.lengthSeconds=.05;
+            const auto small=render(delayed,32),large=render(delayed,512);
+            for(int n=0;n<count;++n){
+                const float expected=n>=1200&&n<3600?float(n-1200)/count:0.f;
+                for(int ch=0;ch<2;++ch){
+                    near(small.getSample(ch,n),expected);
+                    near(large.getSample(ch,n),expected);
+                }
+            }
+        }
         // Native append transaction: verify exact PCM, independent IDs,
         // automation and computed crossfades, then compare isolated renders.
         {

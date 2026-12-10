@@ -2402,23 +2402,25 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
     std::int64_t position,float* const* outputChannelData,int numOutputChannels,int numSamples,bool applyAudition)
 {
     if(rate<=0)return;
-    const auto mask=applyAudition?getGroupAudition():std::shared_ptr<const GroupAuditionMask>{};
-    const float auditionTarget=mask&&!mask->audioIds.count(track.clipId)?0.f:1.f;
     do {
-        if (!track.loaded.load(std::memory_order_acquire)) continue;
-        const auto audioBuffer = std::atomic_load(&track.buffer);
-        if (audioBuffer == nullptr || track.clipMuted.load() || audioBuffer->getNumSamples()==0) continue;
+        if (!track.loaded.load(std::memory_order_acquire) || track.clipMuted.load()) continue;
         const auto startSample = static_cast<std::int64_t>(std::llround(track.startSeconds.load() * rate));
+        const auto clipEnd = startSample + static_cast<std::int64_t>(std::llround(track.lengthSeconds.load() * rate));
+        const auto blockEnd = position + numSamples;
+        // Reject non-overlapping regions before loading shared PCM and warp snapshots.
+        if (blockEnd <= startSample || position >= clipEnd) continue;
+        const auto audioBuffer = std::atomic_load(&track.buffer);
+        if (audioBuffer == nullptr || audioBuffer->getNumSamples()==0) continue;
         const auto warpSnapshot = std::atomic_load(&track.warpMarkerSnapshot);
         const bool warpActive = warpSnapshot != nullptr && warpSnapshot->enabled;
         const int rawMarkerCount = warpSnapshot != nullptr ? warpSnapshot->count : 0;
-        const auto clipEnd = startSample + static_cast<std::int64_t>(std::llround(track.lengthSeconds.load() * rate));
-        const auto blockEnd = position + numSamples;
-        if (blockEnd <= startSample || position >= clipEnd) continue;
         const auto mixStart = juce::jmax(position, startSample);
         const auto mixEnd = juce::jmin(blockEnd, clipEnd);
         const auto samplesToMix = static_cast<int>(juce::jmax<std::int64_t>(0, mixEnd - mixStart));
         if (samplesToMix <= 0) continue;
+        // Inactive regions never acquire the shared audition snapshot.
+        const auto mask=applyAudition?getGroupAudition():std::shared_ptr<const GroupAuditionMask>{};
+        const float auditionTarget=mask&&!mask->audioIds.count(track.clipId)?0.f:1.f;
         // Only continuous playback needs a transition; seeks and new clips
         // start at the intended level. State is owned by this voice's renderer.
         if(applyAudition){
