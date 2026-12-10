@@ -1,7 +1,7 @@
 name: MUSES Final Structure QA
 on:
   push:
-    branches: ['qa/muses-song-final-structure-v0.2.55']
+    branches: ['main']
   workflow_dispatch:
 jobs:
   structure:

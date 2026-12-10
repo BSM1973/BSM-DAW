@@ -3,12 +3,11 @@ name: Liberty Fast Diagnostic
 # queue refresh
 # queue refresh 2
 
-# One diagnostic per update to the active development branch.
-# Previously push + pull_request scheduled duplicate macOS jobs for the same SHA.
-# Keep manual runs available; the separate build.yml handles pushes to main.
+# One diagnostic per update to the sole active development branch: main.
+# Manual runs remain available; build.yml provides the full application build.
 on:
   push:
-    branches: [ 'fix/midi-timeline-instrument-audio-32aa5ab', 'feature/step-sequencer-polyphonic-phase1', 'feature/step-sequencer-ui-phase2', 'feature/step-sequencer-edit-phase3', 'feature/step-sequencer-midi-phase4', 'feature/step-sequencer-validation-phase5', 'feature/step-sequencer-direct-note-edit', 'feature/step-seq-preview-arrangement-pages-french', 'feature/dock-mixer-db-graduations', 'feature/perform-session-phase1', 'feature/perform-clip-inspector-phase2', 'feature/perform-midi-editor-phase3', 'feature/perform-transform-generate-phase4', 'feature/perform-live-pro-phase5', 'fix/performance-live-ui-cleanup', 'feature/liberty-ui-modern-refresh', 'feature/liberty-obsidian-signature', 'feature/liberty-obsidian-studio', 'feature/liberty-obsidian-motion', 'feature/liberty-obsidian-precision', 'feature/liberty-obsidian-immersive', 'feature/liberty-obsidian-mastering', 'feature/liberty-obsidian-mastering-pro', 'feature/liberty-obsidian-reference-studio', 'feature/liberty-obsidian-final-control', 'feature/liberty-drum-sampler-studio', 'feature/liberty-drum-pad-icons', 'feature/liberty-drum-midi-learn-sound', 'feature/liberty-daw-three-editions' ]
+    branches: ['main']
   workflow_dispatch:
 
 jobs:
@@ -178,7 +177,7 @@ jobs:
 
   mastering-ebu-reference:
     name: Mastering PRO - EBU stereo reference subset
-    if: github.ref == 'refs/heads/feature/liberty-obsidian-mastering-pro' || github.ref == 'refs/heads/feature/liberty-obsidian-final-control'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     continue-on-error: true
@@ -334,7 +333,7 @@ jobs:
           rm -rf build-fast
           cmake -S . -B build-fast -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DLIBERTY_NATIVE_PREVIEW=${{ github.ref == 'refs/heads/feature/liberty-daw-three-editions' && 'ON' || 'OFF' }} \
+            -DLIBERTY_NATIVE_PREVIEW=${{ github.ref == 'refs/heads/main' && 'ON' || 'OFF' }} \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
@@ -352,7 +351,7 @@ jobs:
           ccache --show-stats
 
       - name: Validate original FreeSpirit DSP and native insert roundtrip
-        if: github.ref == 'refs/heads/feature/liberty-daw-three-editions'
+        if: github.ref == 'refs/heads/main'
         run: ctest --test-dir build-fast --output-on-failure -R 'LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests'
 
       - name: Test audio clip playback and fade preservation (5 independent launches)
@@ -380,7 +379,7 @@ jobs:
           done
 
       - name: Warp master validation and native WAV export (macOS)
-        if: github.ref == 'refs/heads/feature/liberty-daw-three-editions'
+        if: github.ref == 'refs/heads/main'
         shell: bash
         run: |
           set -o pipefail
@@ -390,13 +389,13 @@ jobs:
           /usr/bin/time -l build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty --audio-clip-playback-test 2>&1 | tee build-fast/warp-master/results.txt
 
       - name: Independently validate native Warp WAVs (macOS)
-        if: github.ref == 'refs/heads/feature/liberty-daw-three-editions'
+        if: github.ref == 'refs/heads/main'
         run: |
           set -o pipefail
           python3 Tests/WarpMasterWavValidation.py build-fast/warp-master | tee build-fast/warp-master/wav-validation.txt
 
       - name: Archive native Warp master diagnostics (macOS)
-        if: always() && github.ref == 'refs/heads/feature/liberty-daw-three-editions'
+        if: always() && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: Liberty-Warp-Master-macOS-arm64
@@ -600,7 +599,7 @@ jobs:
           APP="build-fast/BSM_DAW_artefacts/Release/Liberty.app"
           rm -rf dist-fast
           mkdir -p dist-fast
-          if [[ "$GITHUB_REF" == "refs/heads/feature/liberty-daw-three-editions" ]]; then
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
             PREVIEW_APP="$(dirname "$APP")/Liberty Native Preview.app"
             mv "$APP" "$PREVIEW_APP"
             APP="$PREVIEW_APP"
@@ -612,7 +611,7 @@ jobs:
       - name: Upload diagnostic app
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref == 'refs/heads/feature/liberty-daw-three-editions' && 'Liberty-Native-FreeSpirit-Preview-arm64-ZIP' || 'Liberty-macOS-arm64-Diagnostic' }}
+          name: ${{ github.ref == 'refs/heads/main' && 'Liberty-Native-FreeSpirit-Preview-arm64-ZIP' || 'Liberty-macOS-arm64-Diagnostic' }}
           path: |
             dist-fast/Liberty-macOS-arm64-Diagnostic.zip
             dist-fast/PREVIEW-STATUS.txt
@@ -634,7 +633,7 @@ jobs:
       - name: Upload Liberty DMG installer
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.ref == 'refs/heads/feature/liberty-daw-three-editions' && 'Liberty-Native-FreeSpirit-Preview-arm64-DMG' || 'Liberty-macOS-arm64-DMG' }}
+          name: ${{ github.ref == 'refs/heads/main' && 'Liberty-Native-FreeSpirit-Preview-arm64-DMG' || 'Liberty-macOS-arm64-DMG' }}
           path: |
             dist-fast/Liberty-macOS-arm64.dmg
             dist-fast/Liberty-macOS-arm64.dmg.sha256
@@ -643,7 +642,7 @@ jobs:
 
   windows-native-validation:
     name: Browser PRO Windows x64 native validation
-    if: github.ref == 'refs/heads/feature/liberty-daw-three-editions'
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -736,7 +735,7 @@ jobs:
 
   group-final-soak-macos:
     name: GROUP stability 60 min (headless macOS ARM64)
-    if: github.ref == 'refs/heads/feature/liberty-daw-three-editions'
+    if: github.ref == 'refs/heads/main'
     needs: fast-macos-arm64
     runs-on: macos-26
     timeout-minutes: 80

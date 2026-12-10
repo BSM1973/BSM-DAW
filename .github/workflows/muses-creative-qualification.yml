@@ -1,7 +1,7 @@
 name: MUSES Creative Qualification
 on:
   push:
-    branches: ['feature/liberty-daw-three-editions']
+    branches: ['main']
     paths:
       - 'Source/LibertyMuses*.h'
       - 'Tests/LibertyMuses*.cpp'

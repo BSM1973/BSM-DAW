@@ -1,7 +1,7 @@
 name: MUSES Song Creator QA
 on:
   push:
-    branches: ['qa/muses-song-custom-sections-v0.2.50', 'qa/muses-collaboration-final-v0.2.57', 'feature/liberty-daw-three-editions']
+    branches: ['main']
   workflow_dispatch:
 jobs:
   song:
