@@ -144,6 +144,8 @@ private:
         juce::PluginDescription description;
         juce::AudioBuffer<float> baseline;
         juce::AudioBuffer<float> work;
+        // Preallocated scratch for audio-only insert calls; never share MIDI between slots.
+        juce::MidiBuffer effectMidi;
         std::unique_ptr<juce::DocumentWindow> editorWindow;
     };
 

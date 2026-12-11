@@ -2,7 +2,7 @@ name: MUSES Hosted AU VST3 Qualification
 on:
   push:
     branches: ['main']
-    paths: ['Source/LibertyMusesHostedPrePostSmoke.h', 'Source/LibertyMusesAudioAwareness.h', 'Tests/MusesHostedFixture.cpp', 'CMakeLists.txt', '.github/workflows/muses-hosted-qa.yml', 'scripts/muses-register-au-fixture.sh']
+    paths: ['Source/PluginHost.cpp', 'Source/PluginHost.h', 'Source/LibertyMusesHostedPrePostSmoke.h', 'Source/LibertyMusesAudioAwareness.h', 'Tests/MusesHostedFixture.cpp', 'CMakeLists.txt', '.github/workflows/muses-hosted-qa.yml', 'scripts/muses-register-au-fixture.sh']
   workflow_dispatch:
 jobs:
   mac:
