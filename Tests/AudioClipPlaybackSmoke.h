@@ -601,6 +601,24 @@ inline bool runLibertyAudioClipPlaybackSmoke()
         auto trim=render(clip);near(trim.getSample(0,0),.25f);near(trim.getSample(0,2400),0);
         auto otherBlock=render(clip,511);
         for(int i=0;i<count;++i)near(trim.getSample(0,i),otherBlock.getSample(0,i));
+        // Distinct stereo channels, reverse, trim and fades must be independent
+        // of callback size on the non-warp interpolation path.
+        {
+            auto stereo=std::make_shared<juce::AudioBuffer<float>>(2,count);
+            for(int i=0;i<count;++i){
+                stereo->setSample(0,i,float(i)/count);
+                stereo->setSample(1,i,-.5f*float(i)/count);
+            }
+            auto c=clip;c.id="stereo-interpolation-parity";c.sourceBuffer=stereo;
+            c.reverse=true;c.fadeInSeconds=.005;c.fadeOutSeconds=.01;
+            const auto small=render(c,32),large=render(c,512);
+            for(int i=0;i<count;++i){
+                near(small.getSample(0,i),large.getSample(0,i));
+                near(small.getSample(1,i),large.getSample(1,i));
+                near(small.getSample(1,i),-.5f*small.getSample(0,i));
+            }
+            near(small.getSample(0,1200),2399.f/count);
+        }
         auto invalid=clip;invalid.lengthSeconds=-1;
         if(engine.replaceAudioClips(0,{invalid})||engine.getAudioClips(0).size()!=1)throw std::runtime_error("transaction");
         clip.clipGain=.37f;clip.pitchSemitones=-7;clip.reverse=true;clip.muted=true;
