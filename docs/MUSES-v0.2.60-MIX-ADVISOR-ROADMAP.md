@@ -1,0 +1,24 @@
+# MUSES v0.2.60 — Native Audio Integration & Intelligent Mix Advisor
+
+Status: PREPARATION ONLY. The portable worker-side snapshot contract and synthetic QA are introduced on main; live capture integration and product release remain blocked pending strict Audio Awareness and physical hardware qualification. No production callback changes.
+
+The initial contract accepts only existing stereo audio-track PRE/POST captures with caller-supplied stable project/source IDs, revision, sample range and declared latency. Native identity/revision publication, bus/master and instrument capture are not implemented. Recheck the key when consuming an observation; stale observations are rejected. No automatic adjustments.
+
+## Architecture
+Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
+No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.
+
+## Proposed milestones
+- v0.2.60.1 Native snapshot contract: track/bus/master identity, revision, sample rate, channel layout, time range and latency.
+- v0.2.60.2 PRE/POST alignment and level-matched A/B with silence and discontinuity guards.
+- v0.2.60.3 Spectrum and dynamics: band energy, peaks, RMS, crest factor, clipping and measurement confidence.
+- v0.2.60.4 Mix context: masking candidates, balance, stereo correlation, mono compatibility; no universal target or diagnosis from insufficient data.
+- v0.2.60.5 Explainable advice: evidence, suggested parameter range, confidence, listening check; no fabricated plugin capabilities.
+- v0.2.60.6 Native device parameter mapping and read-only third-party AU/VST3 metadata.
+- v0.2.60.7 Non-destructive preview, A/B, user approval, exact undo and stale revision rejection.
+- v0.2.60.8 MUSES dialogue FR/EN, native panel, accessible visual diagnostics, no background speech from the audio thread.
+- v0.2.60.9 Regression/latency/CPU and physical hardware qualification.
+- v0.2.60.10 MIX ADVISOR MASTER APPROVAL.
+
+## Acceptance
+Deterministic synthetic fixtures for gain, latency, EQ, dynamics, masking, stereo and silence; known negative controls; 44.1/48/96/192 kHz, 32/64/128/256/512 buffers; cross-platform AU (macOS) and VST3; bounded memory, no new callback deadline misses; physical interface and real sessions required. Subjective recommendations must be presented as suggestions, not facts. No release without actual qualification.
