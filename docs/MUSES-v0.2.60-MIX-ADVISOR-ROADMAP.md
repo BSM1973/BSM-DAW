@@ -8,6 +8,8 @@ The second portable milestone prepares detached aligned A/B PCM from declared la
 
 The third portable milestone adds aligned short-window RMS spread (complete 10 ms windows above -80 dBFS, at least four active windows), sample-peak/full-scale counts and conservative FFT band resolution flags. No true peak, LUFS, LRA or inferred compressor settings. Existing normalized band energy and level-matched differences are retained. The capture remains detached and bounded.
 
+The fourth portable milestone compares two distinct POST-FX audio-track captures from the same project revision and aligned interval. Resolved spectral overlap, simultaneous broadband activity and relative RMS level provide review candidates, not proven masking. Stereo correlation and mono fold-down loss are measured separately. No target balance, automatic EQ, or live multi-track capture is introduced.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.
