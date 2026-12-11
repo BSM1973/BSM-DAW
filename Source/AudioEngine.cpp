@@ -20,6 +20,10 @@ void processLibertyRecordingInput(AudioEngine*, const float* const*, int, int);
 #include <limits>
 #include <chrono>
 #include <cstdio>
+#include <array>
+#if defined(__APPLE__)
+#include <time.h>
+#endif
 
 AudioEngine::AudioEngine()
 {
@@ -2278,6 +2282,17 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     std::int64_t expectedPosition=0;
     bool dynamicOk=true;
     const int totalFrames=pacedSeconds>0?(int)std::llround(renderSampleRate*pacedSeconds):destination.getNumSamples();
+    // Headless QA only: keep a bounded record of missed deadlines and print it
+    // after rendering. Thread CPU time helps separate scheduling stalls from DSP work.
+    struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; };
+    std::array<DeadlineSample,64> deadlineSamples{};
+    const auto threadCpuSeconds=[]() noexcept -> double {
+#if defined(__APPLE__)
+        timespec ts{};
+        if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0)return double(ts.tv_sec)+double(ts.tv_nsec)*1.e-9;
+#endif
+        return -1.;
+    };
     const auto soakStart=std::chrono::steady_clock::now();double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
     for (int offset = 0; offset < totalFrames; offset += blockSamples)
     {
@@ -2305,16 +2320,19 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(offlineAdaptive&&requestedOfflineWorkers&&!usedParallel)++adaptiveSerialBlocks;
         const auto started=usedParallel&&offlineAdaptive?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
         const auto before=transportSamples.load(std::memory_order_relaxed);
+        const double cpuStart=pacedSeconds>0?threadCpuSeconds():-1.;
         const auto callbackStart=std::chrono::steady_clock::now();
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
+        const auto callbackEnd=std::chrono::steady_clock::now();
+        const double cpuEnd=pacedSeconds>0?threadCpuSeconds():-1.;
         expectedPosition=before+count;
         if(pacedSeconds>0){
-            const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-callbackStart).count();
+            const double elapsed=std::chrono::duration<double>(callbackEnd-callbackStart).count();
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
             if(elapsed>count/renderSampleRate){
                 ++overruns;
-                // Bounded diagnostics outside the measured audio callback.
-                if(overruns<=16)std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,budget_ms=%.6f\n",offset,offset/renderSampleRate,elapsed*1000.,count/renderSampleRate*1000.);
+                if(overruns<=deadlineSamples.size())
+                    deadlineSamples[size_t(overruns-1)]={offset,elapsed,count/renderSampleRate,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.};
             }
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
@@ -2329,7 +2347,15 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             offlineCooldown.observe(static_cast<std::uint64_t>(elapsed),LibertyCpu::budgetFor(renderSampleRate,count));
         }
     }
-    if(pacedSeconds>0)std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count(),callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
+    if(pacedSeconds>0){
+        const double soakElapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count();
+        for(size_t i=0;i<deadlineSamples.size()&&i<overruns;++i){
+            const auto& d=deadlineSamples[i];
+            std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,budget_ms=%.6f,thread_cpu_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.budget*1000.,d.cpu<0.?-1.:d.cpu*1000.);
+        }
+        // Preserve the existing result schema and count every deadline miss.
+        std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,soakElapsed,callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
+    }
     playing.store(false, std::memory_order_relaxed);
     offlineParallelActive=false;offlinePdcActive=false;
     hardwarePdcPrepared=hardwarePdcBlock=false;
