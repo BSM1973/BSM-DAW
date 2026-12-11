@@ -6,6 +6,8 @@ The initial contract accepts only existing stereo audio-track PRE/POST captures 
 
 The second portable milestone prepares detached aligned A/B PCM from declared latency and RMS matching. It rejects stale keys, silent or very low-level material and corrections above 24 dB; common attenuation limits sample peaks to 0.98 without limiting or changing the relative RMS. It is not a true-peak or perceptual loudness measurement, and it does not play audio or modify the live project.
 
+The third portable milestone adds aligned short-window RMS spread (complete 10 ms windows above -80 dBFS, at least four active windows), sample-peak/full-scale counts and conservative FFT band resolution flags. No true peak, LUFS, LRA or inferred compressor settings. Existing normalized band energy and level-matched differences are retained. The capture remains detached and bounded.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.
