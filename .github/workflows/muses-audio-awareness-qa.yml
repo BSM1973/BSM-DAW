@@ -2,7 +2,7 @@ name: MUSES Audio Awareness QA
 on:
   push:
     branches: ['main']
-    paths: ['Source/LibertyMusesMixSnapshot.h', 'Tests/LibertyMusesMixSnapshotSmoke.cpp', 'Source/LibertyMusesAudioAwareness.h', 'Source/LibertyMusesAudioAwarenessPanel.h', 'Source/LibertyMusesPrePostTap.h', 'Source/LibertyMusesPrePostPanel.h', 'Tests/LibertyMusesAudio*AwarenessSmoke.cpp', '.github/workflows/muses-audio-awareness-qa.yml']
+    paths: ['Source/LibertyMusesMixAB.h', 'Tests/LibertyMusesMixABSmoke.cpp', 'Source/LibertyMusesMixSnapshot.h', 'Tests/LibertyMusesMixSnapshotSmoke.cpp', 'Source/LibertyMusesAudioAwareness.h', 'Source/LibertyMusesAudioAwarenessPanel.h', 'Source/LibertyMusesPrePostTap.h', 'Source/LibertyMusesPrePostPanel.h', 'Tests/LibertyMusesAudio*AwarenessSmoke.cpp', '.github/workflows/muses-audio-awareness-qa.yml']
   workflow_dispatch:
 jobs:
   audio:
@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [g++, clang++]
-        suite: [LibertyMusesAudioMetricsAwarenessSmoke, LibertyMusesAudioSpectrumAwarenessSmoke, LibertyMusesAudioPrePostAwarenessSmoke, LibertyMusesMixSnapshotSmoke]
+        suite: [LibertyMusesAudioMetricsAwarenessSmoke, LibertyMusesAudioSpectrumAwarenessSmoke, LibertyMusesAudioPrePostAwarenessSmoke, LibertyMusesMixSnapshotSmoke, LibertyMusesMixABSmoke]
     name: ${{ matrix.compiler }} - ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4

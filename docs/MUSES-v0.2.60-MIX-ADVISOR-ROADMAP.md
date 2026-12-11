@@ -4,6 +4,8 @@ Status: PREPARATION ONLY. The portable worker-side snapshot contract and synthet
 
 The initial contract accepts only existing stereo audio-track PRE/POST captures with caller-supplied stable project/source IDs, revision, sample range and declared latency. Native identity/revision publication, bus/master and instrument capture are not implemented. Recheck the key when consuming an observation; stale observations are rejected. No automatic adjustments.
 
+The second portable milestone prepares detached aligned A/B PCM from declared latency and RMS matching. It rejects stale keys, silent or very low-level material and corrections above 24 dB; common attenuation limits sample peaks to 0.98 without limiting or changing the relative RMS. It is not a true-peak or perceptual loudness measurement, and it does not play audio or modify the live project.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.
