@@ -129,6 +129,11 @@ inline bool runDialogueSmoke(){
                 },&repeated))return fail("pre/post perf repeated capture");
             const auto on=engine.getCpuPerformance();tap.cancel();
             if(!repeated.valid||repeated.count<5||off.blocks==0||off.blocks!=on.blocks)return fail("pre/post repeated count");
+            // With a neutral strip, every captured PCM sample must remain unchanged.
+            if(pair->frames!=prePostFrames)return fail("pre/post neutral capture length");
+            for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<pair->frames;++i)
+                if(!std::isfinite(pair->pre[ch][i])||pair->pre[ch][i]!=pair->post[ch][i])
+                    return fail("pre/post neutral exact PCM parity");
             for(int ch=0;ch<2;++ch)for(int i=0;i<48000;++i)if(std::abs(baseline.getSample(ch,i)-captured.getSample(ch,i))>1.e-6f)return fail("pre/post repeated parity");
             std::printf("MUSES PRE/POST PERF: block=%d captures=%d off_avg=%.4f on_avg=%.4f off_peak=%.4f on_peak=%.4f off_deadline=%llu on_deadline=%llu\n",block,repeated.count,off.averagePercent(),on.averagePercent(),off.peakPercent(),on.peakPercent(),(unsigned long long)off.overruns,(unsigned long long)on.overruns);
         }

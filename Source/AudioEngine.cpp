@@ -3267,16 +3267,28 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
             const float input=juce::Decibels::decibelsToGain(track.inputGainDb.load());
-            const float hp=track.highPassHz.load(), low=juce::Decibels::decibelsToGain(track.eqLowDb.load());
-            const float mid=juce::Decibels::decibelsToGain(track.eqMidDb.load()), high=juce::Decibels::decibelsToGain(track.eqHighDb.load());
             const bool eqOn=track.eqEnabled.load(), gateOn=track.gateEnabled.load(), compOn=track.compressorEnabled.load();
+            const float hp=track.highPassHz.load();
+            const float low=eqOn?juce::Decibels::decibelsToGain(track.eqLowDb.load()):1.f;
+            const float mid=eqOn?juce::Decibels::decibelsToGain(track.eqMidDb.load()):1.f;
+            const float high=eqOn?juce::Decibels::decibelsToGain(track.eqHighDb.load()):1.f;
             const float threshold=track.compressorThresholdDb.load(), ratio=track.compressorRatio.load();
             const float gateThreshold=track.gateThresholdDb.load();
             const float hpAlpha=hp>0.f?std::exp(-6.2831853f*hp/(float)rate):0.f;
-            const float lowAlpha=std::exp(-6.2831853f*250.f/(float)rate);
-            const float highAlpha=std::exp(-6.2831853f*4000.f/(float)rate);
+            const float lowAlpha=eqOn?std::exp(-6.2831853f*250.f/(float)rate):0.f;
+            const float highAlpha=eqOn?std::exp(-6.2831853f*4000.f/(float)rate):0.f;
             const float release=std::exp(-1.f/(.080f*(float)rate));
-            for(int n=0;n<numSamples;++n){
+            // Neutral strip: do not rewrite unity PCM. Keep the same per-sample
+            // envelope update so subsequent gate/compressor activation is unchanged.
+            if(input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn){
+                const float* left=trackBus.getReadPointer(0);
+                const float* right=insertChannels>1?trackBus.getReadPointer(1):nullptr;
+                for(int n=0;n<numSamples;++n){
+                    float peak=juce::jmax(0.f,std::abs(left[n]));
+                    if(right)peak=juce::jmax(peak,std::abs(right[n]));
+                    track.channelDynamicsEnvelope=juce::jmax(peak,track.channelDynamicsEnvelope*release);
+                }
+            }else for(int n=0;n<numSamples;++n){
                 float peak=0.f;
                 for(int ch=0;ch<insertChannels;++ch){
                     float v=trackBus.getSample(ch,n)*input;
