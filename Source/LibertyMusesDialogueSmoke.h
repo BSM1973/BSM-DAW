@@ -3,6 +3,7 @@
 #include "LibertyMusesCollaboration.h"
 #include "LibertyMusesDialogueWindow.h"
 #include "PluginHost.h"
+#include "LibertyMusesMixAdvisorPanel.h"
 #include <cstdio>
 namespace liberty::muses {
 inline bool runDialogueSmoke(){
@@ -28,6 +29,54 @@ inline bool runDialogueSmoke(){
             return fail("unknown native parameter inventory");
     }
 #endif
+    {
+        auto pcm=std::make_unique<PrePostSnapshot>();
+        pcm->lane=3;pcm->rate=48000.;pcm->firstFrame=4096;pcm->frames=prePostFrames;
+        MixSnapshotKey key{MixSourceKind::audioTrack,1,7,9,3,48000.,2,4096,prePostFrames,0};
+        for(std::size_t i=0;i<pcm->frames;++i){
+            const float v=i%2==0?1.25f:-1.25f;
+            pcm->pre[0][i]=pcm->post[0][i]=v;
+            pcm->pre[1][i]=pcm->post[1][i]=-.5f*v;
+        }
+        auto report=buildMixAdvice(key,key,*pcm);
+        auto trial=MixGainTrial::prepare(key,key,*pcm,-4.);
+        if(!report||!trial)return fail("mix advisor panel fixture");
+        MixAdvisorPanel panel(std::move(*report),key,std::move(trial));
+        juce::ComboBox* lang=nullptr;juce::ComboBox* side=nullptr;
+        juce::TextEditor* details=nullptr;juce::TextButton* approve=nullptr;juce::TextButton* undo=nullptr;
+        for(int i=0;i<panel.getNumChildComponents();++i){
+            auto* c=panel.getChildComponent(i);
+            if(c->getBounds().isEmpty()||!panel.getLocalBounds().contains(c->getBounds()))return fail("mix advisor panel bounds");
+            for(int j=i+1;j<panel.getNumChildComponents();++j)
+                if(c->getBounds().intersects(panel.getChildComponent(j)->getBounds()))return fail("mix advisor panel overlap");
+            const auto id=c->getComponentID();
+            if(id=="muses-mix-language")lang=dynamic_cast<juce::ComboBox*>(c);
+            if(id=="muses-mix-side")side=dynamic_cast<juce::ComboBox*>(c);
+            if(id=="muses-mix-details")details=dynamic_cast<juce::TextEditor*>(c);
+            if(id=="muses-mix-approve")approve=dynamic_cast<juce::TextButton*>(c);
+            if(id=="muses-mix-undo")undo=dynamic_cast<juce::TextButton*>(c);
+        }
+        if(!lang||!side||!details||!approve||!undo||!approve->isEnabled()||undo->isEnabled()||
+           lang->getSelectedId()!=1||!details->getText().contains(juce::String::fromUTF8(u8"Échantillons"))||
+           !panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid())
+            return fail("mix advisor French controls");
+        lang->setSelectedId(2,juce::dontSendNotification);lang->onChange();
+        if(!details->getText().contains("Samples at or above full scale")||
+           !panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f).isValid())return fail("mix advisor English controls");
+        side->setSelectedId(2,juce::dontSendNotification);side->onChange();
+        approve->onClick();
+        const auto intent=panel.approvedIntent();
+        if(!intent||intent->relativeGainDb!=-4.||approve->isEnabled()||!undo->isEnabled())return fail("mix advisor approval");
+        undo->onClick();
+        if(panel.approvedIntent()||!approve->isEnabled()||undo->isEnabled())return fail("mix advisor approval undo");
+        approve->onClick();
+        auto stale=key;++stale.revision;panel.updateCurrentKeys(stale);
+        if(panel.approvedIntent()||approve->isEnabled()||undo->isEnabled()||side->isEnabled()||
+           !details->getText().contains("Stale analysis"))return fail("mix advisor stale UI");
+        panel.updateCurrentKeys(key);
+        if(approve->isEnabled()||panel.approvedIntent())return fail("mix advisor stale reactivation");
+        std::printf("MUSES MIX ADVISOR PANEL: FR/EN, native snapshots, geometry, A/B selection, approval, undo and stale rejection passed\n");
+    }
     auto audioFixture=std::make_shared<juce::AudioBuffer<float>>(2,48000);
     for(int i=0;i<48000;++i){const float v=float(.5*std::sin(2.*awarenessPi*1000.*double(i)/48000.));audioFixture->setSample(0,i,v);audioFixture->setSample(1,i,-v);}
     const auto nativeAudio=analyzeNativeAudioSource({0,48000.,audioFixture},4096);

@@ -16,6 +16,8 @@ The sixth milestone adds explicit message-thread inspection of a detached plugin
 
 The seventh milestone prepares detached original/proposed POST-FX gain audition buffers using a measured headroom recommendation and declared latency. Both receive equal monitoring attenuation for a sample peak ceiling, preserving the proposed relative level instead of RMS-matching away a gain change. Explicit approval records an intent only; undo removes that approval without touching PCM. Stale keys invalidate audition and intent. Actual audio-device audition and project Undo/Redo integration remain unimplemented pending native integration and qualification.
 
+The eighth milestone adds a detached JUCE Mix Advisor panel, French by default with English selection, measured/heuristic evidence labels, listening checks, band and gain ranges, A/B sample-peak display, explicit approval and approval undo. Native dialogue smoke exercises both language snapshots, control geometry and stale invalidation. The component is not yet exposed in the live dialogue or mixer; its owner must publish current keys and provide prepared captures. No audio playback, speech or project edits.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.
