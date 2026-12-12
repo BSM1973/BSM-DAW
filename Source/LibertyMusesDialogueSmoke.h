@@ -171,14 +171,17 @@ inline bool runDialogueSmoke(){
         if(!comp.available||!comp.levelComparable||comp.rmsDeltaDb>-3.||!suggestPrePostReview(comp).checkLevel)return fail("pre/post compressor level");
         std::printf("MUSES PRE/POST FX: real callback, neutral parity, EQ delta=%.3f dB, compressor delta=%.3f dB, disabled_render_ms=%.3f enabled_render_ms=%.3f tap_bytes=%zu\n",eq.rmsDeltaDb,comp.rmsDeltaDb,disabledMs,enabledMs,sizeof(PrePostTap));
         if(std::abs(eq.rmsMatchGainDb-9.)>.1||std::abs(eq.matchedPeakDeltaDb)>.1||!eq.matchedBandAvailable[4]||std::abs(eq.matchedBandDeltaDb[4])>.1)return fail("pre/post RMS match");
-        bool panelArmed=false,panelDelivered=false;
-        PrePostPanel livePanel({[]{return 2;},[&](int lane){panelArmed=lane==0;return panelArmed;},
+        bool panelArmed=false,panelDelivered=false,panelAllowArm=true;
+        PrePostPanel livePanel({[]{return 2;},[&](int lane){panelArmed=panelAllowArm&&lane==0;panelDelivered=false;return panelArmed;},
             [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;}});
         juce::TextButton* liveCapture=nullptr;juce::TextButton* liveAdvisor=nullptr;
+        juce::ComboBox* liveLane=nullptr;juce::Slider* liveDelay=nullptr;
         for(int i=0;i<livePanel.getNumChildComponents();++i){
             auto* a=livePanel.getChildComponent(i);
             if(a->getComponentID()=="muses-prepost-capture")liveCapture=dynamic_cast<juce::TextButton*>(a);
             if(a->getComponentID()=="muses-prepost-mix-advisor")liveAdvisor=dynamic_cast<juce::TextButton*>(a);
+            if(a->getComponentID()=="muses-prepost-lane")liveLane=dynamic_cast<juce::ComboBox*>(a);
+            if(a->getComponentID()=="muses-prepost-delay")liveDelay=dynamic_cast<juce::Slider*>(a);
             if(a->getBounds().isEmpty()||!livePanel.getLocalBounds().contains(a->getBounds()))return fail("pre/post UI bounds");
             for(int j=i+1;j<livePanel.getNumChildComponents();++j)if(a->getBounds().intersects(livePanel.getChildComponent(j)->getBounds()))return fail("pre/post UI overlap");
         }
@@ -206,8 +209,28 @@ inline bool runDialogueSmoke(){
             if(!historicalText->getText().contains("Historical read-only capture")||
                historical.approvedIntent())return fail("historical mix advisor English");
         }
-        livePanel.cancelCapture();
-        if(liveAdvisor->isEnabled()||livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");
+        if(!liveLane||!liveDelay)return fail("pre/post selection controls");
+        panelAllowArm=false;liveCapture->onClick();
+        if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
+           livePanel.historicalAdvice().report.available)return fail("pre/post failed rearm stale result");
+        panelAllowArm=true;
+        const auto recapture=[&]{
+            liveCapture->onClick();
+            for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
+            return !livePanel.busy()&&livePanel.hasResult()&&liveAdvisor->isEnabled();
+        };
+        if(!recapture())return fail("pre/post recapture");
+        liveLane->setSelectedId(2,juce::dontSendNotification);liveLane->onChange();
+        if(livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post lane selection stale result");
+        liveLane->setSelectedId(1,juce::dontSendNotification);liveLane->onChange();
+        if(!recapture())return fail("pre/post recapture after lane");
+        liveDelay->setValue(256,juce::dontSendNotification);liveDelay->onValueChange();
+        if(livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post delay selection stale result");
+        liveDelay->setValue(0,juce::dontSendNotification);liveDelay->onValueChange();
+        liveCapture->onClick();livePanel.pollCapture();livePanel.cancelCapture();
+        for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
+        if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
+           livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");
         std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN and cancellation passed\n");
         engine.setChannelCompressor(0,false,-18.f,4.f);
         engine.setCpuProfiling(true,false);

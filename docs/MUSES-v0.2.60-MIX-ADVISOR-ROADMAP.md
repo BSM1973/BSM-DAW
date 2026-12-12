@@ -20,6 +20,8 @@ The eighth milestone adds a detached JUCE Mix Advisor panel, French by default w
 
 The ninth milestone begins native integration: the existing MUSES PRE/POST window now offers a Mix Advisor button after a successful asynchronous capture. The worker shares the single-source recommendation rules with the versioned advisor; the panel presents historical lane, time and evidence in FR/EN without manufacturing project/source IDs or revision values. Historical mode has no approval intent or active A/B controls. Cancellation discards the capture. Live project revision publication, mixer entry, playback and actual edit/Undo remain pending.
 
+Native capture lifecycle hardening: a failed rearm, lane selection change or delay change clears the previous result and disables the historical advisor entry. Delay is fixed at arm time; cancellation while the worker is running discards completion without overriding the cancelled state. Native smoke covers rearm failure, selection invalidation, recapture and cancellation. Existing open historical windows remain explicitly read-only snapshots.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.

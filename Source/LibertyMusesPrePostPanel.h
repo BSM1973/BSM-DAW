@@ -43,6 +43,8 @@ public:
         delaySamples.setTextBoxStyle(juce::Slider::TextBoxRight,false,56,22);
         delaySamples.setComponentID("muses-prepost-delay");
         delaySamples.setTooltip(juce::String::fromUTF8("Retard manuel connu, appliqué uniquement aux mesures de la prochaine capture."));
+        lane.onChange=[this]{if(!busy())clearSelectionResult();};
+        delaySamples.onValueChange=[this]{if(!busy())clearSelectionResult();};
         matched.onClick=[this]{refresh();};
         capture.onClick=[this]{begin();};cancelButton.onClick=[this]{cancelCapture();};
         advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(false);
@@ -92,6 +94,13 @@ public:
     }
 private:
     void setStatus(const juce::String& s){status.setText(s,juce::dontSendNotification);}
+    void clearSelectionResult(){
+        if(hasResult()){
+            report={};capturedAdvice={};
+            setStatus(juce::String::fromUTF8("Nouvelle capture nécessaire."));
+        }
+        refresh();
+    }
     void refreshLanes(){
         if(busy()||!controls)return;
         const int count=std::clamp(controls.laneCount(),0,512);
@@ -99,12 +108,15 @@ private:
         const int previous=lane.getSelectedId();lane.clear(juce::dontSendNotification);
         for(int i=0;i<count;++i)lane.addItem("Audio "+juce::String(i+1),i+1);
         if(count)lane.setSelectedId(std::clamp(previous,1,count),juce::dontSendNotification);
+        if(hasResult()&&lane.getSelectedId()!=previous)clearSelectionResult();
     }
     void begin(){
         if(busy()||!controls)return;
         refreshLanes();const int selected=lane.getSelectedId()-1;
+        // A failed new request must never leave the previous result actionable.
+        report={};capturedAdvice={};
         if(selected<0||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
-        report={};capturedAdvice={};discard=false;waiting=true;requestedLane=selected;deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        discard=false;waiting=true;requestedLane=selected;requestedDelay=size_t(delaySamples.getValue());deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         setStatus(juce::String::fromUTF8("Capture de 8 192 échantillons en cours…"));refresh();
     }
     void timerCallback()override{
@@ -113,7 +125,7 @@ private:
             if(controls.take(*snapshot)){
                 waiting=false;
                 if(snapshot->lane!=requestedLane){setStatus("Capture incompatible.");refresh();return;}
-                const size_t delay=size_t(delaySamples.getValue());
+                const size_t delay=requestedDelay;
                 try{worker=std::async(std::launch::async,[s=std::move(snapshot),delay]{return analyzeCapturedMixAdvice(*s,4096,delay);});}
                 catch(...){setStatus("Analyse indisponible.");refresh();return;}
                 setStatus("Analyse spectrale en cours.");
@@ -124,7 +136,7 @@ private:
         if(worker.valid()&&worker.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{auto r=worker.get();capturedAdvice=discard?CapturedMixAdvice{}:std::move(r);report=capturedAdvice.report;}
             catch(...){capturedAdvice={};report={};}
-            setStatus(report.available?juce::String::fromUTF8("Capture terminée — piste Audio ")+juce::String(requestedLane+1):juce::String::fromUTF8("Aucun résultat exploitable."));
+            if(!discard)setStatus(report.available?juce::String::fromUTF8("Capture terminée — piste Audio ")+juce::String(requestedLane+1):juce::String::fromUTF8("Aucun résultat exploitable."));
         }
         refreshLanes();refresh();
     }
@@ -150,7 +162,7 @@ private:
         if(advice.getText()!=message)advice.setText(message,false);repaint();
     }
     PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
-    bool waiting=false,discard=false;int requestedLane=-1;std::chrono::steady_clock::time_point deadline{};
+    bool waiting=false,discard=false;int requestedLane=-1;size_t requestedDelay=0;std::chrono::steady_clock::time_point deadline{};
     juce::ComboBox lane;juce::TextButton capture,cancelButton,advisorButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
 };
 class PrePostWindow final:public juce::DocumentWindow{
