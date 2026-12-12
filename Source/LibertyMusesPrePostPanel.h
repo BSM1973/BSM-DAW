@@ -58,6 +58,12 @@ public:
         if(worker.valid())discard=true;
         setStatus(juce::String::fromUTF8("Capture annulée."));refresh();
     }
+    bool selectLane(int index){
+        if(busy()||!controls||index<0||index>=controls.laneCount()||index>=512)return false;
+        refreshLanes();
+        if(lane.getSelectedId()!=index+1){lane.setSelectedId(index+1,juce::dontSendNotification);clearSelectionResult();}
+        return lane.getSelectedId()==index+1;
+    }
     void pollCapture(){timerCallback();}
     bool hasResult()const{return report.available;}
     const CapturedMixAdvice& historicalAdvice()const noexcept{return capturedAdvice;}
@@ -171,6 +177,11 @@ public:
         setUsingNativeTitleBar(true);setContentOwned(new PrePostPanel(std::move(controls)),true);setResizable(false,false);centreWithSize(660,500);
     }
     ~PrePostWindow()override{clearContentComponent();}
+    void openForLane(int index){
+        // Do not retarget a capture already in progress.
+        if(auto* p=dynamic_cast<PrePostPanel*>(getContentComponent()))p->selectLane(index);
+        setVisible(true);toFront(true);
+    }
     void closeButtonPressed()override{if(auto* p=dynamic_cast<PrePostPanel*>(getContentComponent()))p->cancelCapture();setVisible(false);}
 };
 }

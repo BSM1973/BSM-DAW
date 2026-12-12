@@ -220,14 +220,15 @@ inline bool runDialogueSmoke(){
             return !livePanel.busy()&&livePanel.hasResult()&&liveAdvisor->isEnabled();
         };
         if(!recapture())return fail("pre/post recapture");
-        liveLane->setSelectedId(2,juce::dontSendNotification);liveLane->onChange();
-        if(livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post lane selection stale result");
-        liveLane->setSelectedId(1,juce::dontSendNotification);liveLane->onChange();
+        if(!livePanel.selectLane(1)||liveLane->getSelectedId()!=2||livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post lane selection stale result");
+        if(livePanel.selectLane(-1)||livePanel.selectLane(2)||!livePanel.selectLane(0)||liveLane->getSelectedId()!=1)return fail("pre/post mixer lane selection bounds");
         if(!recapture())return fail("pre/post recapture after lane");
         liveDelay->setValue(256,juce::dontSendNotification);liveDelay->onValueChange();
         if(livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post delay selection stale result");
         liveDelay->setValue(0,juce::dontSendNotification);liveDelay->onValueChange();
-        liveCapture->onClick();livePanel.pollCapture();livePanel.cancelCapture();
+        liveCapture->onClick();
+        if(!livePanel.busy()||livePanel.selectLane(1)||liveLane->getSelectedId()!=1)return fail("pre/post active capture retarget");
+        livePanel.pollCapture();livePanel.cancelCapture();
         for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
         if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
            livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");

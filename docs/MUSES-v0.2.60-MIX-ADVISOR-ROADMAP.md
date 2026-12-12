@@ -22,6 +22,8 @@ The ninth milestone begins native integration: the existing MUSES PRE/POST windo
 
 Native capture lifecycle hardening: a failed rearm, lane selection change or delay change clears the previous result and disables the historical advisor entry. Delay is fixed at arm time; cancellation while the worker is running discards completion without overriding the cancelled state. Native smoke covers rearm failure, selection invalidation, recapture and cancellation. Existing open historical windows remain explicitly read-only snapshots.
 
+The mixer now exposes MUSES - MIX ADVISOR (PRE/POST) in the audio-track meter context menu. It preselects the lane, never retargets an in-flight capture, and cancels its capture on mixer exit. The message-thread host lease prevents dialogue and mixer clients from consuming or cancelling one another's captures. The entry remains read-only, with no live parameter changes, no master/bus/instrument capture, and no new audio callback work. Native smoke exercises lane selection and active-capture guards; physical mixer interaction and project identity remain to qualify.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.

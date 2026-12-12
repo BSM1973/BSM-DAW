@@ -17,6 +17,7 @@
 #include "LibertyMotionMath.h"
 #include "MixConsoleSoloLogic.h"
 #include "MixConsoleMeter.h"
+#include "LibertyMusesPrePostPanel.h"
 #include "ChannelDialogLayout.h"
 #include "ChannelInspectorSession.h"
 #include "ChannelInspectorPresets.h"
@@ -1547,6 +1548,7 @@ public:
  startTimerHz(24);setVisible(false);}
  ~MixConsoleView()override{
     stopTimer();
+    mixerPrePostWindow.reset();
     immersiveWindow.reset();
     searchBox.onTextChange=nullptr;
     searchBox.onReturnKey=nullptr;
@@ -1561,7 +1563,7 @@ public:
     verticalScroll.removeListener(&verticalListener);
     clear();
 }
- void setConsoleVisible(bool b){visible=b;setVisible(b);if(b){lastObservedTrack=-99999;setBounds(0,transportHeight,owner.getWidth(),juce::jmax(1,owner.getHeight()-transportHeight));rebuild();toFront(true);sync();layout();updateMeters();repaint();}else{finishRename(true);selected=nullptr;}}
+ void setConsoleVisible(bool b){visible=b;setVisible(b);if(b){lastObservedTrack=-99999;setBounds(0,transportHeight,owner.getWidth(),juce::jmax(1,owner.getHeight()-transportHeight));rebuild();toFront(true);sync();layout();updateMeters();repaint();}else{if(mixerPrePostWindow)mixerPrePostWindow->closeButtonPressed();finishRename(true);selected=nullptr;}}
  bool isConsoleVisible()const{return visible;} void refreshStatic(){if(!visible)return;finishRename(true);routingLane=-1;rebuild();sync();layout();repaint();}
  int getDropTrackForOwnerPoint(juce::Point<int> p,bool instrumentPlugin)const
  {
@@ -1991,6 +1993,7 @@ private:
      menu.addItem(6,juce::String::fromUTF8("COPIER LE RAPPORT DES NIVEAUX DE LA CONSOLE"));
      menu.addSeparator();
      menu.addItem(7,juce::String::fromUTF8("ANALYSE MASTER - OBSIDIAN IMMERSIVE"));
+     if(source.kind==Strip::audio)menu.addItem(8,"MUSES - MIX ADVISOR (PRE/POST)");
      menu.showMenuAsync(
          juce::PopupMenu::Options().withTargetScreenArea(
              juce::Rectangle<int>(point.x,point.y,1,1)),
@@ -1998,6 +2001,10 @@ private:
           kind=source.kind,lane=source.lane](int action)
          {
              if(safe==nullptr||action==0)return;
+             if(action==8){
+                 if(kind==Strip::audio&&safe->visible)safe->openMixerAdvisor(lane);
+                 return;
+             }
              if(action==7)
              {
                  if(!safe->immersiveWindow) safe->immersiveWindow=std::make_unique<LibertyImmersive::Window>(safe->owner.audioEngine);
@@ -2067,6 +2074,19 @@ private:
                      channel->meter.resetPeak();
              safe->repaint();
          });
+ }
+ void openMixerAdvisor(int lane)
+ {
+     if(lane<0||lane>=owner.getAudioTrackCount())return;
+     if(!mixerPrePostWindow){
+         juce::Component::SafePointer<MainComponent> host(&owner);
+         mixerPrePostWindow=std::make_unique<liberty::muses::PrePostWindow>(liberty::muses::PrePostControls{
+             [host]{if(auto* e=host.getComponent())return e->getAudioTrackCount();return 0;},
+             [host](int index){if(auto* e=host.getComponent())return e->armMusesPrePost(index,true);return false;},
+             [host](liberty::muses::PrePostSnapshot& result){if(auto* e=host.getComponent())return e->takeMusesPrePost(result,true);return false;},
+             [host]{if(auto* e=host.getComponent())e->cancelMusesPrePost(true);}});
+     }
+     mixerPrePostWindow->openForLane(lane);
  }
  // One stable destination per source: Master (-1) or an existing BUS.
  int destinationOf(const Strip& source) const noexcept
@@ -3432,6 +3452,7 @@ knob->setTooltip(juce::String("EQ : ")+juce::String::fromUTF8(band==0?"graves":b
  int dragStartY=0,dragStartPreference=0;
  MainComponent&owner;ConsoleLookAndFeel lookAndFeel;
  std::unique_ptr<LibertyImmersive::Window> immersiveWindow;
+ std::unique_ptr<liberty::muses::PrePostWindow> mixerPrePostWindow;
  juce::TextButton routeClose;
  std::array<juce::TextButton,9> routeChoices;
  juce::TextButton detailButton;
