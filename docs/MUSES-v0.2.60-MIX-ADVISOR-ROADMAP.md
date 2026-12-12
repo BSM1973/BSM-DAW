@@ -10,6 +10,8 @@ The third portable milestone adds aligned short-window RMS spread (complete 10 m
 
 The fourth portable milestone compares two distinct POST-FX audio-track captures from the same project revision and aligned interval. Resolved spectral overlap, simultaneous broadband activity and relative RMS level provide review candidates, not proven masking. Stereo correlation and mono fold-down loss are measured separately. No target balance, automatic EQ, or live multi-track capture is introduced.
 
+The fifth portable milestone produces typed recommendations with measured versus heuristic evidence, source identity and optional peer identity, observed values and resolved band indices. Only measured high sample peaks/full-scale samples yield a conservative trial attenuation range; this does not restore already clipped audio. Dynamics, spectral overlap and mono observations require listening checks, not inferred plugin settings. No live parameter changes, natural language UI or playback are added.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.
