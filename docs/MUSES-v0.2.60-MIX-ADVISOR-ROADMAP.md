@@ -18,6 +18,8 @@ The seventh milestone prepares detached original/proposed POST-FX gain audition 
 
 The eighth milestone adds a detached JUCE Mix Advisor panel, French by default with English selection, measured/heuristic evidence labels, listening checks, band and gain ranges, A/B sample-peak display, explicit approval and approval undo. Native dialogue smoke exercises both language snapshots, control geometry and stale invalidation. The component is not yet exposed in the live dialogue or mixer; its owner must publish current keys and provide prepared captures. No audio playback, speech or project edits.
 
+The ninth milestone begins native integration: the existing MUSES PRE/POST window now offers a Mix Advisor button after a successful asynchronous capture. The worker shares the single-source recommendation rules with the versioned advisor; the panel presents historical lane, time and evidence in FR/EN without manufacturing project/source IDs or revision values. Historical mode has no approval intent or active A/B controls. Cancellation discards the capture. Live project revision publication, mixer entry, playback and actual edit/Undo remain pending.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.

@@ -1,5 +1,5 @@
 #pragma once
-#include "LibertyMusesAudioAwareness.h"
+#include "LibertyMusesMixAdvisorPanel.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <chrono>
 #include <future>
@@ -19,11 +19,23 @@ class PrePostPanel final:public juce::Component,private juce::Timer{
 public:
     explicit PrePostPanel(PrePostControls c):controls(std::move(c)){
         setOpaque(true);
-        for(auto* item:std::array<juce::Component*,8>{{&lane,&capture,&cancelButton,&matched,&status,&advice,&delayLabel,&delaySamples}})addAndMakeVisible(*item);
+        for(auto* item:std::array<juce::Component*,9>{{&lane,&capture,&cancelButton,&matched,&status,&advice,&delayLabel,&delaySamples,&advisorButton}})addAndMakeVisible(*item);
         lane.setComponentID("muses-prepost-lane");capture.setComponentID("muses-prepost-capture");
         cancelButton.setComponentID("muses-prepost-cancel");matched.setComponentID("muses-prepost-match");
         status.setComponentID("muses-prepost-status");advice.setComponentID("muses-prepost-advice");
         capture.setButtonText("Capturer");cancelButton.setButtonText("Annuler");
+        advisorButton.setButtonText("Mix Advisor");
+        advisorButton.setComponentID("muses-prepost-mix-advisor");
+        advisorButton.onClick=[this]{
+            if(!hasResult()||busy())return;
+            juce::DialogWindow::LaunchOptions options;
+            options.dialogTitle="MUSES - MIX ADVISOR";
+            options.dialogBackgroundColour=juce::Colour(0xff101821);
+            options.content.setOwned(new MixAdvisorPanel(capturedAdvice));
+            options.componentToCentreAround=this;
+            options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;
+            options.launchAsync();
+        };
         matched.setButtonText(juce::String::fromUTF8("Comparer à RMS égal"));
         matched.setToggleState(true,juce::dontSendNotification);
         delayLabel.setText("Retard POST (samples)",juce::dontSendNotification);
@@ -40,19 +52,22 @@ public:
     void cancelCapture(){
         if(waiting&&controls.cancel)controls.cancel();
         waiting=false;
+        report={};capturedAdvice={};
         if(worker.valid())discard=true;
         setStatus(juce::String::fromUTF8("Capture annulée."));refresh();
     }
     void pollCapture(){timerCallback();}
     bool hasResult()const{return report.available;}
+    const CapturedMixAdvice& historicalAdvice()const noexcept{return capturedAdvice;}
     bool busy()const{return waiting||worker.valid();}
     void resized()override{
+        advisorButton.setBounds(492,8,156,28);
         lane.setBounds(12,48,180,28);capture.setBounds(200,48,100,28);cancelButton.setBounds(308,48,90,28);
         matched.setBounds(406,48,242,28);status.setBounds(12,82,636,26);delayLabel.setBounds(12,110,164,24);delaySamples.setBounds(180,110,468,24);advice.setBounds(12,332,636,156);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff769aff));g.setFont(18.f);
-        g.drawText("NEXUS - PRE/POST FX",12,8,636,28,juce::Justification::centredLeft);
+        g.drawText("NEXUS - PRE/POST FX",12,8,470,28,juce::Justification::centredLeft);
         constexpr const char* labels[]={"0-60","60-120","120-250","250-500","500-2k","2-6k","6-12k","12k+"};
         const bool match=matched.getToggleState();
         for(size_t k=0;k<8;++k){
@@ -89,7 +104,7 @@ private:
         if(busy()||!controls)return;
         refreshLanes();const int selected=lane.getSelectedId()-1;
         if(selected<0||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
-        report={};discard=false;waiting=true;requestedLane=selected;deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        report={};capturedAdvice={};discard=false;waiting=true;requestedLane=selected;deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         setStatus(juce::String::fromUTF8("Capture de 8 192 échantillons en cours…"));refresh();
     }
     void timerCallback()override{
@@ -99,7 +114,7 @@ private:
                 waiting=false;
                 if(snapshot->lane!=requestedLane){setStatus("Capture incompatible.");refresh();return;}
                 const size_t delay=size_t(delaySamples.getValue());
-                try{worker=std::async(std::launch::async,[s=std::move(snapshot),delay]{return analyzePrePostSnapshot(*s,4096,delay);});}
+                try{worker=std::async(std::launch::async,[s=std::move(snapshot),delay]{return analyzeCapturedMixAdvice(*s,4096,delay);});}
                 catch(...){setStatus("Analyse indisponible.");refresh();return;}
                 setStatus("Analyse spectrale en cours.");
             }else if(std::chrono::steady_clock::now()>=deadline){
@@ -107,12 +122,14 @@ private:
             }
         }
         if(worker.valid()&&worker.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-            try{auto r=worker.get();report=discard?PrePostReport{}:r;}catch(...){report={};}
+            try{auto r=worker.get();capturedAdvice=discard?CapturedMixAdvice{}:std::move(r);report=capturedAdvice.report;}
+            catch(...){capturedAdvice={};report={};}
             setStatus(report.available?juce::String::fromUTF8("Capture terminée — piste Audio ")+juce::String(requestedLane+1):juce::String::fromUTF8("Aucun résultat exploitable."));
         }
         refreshLanes();refresh();
     }
     void refresh(){
+        advisorButton.setEnabled(report.available&&!busy());
         capture.setEnabled(bool(controls)&&!busy()&&lane.getSelectedId()>0);lane.setEnabled(!busy());delaySamples.setEnabled(!busy());cancelButton.setEnabled(busy());
         auto message=juce::String::fromUTF8("NEXUS : la comparaison concerne toute la chaîne de traitement, avec alignement analytique manuel, sans modification du mix.");
         if(report.available){
@@ -132,9 +149,9 @@ private:
         }
         if(advice.getText()!=message)advice.setText(message,false);repaint();
     }
-    PrePostControls controls;PrePostReport report;std::future<PrePostReport> worker;
+    PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
     bool waiting=false,discard=false;int requestedLane=-1;std::chrono::steady_clock::time_point deadline{};
-    juce::ComboBox lane;juce::TextButton capture,cancelButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
+    juce::ComboBox lane;juce::TextButton capture,cancelButton,advisorButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
 };
 class PrePostWindow final:public juce::DocumentWindow{
 public:

@@ -11,7 +11,10 @@ public:
     MixAdvisorPanel(MixAdviceReport input,MixSnapshotKey now,
                     std::optional<MixGainTrial> audition={},
                     std::optional<MixSnapshotKey> peer={})
-        :report(std::move(input)),currentKey(now),currentPeer(peer),trial(std::move(audition)){
+        :report(std::move(input)),currentKey(now),currentPeer(peer),trial(std::move(audition)){initialise();}
+    explicit MixAdvisorPanel(CapturedMixAdvice capture):historical(std::move(capture)){initialise();}
+private:
+    void initialise(){
         for(auto* c:std::array<juce::Component*,7>{{&heading,&language,&details,&side,&approve,&undo,&status}})
             addAndMakeVisible(*c);
         language.setComponentID("muses-mix-language");
@@ -32,7 +35,9 @@ public:
         if(trial&&!trial->current(currentKey))trial.reset();
         setSize(720,460);refresh();
     }
+public:
     void updateCurrentKeys(MixSnapshotKey now,std::optional<MixSnapshotKey> peer={}){
+        if(historical)return;
         currentKey=now;currentPeer=peer;
         if(!usable())invalidate();
         refresh();
@@ -61,11 +66,12 @@ private:
         return juce::String::fromUTF8(language.getSelectedId()==2?en:fr);
     }
     bool usable()const noexcept{
+        if(historical)return historical->report.available;
         return !expired&&mixAdviceCurrent(report,currentKey,currentPeer?&*currentPeer:nullptr);
     }
     void invalidate(){expired=true;trial.reset();report.items.clear();}
-    juce::String describe(const MixAdviceItem& item)const{
-        if(!std::isfinite(item.observed)||!sameMixSnapshot(item.source,report.source))return {};
+    juce::String describe(const MixAdviceFinding& item,double rate,int peerLane=-1)const{
+        if(!std::isfinite(item.observed))return {};
         juce::String line=item.evidence==MixAdviceEvidence::measured?
             tr(u8"Mesure : ","Measured: "):tr("Suggestion : ","Suggestion: ");
         juce::String unit,check;
@@ -92,7 +98,7 @@ private:
                 line+=tr("Perte lors du passage en mono","Mono fold-down loss");unit=" dB";
                 check=tr(u8"Écoutez en mono ; vérifiez la phase.","Listen in mono and check phase.");break;
             case MixAdviceKind::overlapReview:
-                if(!item.other||!report.other||!sameMixSnapshot(*item.other,*report.other))return {};
+                if(peerLane<0)return {};
                 line+=tr("Recouvrement spectral possible","Potential spectral overlap");value*=100.;unit=" %";
                 check=tr(u8"Écoutez les deux pistes ensemble ; le masquage n'est pas prouvé.",
                     "Listen to both tracks together; masking is not proven.");break;
@@ -102,9 +108,9 @@ private:
         if(item.band>=0&&item.band<8){
             const auto k=std::size_t(item.band);
             line+=" | "+juce::String(audioBandEdges[k],0)+" - "+
-                juce::String(std::min(audioBandEdges[k+1],item.source.rate*.5),0)+" Hz";
+                juce::String(std::min(audioBandEdges[k+1],rate*.5),0)+" Hz";
         }
-        if(item.other)line+=tr(" | Piste "," | Track ")+juce::String(item.other->lane+1);
+        if(peerLane>=0)line+=tr(" | Piste "," | Track ")+juce::String(peerLane+1);
         line+="\n"+check;
         if(item.gainRangeAvailable&&(item.kind==MixAdviceKind::fullScale||item.kind==MixAdviceKind::headroom)&&
            std::isfinite(item.gainMinDb)&&std::isfinite(item.gainMaxDb)&&
@@ -124,13 +130,30 @@ private:
         side.setEnabled(hasTrial);approve.setEnabled(hasTrial&&!approved);undo.setEnabled(approved);
         auto body=tr(u8"Analyse détachée : aucune modification du projet, aucune lecture audio.",
                      "Detached analysis: no project changes, no audio playback.");
-        if(!valid)body+="\n"+tr(u8"Analyse périmée. Nouvelle capture nécessaire.","Stale analysis. New capture required.");
+        if(historical){
+            body+="\n"+tr(u8"Capture historique en lecture seule : révision du projet non vérifiée.",
+                "Historical read-only capture: project revision not verified.");
+            if(valid){
+                body+="\n"+tr("Piste au moment de la capture ","Track at capture time ")+
+                    juce::String(historical->lane+1)+" | "+juce::String(historical->report.pre.rate,0)+" Hz | "+
+                    tr("Position (s) : ","Position (s): ")+
+                    juce::String(double(historical->firstFrame)/historical->report.pre.rate,3)+"\n";
+                if(historical->findings.empty())body+="\n"+tr(u8"Aucune recommandation sur cet extrait.","No recommendation for this excerpt.");
+                for(const auto& finding:historical->findings){
+                    auto line=describe(finding,historical->report.pre.rate);
+                    if(line.isNotEmpty())body+="\n"+line+"\n";
+                }
+            }else body+="\n"+tr("Capture indisponible.","Capture unavailable.");
+        }else if(!valid)body+="\n"+tr(u8"Analyse périmée. Nouvelle capture nécessaire.","Stale analysis. New capture required.");
         else{
             body+="\n"+tr("Piste ","Track ")+juce::String(currentKey.lane+1)+" | "+
                 juce::String(currentKey.rate,0)+" Hz\n";
             if(report.items.empty())body+="\n"+tr(u8"Aucune recommandation sur cet extrait.","No recommendation for this excerpt.");
             for(const auto& item:report.items){
-                auto line=describe(item);if(line.isNotEmpty())body+="\n"+line+"\n";
+                if(!sameMixSnapshot(item.source,report.source))continue;
+                int peerLane=-1;
+                if(item.other&&report.other&&sameMixSnapshot(*item.other,*report.other))peerLane=item.other->lane;
+                auto line=describe(item,item.source.rate,peerLane);if(line.isNotEmpty())body+="\n"+line+"\n";
             }
         }
         details.setText(body,false);
@@ -143,8 +166,10 @@ private:
             state=(side.getSelectedId()==2?"B | ":"A | ")+tr(u8"Crête : ","Peak: ")+juce::String(awarenessDb(peak),2)+" dBFS | "+
                 (approved?tr(u8"Approbation enregistrée","Approval recorded"):tr("Non approuvé","Not approved"));
         }
+        if(historical)state=tr(u8"Consultation uniquement — aucune application.", "Read-only — no application.");
         status.setText(state,juce::dontSendNotification);
     }
+    std::optional<CapturedMixAdvice> historical;
     MixAdviceReport report;
     MixSnapshotKey currentKey;
     std::optional<MixSnapshotKey> currentPeer;

@@ -174,17 +174,41 @@ inline bool runDialogueSmoke(){
         bool panelArmed=false,panelDelivered=false;
         PrePostPanel livePanel({[]{return 2;},[&](int lane){panelArmed=lane==0;return panelArmed;},
             [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;}});
-        juce::TextButton* liveCapture=nullptr;
+        juce::TextButton* liveCapture=nullptr;juce::TextButton* liveAdvisor=nullptr;
         for(int i=0;i<livePanel.getNumChildComponents();++i){
             auto* a=livePanel.getChildComponent(i);
             if(a->getComponentID()=="muses-prepost-capture")liveCapture=dynamic_cast<juce::TextButton*>(a);
+            if(a->getComponentID()=="muses-prepost-mix-advisor")liveAdvisor=dynamic_cast<juce::TextButton*>(a);
             if(a->getBounds().isEmpty()||!livePanel.getLocalBounds().contains(a->getBounds()))return fail("pre/post UI bounds");
             for(int j=i+1;j<livePanel.getNumChildComponents();++j)if(a->getBounds().intersects(livePanel.getChildComponent(j)->getBounds()))return fail("pre/post UI overlap");
         }
-        if(!liveCapture||!liveCapture->isEnabled())return fail("pre/post UI capture");
+        if(!liveCapture||!liveCapture->isEnabled()||!liveAdvisor||liveAdvisor->isEnabled())return fail("pre/post UI capture");
         liveCapture->onClick();
         for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
         if(livePanel.busy()||!livePanel.hasResult()||!livePanel.createComponentSnapshot(livePanel.getLocalBounds(),true,1.f).isValid())return fail("pre/post UI result");
+        if(!liveAdvisor->isEnabled()||!livePanel.historicalAdvice().report.available||
+           livePanel.historicalAdvice().lane!=pair->lane)return fail("captured mix advisor availability");
+        {
+            MixAdvisorPanel historical(livePanel.historicalAdvice());
+            juce::TextEditor* historicalText=nullptr;juce::ComboBox* lang=nullptr;
+            for(int i=0;i<historical.getNumChildComponents();++i){
+                auto* c=historical.getChildComponent(i);const auto id=c->getComponentID();
+                if(id=="muses-mix-details")historicalText=dynamic_cast<juce::TextEditor*>(c);
+                if(id=="muses-mix-language")lang=dynamic_cast<juce::ComboBox*>(c);
+                if((id=="muses-mix-approve"||id=="muses-mix-undo"||id=="muses-mix-side")&&c->isEnabled())
+                    return fail("historical mix advisor write control");
+            }
+            if(!historicalText||!lang||historical.approvedIntent()||
+               !historicalText->getText().contains("Capture historique")||
+               !historical.createComponentSnapshot(historical.getLocalBounds(),true,1.f).isValid())
+                return fail("historical mix advisor French");
+            lang->setSelectedId(2,juce::dontSendNotification);lang->onChange();
+            if(!historicalText->getText().contains("Historical read-only capture")||
+               historical.approvedIntent())return fail("historical mix advisor English");
+        }
+        livePanel.cancelCapture();
+        if(liveAdvisor->isEnabled()||livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");
+        std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN and cancellation passed\n");
         engine.setChannelCompressor(0,false,-18.f,4.f);
         engine.setCpuProfiling(true,false);
         for(int block:{32,64,128,256,512}){
