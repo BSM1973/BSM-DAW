@@ -49,6 +49,19 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     }
     if(!located)return fail("real QA plugin not discovered");
     auto& host=LibertyPluginHost::instance();host.initialise(48000.,128);
+    {
+        LibertyPluginHost::PluginParameterInventory inventory;juce::String metadataError;
+        if(!host.inspectDetachedPluginParameters(description,inventory,metadataError)||
+           inventory.format!=wanted||inventory.identifier!=description.fileOrIdentifier)
+            return fail("detached hosted parameter inventory");
+        bool gainFound=false;
+        for(const auto& parameter:inventory.parameters)
+            if(parameter.name=="Gain"&&parameter.automatable&&
+               std::abs(parameter.value-.5f)<.001f&&std::abs(parameter.defaultValue-.5f)<.001f)
+                gainFound=true;
+        if(!gainFound)return fail("real hosted gain metadata");
+        std::printf("MUSES PARAMETER INVENTORY: format=%s count=%zu gain=0.5\n",wanted.toRawUTF8(),inventory.parameters.size());
+    }
     struct Unload{LibertyPluginHost& host;~Unload(){host.unloadEffectForTrackSlot(0,0);}} unload{host};
     juce::String error;if(!host.loadEffectForTrackSlot(0,0,description,error)){std::fprintf(stderr,"%s\n",error.toRawUTF8());return fail("real plugin load");}
     if(host.getDeclaredLaneLatency(0,false)!=256)return fail("declared latency");

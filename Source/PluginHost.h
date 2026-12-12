@@ -32,6 +32,21 @@ public:
         juce::String id, name, category, deviceId;
         int factoryIndex=-1;
     };
+    // Detached metadata only: call explicitly on the control/message thread.
+    // Never reads or mutates a processor installed in the current project.
+    struct ParameterMetadata
+    {
+        int index=-1, steps=0;
+        juce::String name, label, stableId;
+        float value=0.f, defaultValue=0.f;
+        bool automatable=false, discrete=false, boolean=false;
+    };
+    struct PluginParameterInventory
+    {
+        juce::String identifier, format, name, version;
+        std::vector<ParameterMetadata> parameters;
+    };
+    bool inspectDetachedPluginParameters(const juce::PluginDescription&, PluginParameterInventory&, juce::String& error) const;
     std::vector<NativePreset> getNativeFactoryPresets() const;
     bool getNativeFactoryPresetState(const juce::String& deviceId,int index,juce::MemoryBlock& state) const;
     bool validateNativePresetState(const juce::String& deviceId,const juce::MemoryBlock& state) const;

@@ -12,6 +12,8 @@ The fourth portable milestone compares two distinct POST-FX audio-track captures
 
 The fifth portable milestone produces typed recommendations with measured versus heuristic evidence, source identity and optional peer identity, observed values and resolved band indices. Only measured high sample peaks/full-scale samples yield a conservative trial attenuation range; this does not restore already clipped audio. Dynamics, spectral overlap and mono observations require listening checks, not inferred plugin settings. No live parameter changes, natural language UI or playback are added.
 
+The sixth milestone adds explicit message-thread inspection of a detached plugin instance, not the live project's processor. Inventory exposes the actual format, identifier, version, parameter names/labels, normalized initial/default values, step count and flags, with stable IDs only where the processor exposes them through AudioProcessorParameterWithID. Native LOVE EQ and FreeSpirit Delay and the dedicated AU/VST3 gain fixture are qualification targets. No semantic parameter guessing, live state inspection, automatic plugin loading from recommendations or edits are introduced.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.

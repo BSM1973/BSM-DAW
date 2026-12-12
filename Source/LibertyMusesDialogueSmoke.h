@@ -2,10 +2,32 @@
 #include "LibertyMusesOrchestration.h"
 #include "LibertyMusesCollaboration.h"
 #include "LibertyMusesDialogueWindow.h"
+#include "PluginHost.h"
 #include <cstdio>
 namespace liberty::muses {
 inline bool runDialogueSmoke(){
     auto fail=[](const char* reason){std::fprintf(stderr,"MUSES DIALOGUE: %s\n",reason);return false;};
+#if defined(LIBERTY_NATIVE_PREVIEW)
+    {
+        auto& host=LibertyPluginHost::instance();
+        for(const auto* id:{"liberty.native.love-eq","liberty.native.freespirit-delay"}){
+            juce::PluginDescription description;description.fileOrIdentifier=id;description.pluginFormatName="Liberty Native";
+            LibertyPluginHost::PluginParameterInventory inventory;juce::String error;
+            if(!host.inspectDetachedPluginParameters(description,inventory,error)||
+               inventory.identifier!=description.fileOrIdentifier||inventory.format!="Liberty Native"||
+               inventory.parameters.empty())return fail("native detached parameter inventory");
+            bool hasId=false;
+            for(const auto& parameter:inventory.parameters)
+                if(parameter.stableId.isNotEmpty())hasId=true;
+            if(!hasId)return fail("native stable parameter IDs");
+            std::printf("MUSES PARAMETER INVENTORY: native=%s count=%zu\n",id,inventory.parameters.size());
+        }
+        juce::PluginDescription unknown;unknown.fileOrIdentifier="liberty.native.unknown";unknown.pluginFormatName="Liberty Native";
+        LibertyPluginHost::PluginParameterInventory rejected;juce::String error;
+        if(host.inspectDetachedPluginParameters(unknown,rejected,error)||!rejected.parameters.empty())
+            return fail("unknown native parameter inventory");
+    }
+#endif
     auto audioFixture=std::make_shared<juce::AudioBuffer<float>>(2,48000);
     for(int i=0;i<48000;++i){const float v=float(.5*std::sin(2.*awarenessPi*1000.*double(i)/48000.));audioFixture->setSample(0,i,v);audioFixture->setSample(1,i,-v);}
     const auto nativeAudio=analyzeNativeAudioSource({0,48000.,audioFixture},4096);

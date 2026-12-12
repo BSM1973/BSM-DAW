@@ -1,5 +1,6 @@
 #include <limits>
 #include <cstdint>
+#include <cmath>
 #include "PluginHost.h"
 #include "OneKnobEffects.h"
 #if defined(LIBERTY_NATIVE_PREVIEW)
@@ -442,6 +443,59 @@ void LibertyPluginHost::prepareSlot(Slot& slot)
     slot.effectMidi.clear();
     slot.processor->setRateAndBufferSizeDetails(currentSampleRate, currentBlockSize);
     slot.processor->prepareToPlay(currentSampleRate, currentBlockSize);
+}
+
+bool LibertyPluginHost::inspectDetachedPluginParameters(
+    const juce::PluginDescription& requested,PluginParameterInventory& out,juce::String& error) const
+{
+    out={};error.clear();
+    auto* mm=juce::MessageManager::getInstanceWithoutCreating();
+    if(!mm||!mm->isThisTheMessageThread()){error="Inspection requires the message thread.";return false;}
+    if(shutdownCompleted.load(std::memory_order_acquire)){error="Plugin host closed.";return false;}
+    // Local format manager outlives the detached instance. No shared host
+    // lock, no live slot, no project state restoration and no audio processing.
+    juce::AudioPluginFormatManager detachedFormats;
+    std::unique_ptr<juce::AudioProcessor> processor;
+    auto description=requested;
+    if(requested.pluginFormatName=="Liberty Native"||requested.fileOrIdentifier.startsWith("liberty.native.")){
+#if defined(LIBERTY_NATIVE_PREVIEW)
+        for(const auto& d:nativeDescriptions())
+            if(d.fileOrIdentifier==requested.fileOrIdentifier){
+                processor=nativeDevices.create(LibertyEditions::Edition::Standard,d.fileOrIdentifier.toStdString());
+                description=d;break;
+            }
+#endif
+    }else if(requested.pluginFormatName=="AudioUnit"||requested.pluginFormatName=="VST3"){
+        detachedFormats.addDefaultFormats();
+        processor=detachedFormats.createPluginInstance(requested,48000.,512,error);
+    }
+    if(!processor){if(error.isEmpty())error="Plugin unavailable for detached inspection.";return false;}
+    const auto& params=processor->getParameters();
+    constexpr int maxParameters=4096;
+    if(params.size()>maxParameters){error="Parameter inventory exceeds limit.";return false;}
+    PluginParameterInventory result;
+    result.identifier=description.fileOrIdentifier;result.format=description.pluginFormatName;
+    result.name=description.name;result.version=description.version;
+    result.parameters.reserve(static_cast<size_t>(params.size()));
+    for(int i=0;i<params.size();++i){
+        auto* parameter=params[i];
+        if(!parameter){error="Invalid parameter inventory.";return false;}
+        ParameterMetadata m;m.index=i;m.name=parameter->getName(128);m.label=parameter->getLabel().substring(0,64);
+        // Only publish IDs actually exposed by the processor; an index or
+        // display name is not a stable parameter identity.
+        if(const auto* identified=dynamic_cast<const juce::AudioProcessorParameterWithID*>(parameter)){
+            if(identified->paramID.length()<=256)m.stableId=identified->paramID;
+        }
+        m.value=parameter->getValue();m.defaultValue=parameter->getDefaultValue();
+        m.steps=parameter->getNumSteps();m.automatable=parameter->isAutomatable();
+        m.discrete=parameter->isDiscrete();m.boolean=parameter->isBoolean();
+        if(!std::isfinite(m.value)||!std::isfinite(m.defaultValue)||
+           m.value<0.f||m.value>1.f||m.defaultValue<0.f||m.defaultValue>1.f||m.steps<1){
+            error="Invalid normalized parameter metadata.";return false;
+        }
+        result.parameters.push_back(std::move(m));
+    }
+    out=std::move(result);return true;
 }
 
 std::vector<LibertyPluginHost::NativePreset> LibertyPluginHost::getNativeFactoryPresets() const
