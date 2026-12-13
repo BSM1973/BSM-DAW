@@ -1,0 +1,78 @@
+#pragma once
+#include "AudioEngine.h"
+#include <cstdio>
+
+namespace liberty::muses {
+// Dedicated offline fixture only. Drive the real idle callback after
+// renderOfflineForTesting has prepared buffers and MIDI at the requested rate.
+// No device is opened. Do not equate elapsed wall time with hardware xruns.
+struct MonitorCallbackProbe {
+    static bool run(AudioEngine& e,const PrePostSnapshot& captured,int rate,int block,
+                    LibertyCpu::Snapshot& idle,LibertyCpu::Snapshot& preview){
+        if(e.isInitialised()||e.isAudioDeviceRunning()||e.isPlaying()||e.isInputMonitoringEnabled()||
+           e.isStepPreviewPlaying()||e.musesMonitor().active()||e.getSampleRate()!=rate||
+           captured.rate!=rate||captured.frames!=prePostFrames||block<32||block>512||1024%block)return false;
+        auto pair=std::make_unique<PrePostSnapshot>(captured);
+        // Controlled -6.02 dB POST fixture makes the two sides distinguishable.
+        double peak=0.;
+        for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<prePostFrames;++i){
+            const auto v=pair->pre[ch][i];
+            if(!std::isfinite(v))return false;
+            peak=std::max(peak,std::abs(double(v)));
+            pair->post[ch][i]=v*.5f;
+        }
+        if(peak<.01||peak>.98||e.getMasterGain()!=1.f)return false;
+        auto& m=e.musesMonitor();
+        const auto startPosition=e.transportSamples.load();
+        juce::AudioBuffer<float> output(2,block);
+        juce::AudioIODeviceCallbackContext context{};
+        auto callback=[&]{
+            e.audioDeviceIOCallbackWithContext(nullptr,0,output.getArrayOfWritePointers(),2,block,context);
+        };
+        struct Reset {
+            AudioEngine& engine;
+            ~Reset(){engine.musesMonitor().cancel();engine.deviceRunning.store(false);}
+        } reset{e};
+        e.deviceRunning.store(true);
+        constexpr int interval=1024, frames=64*interval;
+        e.resetCpuPerformanceWhileStopped();
+        for(int p=0;p<frames;p+=block)callback();
+        idle=e.getCpuPerformance();
+        e.resetCpuPerformanceWhileStopped();
+        int switches=0;
+        for(int p=0;p<frames;p+=block){
+            const int segment=p/interval;
+            if(p%interval==0){
+                if(!m.listen(1,*pair,0,false,(segment&1)!=0,rate))return false;
+                if(p)++switches;
+            }
+            callback();
+            if(!m.active()||e.transportSamples.load()!=startPosition)return false;
+            for(int i=0;i<block;++i){
+                const size_t j=size_t(p+i)%prePostFrames;
+                const double fade=std::min(1.,double(std::min(j,prePostFrames-1-j))/(rate*.002));
+                const double progress=std::min(1.,double((p+i)%interval+1)/128.);
+                const double b=segment==0?0.:(segment&1)?progress:1.-progress;
+                for(int ch=0;ch<2;++ch){
+                    const double expected=pair->pre[size_t(ch)][j]*fade*(1.-.5*b);
+                    const float actual=output.getSample(ch,i);
+                    if(!std::isfinite(actual)||std::abs(actual-expected)>2.e-6)return false;
+                }
+            }
+        }
+        preview=e.getCpuPerformance();
+        if(idle.blocks!=std::uint64_t(frames/block)||preview.blocks!=idle.blocks||switches!=63)return false;
+        m.stop(1);
+        callback();
+        if(m.active()||output.getMagnitude(0,block)>1.e-6f)return false;
+        if(!m.listen(1,*pair,0,true,true,rate))return false;
+        callback();
+        for(int ch=0;ch<2;++ch)for(int i=0;i<block;++i){
+            const double expected=pair->pre[size_t(ch)][size_t(i)]*std::min(1.,i/(rate*.002));
+            const float actual=output.getSample(ch,i);
+            if(!std::isfinite(actual)||std::abs(actual-expected)>2.e-6)return false;
+        }
+        return e.transportSamples.load()==startPosition;
+    }
+};
+}

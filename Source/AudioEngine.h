@@ -22,7 +22,7 @@
 #include <vector>
 #include <thread>
 
-namespace liberty::muses { class FaderHistory; }
+namespace liberty::muses { class FaderHistory; struct MonitorCallbackProbe; }
 class AudioEngine final : private juce::AudioIODeviceCallback, private juce::MidiInputCallback
 {
 public:
@@ -327,6 +327,7 @@ public:
     bool hasMusesInsert(int lane) const;
     bool attenuateMusesFader(int lane,float expected,double db,float* applied=nullptr);
     friend class liberty::muses::FaderHistory;
+    friend struct liberty::muses::MonitorCallbackProbe;
     void setChannelInputGainDb(int trackIndex, float db) noexcept;
     void setChannelHighPassHz(int trackIndex, float hz) noexcept;
     void setChannelCompressor(int trackIndex, bool enabled, float thresholdDb, float ratio) noexcept;
