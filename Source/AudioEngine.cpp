@@ -814,6 +814,25 @@ void AudioEngine::clearChannelABState(int t) noexcept
     tracks[(size_t)t]->channelAB=ChannelABState{};
 }
 void AudioEngine::setTrackGain(int trackIndex, float gain) noexcept { if (isValidTrackIndex(trackIndex)) tracks[(size_t)trackIndex]->gain.store(juce::jlimit(0.0f, 2.0f, gain)); }
+bool AudioEngine::hasMusesInsert(int lane) const
+{
+    if(!isValidTrackIndex(lane))return true;
+    for(int slot=0;slot<LibertyPluginHost::effectSlotsPerTrack;++slot)
+        if(LibertyPluginHost::instance().hasEffectForTrackSlot(lane,slot)||
+           LibertyOneKnobManager::instance().hasEffect(lane*8+slot))return true;
+    return false;
+}
+
+bool AudioEngine::attenuateMusesFader(int lane,float expected,double db)
+{
+    if(isPlaying()||isStepPreviewPlaying()||isInputMonitoringEnabled()||musesMonitor().active()||
+       !std::isfinite(expected)||expected<=0||expected>2||!std::isfinite(db)||db> -1.||db< -24.||
+       hasMusesInsert(lane))return false;
+    const auto target=float(expected*std::pow(10.,db/20.));
+    if(target<=0||target>=expected)return false;
+    return tracks[size_t(lane)]->gain.compare_exchange_strong(expected,target);
+}
+
 float AudioEngine::getTrackGain(int trackIndex) const noexcept { return isValidTrackIndex(trackIndex) ? tracks[(size_t)trackIndex]->gain.load() : 0.0f; }
 std::array<float,2> AudioEngine::consumeTrackStereoMeterPeaks(int trackIndex) noexcept
 {

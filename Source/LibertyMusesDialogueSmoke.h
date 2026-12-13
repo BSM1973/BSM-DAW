@@ -4,6 +4,7 @@
 #include "LibertyMusesDialogueWindow.h"
 #include "PluginHost.h"
 #include "LibertyMusesMixAdvisorPanel.h"
+#include "LibertyMusesFader.h"
 #include <cstdio>
 namespace liberty::muses {
 inline bool runDialogueSmoke(){
@@ -284,7 +285,37 @@ inline bool runDialogueSmoke(){
         topology.reset();liveCapture->onClick();
         if(livePanel.busy()||livePanel.hasResult())return fail("missing host topology rejected");
         std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN, owned window, topology and cancellation passed\n");
+        if(FaderCapture::read(engine,0,7))return fail("nonlinear strip must remain read-only");
         engine.setChannelCompressor(0,false,-18.f,4.f);
+        {
+            const auto bound=FaderCapture::read(engine,0,7);
+            if(!bound||bound->commit(engine,8,-2.)||bound->commit(engine,7,1.)||
+               bound->commit(engine,7,-25.))return fail("guarded fader binding");
+            engine.setTrackGain(0,.8f);
+            if(bound->commit(engine,7,-2.)||engine.getTrackGain(0)!=.8f)return fail("stale fader");
+            engine.setTrackGain(0,1.f);
+            engine.setChannelInputGainDb(0,2.f);
+            if(bound->commit(engine,7,-2.))return fail("stale channel");
+            engine.setChannelInputGainDb(0,0.f);
+            auto evidence=analyzeCapturedMixAdvice(*pair);
+            evidence.findings.clear();
+            MixAdviceFinding item;
+            item.kind=MixAdviceKind::headroom;item.evidence=MixAdviceEvidence::measured;
+            item.observed=-.1;item.gainRangeAvailable=true;item.gainMinDb=-4.;item.gainMaxDb=-1.;
+            evidence.findings.push_back(item);
+            int writes=0;
+            MixAdvisorPanel guarded(evidence,[&](double db){++writes;return bound->commit(engine,7,db);});
+            auto* reviewButton=dynamic_cast<juce::TextButton*>(guarded.findChildWithID("muses-mix-approve"));
+            auto* confirmButton=dynamic_cast<juce::TextButton*>(guarded.findChildWithID("muses-mix-undo"));
+            if(!reviewButton||!confirmButton||!reviewButton->isEnabled()||confirmButton->isEnabled())return fail("fader controls");
+            confirmButton->onClick();reviewButton->onClick();guarded.cancelReview();
+            if(writes||confirmButton->isEnabled()||engine.getTrackGain(0)!=1.f)return fail("cancel fader review");
+            reviewButton->onClick();confirmButton->onClick();confirmButton->onClick();
+            if(writes!=1||std::abs(engine.getTrackGain(0)-std::pow(10.,-.05))>1.e-6||
+               confirmButton->isEnabled()||bound->commit(engine,7,-1.))return fail("single fader commit");
+            engine.setTrackGain(0,1.f);
+            std::printf("MUSES guarded fader: revision, stale input, cancel, confirmation and replay passed\n");
+        }
         engine.setCpuProfiling(true,false);
         for(int block:{32,64,128,256,512}){
             engine.resetCpuPerformanceWhileStopped();

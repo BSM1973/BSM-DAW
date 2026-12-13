@@ -2089,6 +2089,10 @@ private:
              [host](const liberty::muses::PrePostSnapshot* pcm,size_t delay,bool match,bool post){
                  if(auto* editor=host.getComponent())return editor->monitorMusesCapture(2,pcm,delay,match,post);
                  return false;
+             },
+             [host](int lane)->std::function<bool(double)>{
+                 if(auto* editor=host.getComponent())return editor->bindMusesFader(lane);
+                 return {};
              }});
      }
      mixerPrePostWindow->openForLane(lane);

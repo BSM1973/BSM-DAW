@@ -2,17 +2,32 @@
 #include "LibertyMusesMixGainTrial.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <utility>
+#include <functional>
 
 namespace liberty::muses {
 // Detached message-thread view. The owner must supply current keys whenever
-// the project changes. No playback, speech, host writes or live capture.
+// the project changes. Only the bound capture constructor can commit a fader edit.
 class MixAdvisorPanel final:public juce::Component {
 public:
     MixAdvisorPanel(MixAdviceReport input,MixSnapshotKey now,
                     std::optional<MixGainTrial> audition={},
                     std::optional<MixSnapshotKey> peer={})
         :report(std::move(input)),currentKey(now),currentPeer(peer),trial(std::move(audition)){initialise();}
-    explicit MixAdvisorPanel(CapturedMixAdvice capture):historical(std::move(capture)){initialise();}
+    explicit MixAdvisorPanel(CapturedMixAdvice capture,std::function<bool(double)> apply={})
+        :historical(std::move(capture)){
+        if(apply&&historical->report.available&&historical->lane>=0){
+            for(const auto& item:historical->findings){
+                if((item.kind==MixAdviceKind::headroom||item.kind==MixAdviceKind::fullScale)&&
+                   item.evidence==MixAdviceEvidence::measured&&item.gainRangeAvailable&&
+                   std::isfinite(item.observed)&&std::isfinite(item.gainMinDb)&&std::isfinite(item.gainMaxDb)&&
+                   item.gainMinDb>=-24.&&item.gainMaxDb<=-1.&&item.gainMinDb<=item.gainMaxDb){
+                    attenuation=item.gainMaxDb;commitGain=std::move(apply);break;
+                }
+            }
+        }
+        initialise();
+    }
+    void cancelReview(){if(reviewing){reviewing=false;refresh();}}
 private:
     void initialise(){
         for(auto* c:std::array<juce::Component*,7>{{&heading,&language,&details,&side,&approve,&undo,&status}})
@@ -29,8 +44,17 @@ private:
         details.setMultiLine(true);details.setReadOnly(true);details.setScrollbarsShown(true);
         side.addItem("A",1);side.addItem("B",2);side.setSelectedId(1,juce::dontSendNotification);
         side.onChange=[this]{refresh();};
-        approve.onClick=[this]{if(usable()&&trial)trial->approve(currentKey,true);refresh();};
-        undo.onClick=[this]{if(usable()&&trial)trial->undoApproval(currentKey);refresh();};
+        approve.onClick=[this]{
+            if(commitGain&&!finished)reviewing=true;
+            else if(usable()&&trial)trial->approve(currentKey,true);
+            refresh();
+        };
+        undo.onClick=[this]{
+            if(commitGain&&reviewing&&!finished){
+                reviewing=false;finished=true;applied=commitGain(attenuation);
+            }else if(usable()&&trial)trial->undoApproval(currentKey);
+            refresh();
+        };
         if(!usable())invalidate();
         if(trial&&!trial->current(currentKey))trial.reset();
         setSize(720,460);refresh();
@@ -131,7 +155,8 @@ private:
         auto body=tr(u8"Analyse détachée : aucune modification du projet, aucune lecture audio.",
                      "Detached analysis: no project changes, no audio playback.");
         if(historical){
-            body+="\n"+tr(u8"Capture historique en lecture seule : révision du projet non vérifiée.",
+            if(commitGain)body.clear();
+            else body+="\n"+tr(u8"Capture historique en lecture seule : révision du projet non vérifiée.",
                 "Historical read-only capture: project revision not verified.");
             if(valid){
                 body+="\n"+tr("Piste au moment de la capture ","Track at capture time ")+
@@ -156,6 +181,17 @@ private:
                 auto line=describe(item,item.source.rate,peerLane);if(line.isNotEmpty())body+="\n"+line+"\n";
             }
         }
+        if(commitGain){
+            approve.setButtonText(tr(u8"Examiner la baisse","Review reduction"));
+            undo.setButtonText(tr(u8"Confirmer sur Audio ","Confirm on Audio ")+juce::String(historical->lane+1)
+                +"  ("+juce::String(attenuation,2)+" dB)");
+            approve.setEnabled(!reviewing&&!finished);undo.setEnabled(reviewing&&!finished);
+            body=tr(u8"Fader avant effets de toute la piste Audio ","Pre-FX fader for the entire audio track ")+
+                juce::String(historical->lane+1)+" | "+juce::String(attenuation,2)+" dB\n"+
+                tr(u8"Arrêtez la lecture et la préécoute. Fermez pour annuler. Pas d’annulation native pour cette action.",
+                   "Stop playback and preview. Close to cancel. No native undo for this action.")+
+                "\n"+body;
+        }
         details.setText(body,false);
         auto state=valid?tr(u8"Analyse disponible (hors ligne).","Analysis available (offline)."):
                          tr(u8"Analyse périmée.","Stale analysis.");
@@ -167,9 +203,18 @@ private:
                 (approved?tr(u8"Approbation enregistrée","Approval recorded"):tr("Non approuvé","Not approved"));
         }
         if(historical)state=tr(u8"Consultation uniquement — aucune application.", "Read-only — no application.");
+        if(commitGain){
+            if(finished)state=applied?tr(u8"Gain appliqué. Refaites une capture pour vérifier.","Gain applied. Capture again to verify."):
+                tr(u8"Action refusée. Vérifiez la piste et refaites une capture.","Refused. Check the track and capture again.");
+            else state=reviewing?tr(u8"Confirmez la baisse ou fermez cette fenêtre.","Confirm the reduction or close this window."):
+                tr(u8"Aucune modification sans confirmation.","No change without confirmation.");
+        }
         status.setText(state,juce::dontSendNotification);
     }
     std::optional<CapturedMixAdvice> historical;
+    std::function<bool(double)> commitGain;
+    double attenuation=0.;
+    bool reviewing=false,finished=false,applied=false;
     MixAdviceReport report;
     MixSnapshotKey currentKey;
     std::optional<MixSnapshotKey> currentPeer;

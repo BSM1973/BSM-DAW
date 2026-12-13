@@ -322,6 +322,9 @@ public:
     bool resetInstrumentPlayback(int trackCount) noexcept;
 
     void setTrackGain(int trackIndex, float gain) noexcept;
+    // Message thread only. No plugin access in the audio callback.
+    bool hasMusesInsert(int lane) const;
+    bool attenuateMusesFader(int lane,float expected,double db);
     void setChannelInputGainDb(int trackIndex, float db) noexcept;
     void setChannelHighPassHz(int trackIndex, float hz) noexcept;
     void setChannelCompressor(int trackIndex, bool enabled, float thresholdDb, float ratio) noexcept;

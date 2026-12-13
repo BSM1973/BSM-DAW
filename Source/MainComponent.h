@@ -6,6 +6,7 @@ void refreshLibertyMixConsole(MainComponent*);
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "AudioEngine.h"
+#include "LibertyMusesFader.h"
 #include "NoOverlapLayout.h"
 #include "MidiEngine.h"
 #include "StepSequencer.h"
@@ -127,6 +128,18 @@ public:
     }
     int getMusesSelectedLogicalTrack()const noexcept{return selectedTrack;}
     std::uint64_t getMusesDestinationRevision()const noexcept{return musesDestinationRevision;}
+    std::function<bool(double)> bindMusesFader(int lane){
+        auto bound=liberty::muses::FaderCapture::read(audioEngine,lane,musesDestinationRevision);
+        if(!bound)return {};
+        juce::Component::SafePointer<MainComponent> host(this);
+        return [host,bound](double db){
+            auto* h=host.getComponent();
+            if(!h||h->musesPrePostOwner||!h->canMusesListen()||
+               !bound->commit(h->audioEngine,h->musesDestinationRevision,db))return false;
+            h->repaint();
+            return true;
+        };
+    }
     bool monitorMusesCapture(int client,const liberty::muses::PrePostSnapshot* pcm,size_t delay,bool match,bool post){
         auto& monitor=audioEngine.musesMonitor();
         if(!pcm){monitor.stop(client);return true;}

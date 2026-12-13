@@ -16,19 +16,23 @@ struct PrePostControls{
     // Structural generation only, not a complete mix/plugin revision.
     std::function<std::optional<std::uint64_t>()> topologyRevision={};
     std::function<bool(const PrePostSnapshot*,size_t,bool,bool)> monitor={};
+    std::function<std::function<bool(double)>(int)> bindFader={};
     explicit operator bool()const{return bool(laneCount)&&bool(arm)&&bool(take)&&bool(cancel);}
 };
 // Single owned window; historical evidence expires with its capture owner.
 class CapturedMixAdvisorWindow final:public juce::DocumentWindow{
 public:
-    explicit CapturedMixAdvisorWindow(const CapturedMixAdvice& evidence)
+    explicit CapturedMixAdvisorWindow(const CapturedMixAdvice& evidence,std::function<bool(double)> apply)
         :juce::DocumentWindow("MUSES - MIX ADVISOR",juce::Colour(0xff101821),juce::DocumentWindow::closeButton){
         setUsingNativeTitleBar(true);
-        setContentOwned(new MixAdvisorPanel(evidence),true);
+        setContentOwned(new MixAdvisorPanel(evidence,std::move(apply)),true);
         setResizable(false,false);centreWithSize(720,460);
     }
     ~CapturedMixAdvisorWindow()override{clearContentComponent();}
-    void closeButtonPressed()override{setVisible(false);}
+    void closeButtonPressed()override{
+        if(auto* p=dynamic_cast<MixAdvisorPanel*>(getContentComponent()))p->cancelReview();
+        setVisible(false);
+    }
 };
 class PrePostPanel final:public juce::Component,private juce::Timer{
 public:
@@ -50,7 +54,17 @@ public:
         advisorButton.onClick=[this]{
             if(!hasResult()||busy())return;
             if(!captureTopologyCurrent()){invalidateTopology();return;}
-            if(!advisorWindow)advisorWindow=std::make_unique<CapturedMixAdvisorWindow>(capturedAdvice);
+            if(!advisorWindow){
+                std::function<bool(double)> action;
+                if(boundFader&&requestedTopology)action=[this](double db){
+                    if(!hasResult()||busy()||!boundFader||!captureTopologyCurrent()||
+                       requestedLane!=lane.getSelectedId()-1||requestedLane!=capturedAdvice.lane)return false;
+                    auto commit=std::move(boundFader);
+                    boundFader={};
+                    return commit(db);
+                };
+                advisorWindow=std::make_unique<CapturedMixAdvisorWindow>(capturedAdvice,std::move(action));
+            }
             advisorWindow->setVisible(true);advisorWindow->toFront(true);
         };
         matched.setButtonText(juce::String::fromUTF8("Comparer à RMS égal"));
@@ -132,7 +146,7 @@ private:
         setStatus(juce::String::fromUTF8(post?"B — POST · extrait en boucle, 5 s max.":"A — PRE · extrait en boucle, 5 s max."));
     }
     void clearResult(){
-        stopMonitor();pcm.reset();
+        stopMonitor();pcm.reset();boundFader={};
         advisorWindow.reset();
         report={};capturedAdvice={};
         requestedTrackCount=-1;requestedTopology.reset();
@@ -170,6 +184,8 @@ private:
         clearResult();
         const int count=controls.laneCount();
         const auto topology=controls.topologyRevision?controls.topologyRevision():std::optional<std::uint64_t>{};
+        if(controls.bindFader&&topology&&selected>=0&&selected<count)
+            boundFader=controls.bindFader(selected);
         if(selected<0||selected>=count||(controls.topologyRevision&&!topology)||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
         requestedTrackCount=count;requestedTopology=topology;
         discard=false;waiting=true;requestedLane=selected;requestedDelay=size_t(delaySamples.getValue());deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
@@ -221,6 +237,7 @@ private:
         }
         if(advice.getText()!=message)advice.setText(message,false);repaint();
     }
+    std::function<bool(double)> boundFader;
     std::shared_ptr<const PrePostSnapshot> pcm;
     juce::TextButton playA,playB,stopAudio;
     PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
