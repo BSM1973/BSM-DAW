@@ -2891,6 +2891,8 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
 
 void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData, int numOutputChannels, int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
+    if(captureMonitor.active()&&(isPlaying()||isStepPreviewPlaying()||isInputMonitoringEnabled()||!isAudioDeviceRunning()))
+        captureMonitor.cancel();
     consumeOfflinePdcPlan();
     beginHardwarePdcBlock(numOutputChannels);
     if(hardwarePdcBlock)hardwarePdcExpectedPosition=transportSamples.load(std::memory_order_relaxed)+numSamples;
@@ -3245,6 +3247,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             if(outputChannelData[ch])
                 juce::FloatVectorOperations::multiply(
                     outputChannelData[ch],safeAuditionMaster,numSamples);
+        if(captureMonitor.active()&&isAudioDeviceRunning()&&!isPlaying()&&!isInputMonitoringEnabled()&&!isStepPreviewPlaying())
+            captureMonitor.render(outputChannelData,numOutputChannels,numSamples,getSampleRate(),safeAuditionMaster);
         masterAnalysis.capture(outputChannelData,numOutputChannels,numSamples);
         meterIdleOutput();
         return;
@@ -3611,6 +3615,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
 
 void AudioEngine::audioDeviceStopped()
 {
+    captureMonitor.cancel();
     hardwarePdcPrepared=hardwarePdcBlock=false;hardwarePdcExpectedPosition=-1;
     hardwarePdcPublished.store(false,std::memory_order_release);
     hardwarePdcReportedLatency.store(0,std::memory_order_relaxed);

@@ -2085,7 +2085,11 @@ private:
              [host](int index){if(auto* e=host.getComponent())return e->armMusesPrePost(index,true);return false;},
              [host](liberty::muses::PrePostSnapshot& result){if(auto* e=host.getComponent())return e->takeMusesPrePost(result,true);return false;},
              [host]{if(auto* e=host.getComponent())e->cancelMusesPrePost(true);},
-             [host]()->std::optional<std::uint64_t>{if(auto* e=host.getComponent())return e->getMusesDestinationRevision();return std::nullopt;}});
+             [host]()->std::optional<std::uint64_t>{if(auto* e=host.getComponent())return e->getMusesDestinationRevision();return std::nullopt;},
+             [host](const liberty::muses::PrePostSnapshot* pcm,size_t delay,bool match,bool post){
+                 if(auto* editor=host.getComponent())return editor->monitorMusesCapture(2,pcm,delay,match,post);
+                 return false;
+             }});
      }
      mixerPrePostWindow->openForLane(lane);
  }

@@ -448,7 +448,11 @@ public:
                     [host](int lane){if(auto* editor=host.getComponent())return editor->armMusesPrePost(lane);return false;},
                     [host](liberty::muses::PrePostSnapshot& result){if(auto* editor=host.getComponent())return editor->takeMusesPrePost(result);return false;},
                     [host]{if(auto* editor=host.getComponent())editor->cancelMusesPrePost();},
-                    [host]()->std::optional<std::uint64_t>{if(auto* editor=host.getComponent())return editor->getMusesDestinationRevision();return std::nullopt;}
+                    [host]()->std::optional<std::uint64_t>{if(auto* editor=host.getComponent())return editor->getMusesDestinationRevision();return std::nullopt;},
+             [host](const liberty::muses::PrePostSnapshot* pcm,size_t delay,bool match,bool post){
+                 if(auto* editor=host.getComponent())return editor->monitorMusesCapture(1,pcm,delay,match,post);
+                 return false;
+             }
                 });
             }
             musesWindow->setVisible(true);

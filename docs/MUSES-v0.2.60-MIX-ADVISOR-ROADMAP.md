@@ -1,6 +1,6 @@
 # MUSES v0.2.60 — Native Audio Integration & Intelligent Mix Advisor
 
-Status: PREPARATION ONLY. The portable worker-side snapshot contract and synthetic QA are introduced on main; live capture integration and product release remain blocked pending strict Audio Awareness and physical hardware qualification. No production callback changes.
+Status: v0.2.60.9.4 — captured audio preview. Stop transport after capture, then use A (PRE), B (POST) and Stop in PRE/POST FX from MixConsole or dialogue. The aligned stereo excerpt repeats for up to five seconds with edge fades and a 128-sample switch ramp. Matching uses the aligned stereo RMS with a 24 dB guard. Shared attenuation caps sample peaks at 0.98, master attenuation is respected. Preview replaces the first two idle output channels and requires the original device rate. This auditions historical FX, never writes corrections. Physical playback, EBU and deadline qualification remain open. Earlier milestones below describe their original scope.
 
 The initial contract accepts only existing stereo audio-track PRE/POST captures with caller-supplied stable project/source IDs, revision, sample range and declared latency. Native identity/revision publication, bus/master and instrument capture are not implemented. Recheck the key when consuming an observation; stale observations are rejected. No automatic adjustments.
 

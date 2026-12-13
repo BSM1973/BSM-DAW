@@ -127,6 +127,12 @@ public:
     }
     int getMusesSelectedLogicalTrack()const noexcept{return selectedTrack;}
     std::uint64_t getMusesDestinationRevision()const noexcept{return musesDestinationRevision;}
+    bool monitorMusesCapture(int client,const liberty::muses::PrePostSnapshot* pcm,size_t delay,bool match,bool post){
+        auto& monitor=audioEngine.musesMonitor();
+        if(!pcm){monitor.stop(client);return true;}
+        return canMusesListen()&&audioEngine.isAudioDeviceRunning()&&
+            monitor.listen(client,*pcm,delay,match,post,audioEngine.getSampleRate());
+    }
     bool canMusesListen()const noexcept{return !isAudioPlaying()&&!audioEngine.isInputMonitoringEnabled()&&!audioEngine.isStepPreviewPlaying();}
     // Message-thread lease: the dialogue and mixer share a single tap.
     // Only the client which armed it may consume or cancel that capture.

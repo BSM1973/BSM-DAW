@@ -171,11 +171,18 @@ inline bool runDialogueSmoke(){
         if(!comp.available||!comp.levelComparable||comp.rmsDeltaDb>-3.||!suggestPrePostReview(comp).checkLevel)return fail("pre/post compressor level");
         std::printf("MUSES PRE/POST FX: real callback, neutral parity, EQ delta=%.3f dB, compressor delta=%.3f dB, disabled_render_ms=%.3f enabled_render_ms=%.3f tap_bytes=%zu\n",eq.rmsDeltaDb,comp.rmsDeltaDb,disabledMs,enabledMs,sizeof(PrePostTap));
         if(std::abs(eq.rmsMatchGainDb-9.)>.1||std::abs(eq.matchedPeakDeltaDb)>.1||!eq.matchedBandAvailable[4]||std::abs(eq.matchedBandDeltaDb[4])>.1)return fail("pre/post RMS match");
+        auto preview=std::make_unique<CaptureMonitor>();
+        float leftPreview[512]{},rightPreview[512]{};
+        float* outputsPreview[]{leftPreview,rightPreview};
         bool panelArmed=false,panelDelivered=false,panelAllowArm=true;
         std::optional<std::uint64_t> topology=0;
         int trackCount=2;
         PrePostPanel livePanel({[&]{return trackCount;},[&](int lane){panelArmed=panelAllowArm&&lane==0;panelDelivered=false;return panelArmed;},
-            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;},[&]{return topology;}});
+            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;},[&]{return topology;},
+            [&](const PrePostSnapshot* pcm,size_t delay,bool match,bool post){
+                if(!pcm){preview->stop(1);return true;}
+                return preview->listen(1,*pcm,delay,match,post,48000.);
+            }});
         juce::TextButton* liveCapture=nullptr;juce::TextButton* liveAdvisor=nullptr;
         juce::ComboBox* liveLane=nullptr;juce::Slider* liveDelay=nullptr;
         for(int i=0;i<livePanel.getNumChildComponents();++i){
@@ -211,6 +218,21 @@ inline bool runDialogueSmoke(){
             if(!historicalText->getText().contains("Historical read-only capture")||
                historical.approvedIntent())return fail("historical mix advisor English");
         }
+        auto* buttonA=dynamic_cast<juce::TextButton*>(livePanel.findChildWithID("muses-preview-a"));
+        auto* buttonB=dynamic_cast<juce::TextButton*>(livePanel.findChildWithID("muses-preview-b"));
+        auto* buttonStop=dynamic_cast<juce::TextButton*>(livePanel.findChildWithID("muses-preview-stop"));
+        if(!buttonA||!buttonB||!buttonStop||!buttonA->isEnabled()||!buttonB->isEnabled())return fail("preview controls");
+        buttonA->onClick();
+        if(!preview->active())return fail("preview A");
+        preview->render(outputsPreview,2,512,48000.,.5f);
+        bool heard=false;
+        for(int i=128;i<512;++i)heard|=std::abs(leftPreview[i])>1.e-6f||std::abs(rightPreview[i])>1.e-6f;
+        if(!heard)return fail("preview A output");
+        buttonB->onClick();
+        preview->render(outputsPreview,2,512,48000.,.5f);
+        if(!preview->active())return fail("preview B");
+        buttonStop->onClick();
+        if(preview->active())return fail("preview stop");
         if(!liveLane||!liveDelay)return fail("pre/post selection controls");
         liveAdvisor->onClick();liveAdvisor->onClick();
         if(!livePanel.hasAdvisorWindow())return fail("pre/post owned advisor window");
