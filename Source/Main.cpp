@@ -447,7 +447,8 @@ public:
                     [host]{if(auto* editor=host.getComponent())return editor->getAudioTrackCount();return 0;},
                     [host](int lane){if(auto* editor=host.getComponent())return editor->armMusesPrePost(lane);return false;},
                     [host](liberty::muses::PrePostSnapshot& result){if(auto* editor=host.getComponent())return editor->takeMusesPrePost(result);return false;},
-                    [host]{if(auto* editor=host.getComponent())editor->cancelMusesPrePost();}
+                    [host]{if(auto* editor=host.getComponent())editor->cancelMusesPrePost();},
+                    [host]()->std::optional<std::uint64_t>{if(auto* editor=host.getComponent())return editor->getMusesDestinationRevision();return std::nullopt;}
                 });
             }
             musesWindow->setVisible(true);

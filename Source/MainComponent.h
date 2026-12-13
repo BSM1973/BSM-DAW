@@ -135,10 +135,16 @@ public:
            audioEngine.isInputMonitoringEnabled()||audioEngine.isStepPreviewPlaying()||
            !audioEngine.musesPrePostTap().arm(lane))return false;
         musesPrePostOwner=fromMixer?2:1;
+        musesPrePostTopology=musesDestinationRevision;
+        musesPrePostTrackCount=getAudioTrackCount();
         return true;
     }
     bool takeMusesPrePost(liberty::muses::PrePostSnapshot& result,bool fromMixer=false)noexcept{
-        if(musesPrePostOwner!=(fromMixer?2:1)||!audioEngine.musesPrePostTap().take(result))return false;
+        if(musesPrePostOwner!=(fromMixer?2:1))return false;
+        if(musesPrePostTopology!=musesDestinationRevision||musesPrePostTrackCount!=getAudioTrackCount()){
+            cancelMusesPrePost(fromMixer);return false;
+        }
+        if(!audioEngine.musesPrePostTap().take(result))return false;
         musesPrePostOwner=0;
         return true;
     }
@@ -1478,6 +1484,8 @@ private:
     };
 
     int musesPrePostOwner=0; // Message thread only: none, dialogue, mixer.
+    std::uint64_t musesPrePostTopology=0;
+    int musesPrePostTrackCount=0;
     AudioEngine audioEngine; MidiEngine midiEngine;
     std::vector<std::unique_ptr<MidiEngine>> additionalMidiEngines;
     std::vector<double> additionalMidiClipStartSeconds;

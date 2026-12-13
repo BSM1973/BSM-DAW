@@ -24,6 +24,8 @@ Native capture lifecycle hardening: a failed rearm, lane selection change or del
 
 The mixer now exposes MUSES - MIX ADVISOR (PRE/POST) in the audio-track meter context menu. It preselects the lane, never retargets an in-flight capture, and cancels its capture on mixer exit. The message-thread host lease prevents dialogue and mixer clients from consuming or cancelling one another's captures. The entry remains read-only, with no live parameter changes, no master/bus/instrument capture, and no new audio callback work. Native smoke exercises lane selection and active-capture guards; physical mixer interaction and project identity remain to qualify.
 
+Structural revision guard: both dialogue and mixer PRE/POST controls publish the existing MUSES destination revision and track count. The panel binds them at arm time, rejects missing host identity, invalidates pending/worker/completed captures when either changes, and checks again before opening the advisor. The host lease also rejects capture delivery across structural changes. This is intentionally not a complete mix-state revision (parameter automation, plug-in state, clip content and same-count edits not covered by the existing destination revision remain outside this guarantee). No live edits or playback are enabled.
+
 ## Architecture
 Audio callback -> bounded preallocated PRE/POST capture -> background analysis -> immutable versioned observations -> deterministic recommendation engine -> MUSES UI and dialogue.
 No network, allocations, locks or speech synthesis in the audio callback. No automatic insert or parameter modification without user confirmation; previews must be reversible through existing transaction/undo infrastructure. Reject stale or incomplete observations.

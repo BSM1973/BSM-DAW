@@ -172,8 +172,10 @@ inline bool runDialogueSmoke(){
         std::printf("MUSES PRE/POST FX: real callback, neutral parity, EQ delta=%.3f dB, compressor delta=%.3f dB, disabled_render_ms=%.3f enabled_render_ms=%.3f tap_bytes=%zu\n",eq.rmsDeltaDb,comp.rmsDeltaDb,disabledMs,enabledMs,sizeof(PrePostTap));
         if(std::abs(eq.rmsMatchGainDb-9.)>.1||std::abs(eq.matchedPeakDeltaDb)>.1||!eq.matchedBandAvailable[4]||std::abs(eq.matchedBandDeltaDb[4])>.1)return fail("pre/post RMS match");
         bool panelArmed=false,panelDelivered=false,panelAllowArm=true;
-        PrePostPanel livePanel({[]{return 2;},[&](int lane){panelArmed=panelAllowArm&&lane==0;panelDelivered=false;return panelArmed;},
-            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;}});
+        std::optional<std::uint64_t> topology=0;
+        int trackCount=2;
+        PrePostPanel livePanel({[&]{return trackCount;},[&](int lane){panelArmed=panelAllowArm&&lane==0;panelDelivered=false;return panelArmed;},
+            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;},[&]{return topology;}});
         juce::TextButton* liveCapture=nullptr;juce::TextButton* liveAdvisor=nullptr;
         juce::ComboBox* liveLane=nullptr;juce::Slider* liveDelay=nullptr;
         for(int i=0;i<livePanel.getNumChildComponents();++i){
@@ -240,7 +242,26 @@ inline bool runDialogueSmoke(){
         for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
         if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
            livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");
-        std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN, owned window and cancellation passed\n");
+        // A new project can have exactly the same track count and lane indices.
+        if(!recapture())return fail("topology initial capture");
+        liveAdvisor->onClick();
+        topology=1;livePanel.pollCapture();
+        if(livePanel.hasResult()||livePanel.hasAdvisorWindow()||liveAdvisor->isEnabled())
+            return fail("same-count project revision invalidation");
+        liveCapture->onClick();
+        if(!livePanel.busy())return fail("topology pending capture");
+        topology=2;livePanel.pollCapture();
+        if(livePanel.busy()||panelArmed||livePanel.hasResult())return fail("topology pending invalidation");
+        liveCapture->onClick();livePanel.pollCapture();
+        topology=3;livePanel.pollCapture();
+        for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
+        if(livePanel.busy()||livePanel.hasResult())return fail("topology worker invalidation");
+        if(!recapture())return fail("topology valid recapture");
+        ++trackCount;livePanel.pollCapture();
+        if(livePanel.hasResult())return fail("track count invalidation");
+        topology.reset();liveCapture->onClick();
+        if(livePanel.busy()||livePanel.hasResult())return fail("missing host topology rejected");
+        std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN, owned window, topology and cancellation passed\n");
         engine.setChannelCompressor(0,false,-18.f,4.f);
         engine.setCpuProfiling(true,false);
         for(int block:{32,64,128,256,512}){

@@ -13,6 +13,8 @@ struct PrePostControls{
     std::function<bool(int)> arm;
     std::function<bool(PrePostSnapshot&)> take;
     std::function<void()> cancel;
+    // Structural generation only, not a complete mix/plugin revision.
+    std::function<std::optional<std::uint64_t>()> topologyRevision={};
     explicit operator bool()const{return bool(laneCount)&&bool(arm)&&bool(take)&&bool(cancel);}
 };
 // Single owned window; historical evidence expires with its capture owner.
@@ -40,6 +42,7 @@ public:
         advisorButton.setComponentID("muses-prepost-mix-advisor");
         advisorButton.onClick=[this]{
             if(!hasResult()||busy())return;
+            if(!captureTopologyCurrent()){invalidateTopology();return;}
             if(!advisorWindow)advisorWindow=std::make_unique<CapturedMixAdvisorWindow>(capturedAdvice);
             advisorWindow->setVisible(true);advisorWindow->toFront(true);
         };
@@ -111,6 +114,17 @@ private:
     void clearResult(){
         advisorWindow.reset();
         report={};capturedAdvice={};
+        requestedTrackCount=-1;requestedTopology.reset();
+    }
+    bool captureTopologyCurrent()const{
+        if(requestedTrackCount<0)return true;
+        if(!controls||controls.laneCount()!=requestedTrackCount)return false;
+        return !controls.topologyRevision||
+            (requestedTopology.has_value()&&controls.topologyRevision()==requestedTopology);
+    }
+    void invalidateTopology(){
+        cancelCapture();
+        setStatus(juce::String::fromUTF8(u8"Structure du projet modifiée : nouvelle capture nécessaire."));
     }
     void clearSelectionResult(){
         if(hasResult()){
@@ -133,11 +147,15 @@ private:
         refreshLanes();const int selected=lane.getSelectedId()-1;
         // A failed new request must never leave the previous result visible.
         clearResult();
-        if(selected<0||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
+        const int count=controls.laneCount();
+        const auto topology=controls.topologyRevision?controls.topologyRevision():std::optional<std::uint64_t>{};
+        if(selected<0||selected>=count||(controls.topologyRevision&&!topology)||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
+        requestedTrackCount=count;requestedTopology=topology;
         discard=false;waiting=true;requestedLane=selected;requestedDelay=size_t(delaySamples.getValue());deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         setStatus(juce::String::fromUTF8("Capture de 8 192 échantillons en cours…"));refresh();
     }
     void timerCallback()override{
+        if(!captureTopologyCurrent()){invalidateTopology();return;}
         if(waiting){
             auto snapshot=std::make_unique<PrePostSnapshot>();
             if(controls.take(*snapshot)){
@@ -181,6 +199,8 @@ private:
     }
     PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
     std::unique_ptr<CapturedMixAdvisorWindow> advisorWindow;
+    std::optional<std::uint64_t> requestedTopology;
+    int requestedTrackCount=-1;
     bool waiting=false,discard=false;int requestedLane=-1;size_t requestedDelay=0;std::chrono::steady_clock::time_point deadline{};
     juce::ComboBox lane;juce::TextButton capture,cancelButton,advisorButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
 };
