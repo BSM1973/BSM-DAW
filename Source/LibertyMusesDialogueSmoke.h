@@ -210,8 +210,10 @@ inline bool runDialogueSmoke(){
                historical.approvedIntent())return fail("historical mix advisor English");
         }
         if(!liveLane||!liveDelay)return fail("pre/post selection controls");
+        liveAdvisor->onClick();liveAdvisor->onClick();
+        if(!livePanel.hasAdvisorWindow())return fail("pre/post owned advisor window");
         panelAllowArm=false;liveCapture->onClick();
-        if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
+        if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||livePanel.hasAdvisorWindow()||
            livePanel.historicalAdvice().report.available)return fail("pre/post failed rearm stale result");
         panelAllowArm=true;
         const auto recapture=[&]{
@@ -220,19 +222,25 @@ inline bool runDialogueSmoke(){
             return !livePanel.busy()&&livePanel.hasResult()&&liveAdvisor->isEnabled();
         };
         if(!recapture())return fail("pre/post recapture");
-        if(!livePanel.selectLane(1)||liveLane->getSelectedId()!=2||livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post lane selection stale result");
+        liveAdvisor->onClick();
+        if(!livePanel.hasAdvisorWindow())return fail("pre/post recaptured advisor window");
+        if(!livePanel.selectLane(1)||liveLane->getSelectedId()!=2||livePanel.hasResult()||liveAdvisor->isEnabled()||livePanel.hasAdvisorWindow())return fail("pre/post lane selection stale result");
         if(livePanel.selectLane(-1)||livePanel.selectLane(2)||!livePanel.selectLane(0)||liveLane->getSelectedId()!=1)return fail("pre/post mixer lane selection bounds");
         if(!recapture())return fail("pre/post recapture after lane");
+        liveAdvisor->onClick();
         liveDelay->setValue(256,juce::dontSendNotification);liveDelay->onValueChange();
-        if(livePanel.hasResult()||liveAdvisor->isEnabled())return fail("pre/post delay selection stale result");
+        if(livePanel.hasResult()||liveAdvisor->isEnabled()||livePanel.hasAdvisorWindow())return fail("pre/post delay selection stale result");
         liveDelay->setValue(0,juce::dontSendNotification);liveDelay->onValueChange();
+        if(!recapture())return fail("pre/post recapture before cancel");
+        liveAdvisor->onClick();livePanel.cancelCapture();
+        if(livePanel.hasAdvisorWindow()||livePanel.hasResult())return fail("pre/post advisor cancellation");
         liveCapture->onClick();
         if(!livePanel.busy()||livePanel.selectLane(1)||liveLane->getSelectedId()!=1)return fail("pre/post active capture retarget");
         livePanel.pollCapture();livePanel.cancelCapture();
         for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
         if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
            livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");
-        std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN and cancellation passed\n");
+        std::printf("MUSES MIX ADVISOR CAPTURE: asynchronous PRE/POST evidence, read-only FR/EN, owned window and cancellation passed\n");
         engine.setChannelCompressor(0,false,-18.f,4.f);
         engine.setCpuProfiling(true,false);
         for(int block:{32,64,128,256,512}){

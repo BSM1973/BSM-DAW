@@ -15,6 +15,18 @@ struct PrePostControls{
     std::function<void()> cancel;
     explicit operator bool()const{return bool(laneCount)&&bool(arm)&&bool(take)&&bool(cancel);}
 };
+// Single owned window; historical evidence expires with its capture owner.
+class CapturedMixAdvisorWindow final:public juce::DocumentWindow{
+public:
+    explicit CapturedMixAdvisorWindow(const CapturedMixAdvice& evidence)
+        :juce::DocumentWindow("MUSES - MIX ADVISOR",juce::Colour(0xff101821),juce::DocumentWindow::closeButton){
+        setUsingNativeTitleBar(true);
+        setContentOwned(new MixAdvisorPanel(evidence),true);
+        setResizable(false,false);centreWithSize(720,460);
+    }
+    ~CapturedMixAdvisorWindow()override{clearContentComponent();}
+    void closeButtonPressed()override{setVisible(false);}
+};
 class PrePostPanel final:public juce::Component,private juce::Timer{
 public:
     explicit PrePostPanel(PrePostControls c):controls(std::move(c)){
@@ -28,13 +40,8 @@ public:
         advisorButton.setComponentID("muses-prepost-mix-advisor");
         advisorButton.onClick=[this]{
             if(!hasResult()||busy())return;
-            juce::DialogWindow::LaunchOptions options;
-            options.dialogTitle="MUSES - MIX ADVISOR";
-            options.dialogBackgroundColour=juce::Colour(0xff101821);
-            options.content.setOwned(new MixAdvisorPanel(capturedAdvice));
-            options.componentToCentreAround=this;
-            options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=false;
-            options.launchAsync();
+            if(!advisorWindow)advisorWindow=std::make_unique<CapturedMixAdvisorWindow>(capturedAdvice);
+            advisorWindow->setVisible(true);advisorWindow->toFront(true);
         };
         matched.setButtonText(juce::String::fromUTF8("Comparer à RMS égal"));
         matched.setToggleState(true,juce::dontSendNotification);
@@ -43,8 +50,8 @@ public:
         delaySamples.setTextBoxStyle(juce::Slider::TextBoxRight,false,56,22);
         delaySamples.setComponentID("muses-prepost-delay");
         delaySamples.setTooltip(juce::String::fromUTF8("Retard manuel connu, appliqué uniquement aux mesures de la prochaine capture."));
-        lane.onChange=[this]{if(!busy())clearSelectionResult();};
-        delaySamples.onValueChange=[this]{if(!busy())clearSelectionResult();};
+        lane.onChange=[this]{if(busy())cancelCapture();else clearSelectionResult();};
+        delaySamples.onValueChange=[this]{if(busy())cancelCapture();else clearSelectionResult();};
         matched.onClick=[this]{refresh();};
         capture.onClick=[this]{begin();};cancelButton.onClick=[this]{cancelCapture();};
         advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(false);
@@ -54,7 +61,7 @@ public:
     void cancelCapture(){
         if(waiting&&controls.cancel)controls.cancel();
         waiting=false;
-        report={};capturedAdvice={};
+        clearResult();
         if(worker.valid())discard=true;
         setStatus(juce::String::fromUTF8("Capture annulée."));refresh();
     }
@@ -67,6 +74,7 @@ public:
     void pollCapture(){timerCallback();}
     bool hasResult()const{return report.available;}
     const CapturedMixAdvice& historicalAdvice()const noexcept{return capturedAdvice;}
+    bool hasAdvisorWindow()const noexcept{return bool(advisorWindow);}
     bool busy()const{return waiting||worker.valid();}
     void resized()override{
         advisorButton.setBounds(492,8,156,28);
@@ -100,9 +108,13 @@ public:
     }
 private:
     void setStatus(const juce::String& s){status.setText(s,juce::dontSendNotification);}
+    void clearResult(){
+        advisorWindow.reset();
+        report={};capturedAdvice={};
+    }
     void clearSelectionResult(){
         if(hasResult()){
-            report={};capturedAdvice={};
+            clearResult();
             setStatus(juce::String::fromUTF8("Nouvelle capture nécessaire."));
         }
         refresh();
@@ -114,13 +126,13 @@ private:
         const int previous=lane.getSelectedId();lane.clear(juce::dontSendNotification);
         for(int i=0;i<count;++i)lane.addItem("Audio "+juce::String(i+1),i+1);
         if(count)lane.setSelectedId(std::clamp(previous,1,count),juce::dontSendNotification);
-        if(hasResult()&&lane.getSelectedId()!=previous)clearSelectionResult();
+        if(hasResult())clearSelectionResult();
     }
     void begin(){
         if(busy()||!controls)return;
         refreshLanes();const int selected=lane.getSelectedId()-1;
-        // A failed new request must never leave the previous result actionable.
-        report={};capturedAdvice={};
+        // A failed new request must never leave the previous result visible.
+        clearResult();
         if(selected<0||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
         discard=false;waiting=true;requestedLane=selected;requestedDelay=size_t(delaySamples.getValue());deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         setStatus(juce::String::fromUTF8("Capture de 8 192 échantillons en cours…"));refresh();
@@ -148,7 +160,7 @@ private:
     }
     void refresh(){
         advisorButton.setEnabled(report.available&&!busy());
-        capture.setEnabled(bool(controls)&&!busy()&&lane.getSelectedId()>0);lane.setEnabled(!busy());delaySamples.setEnabled(!busy());cancelButton.setEnabled(busy());
+        capture.setEnabled(bool(controls)&&!busy()&&lane.getSelectedId()>0);lane.setEnabled(!busy());delaySamples.setEnabled(!busy());cancelButton.setEnabled(busy()||hasResult());
         auto message=juce::String::fromUTF8("NEXUS : la comparaison concerne toute la chaîne de traitement, avec alignement analytique manuel, sans modification du mix.");
         if(report.available){
             const auto review=suggestPrePostReview(report);
@@ -168,6 +180,7 @@ private:
         if(advice.getText()!=message)advice.setText(message,false);repaint();
     }
     PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
+    std::unique_ptr<CapturedMixAdvisorWindow> advisorWindow;
     bool waiting=false,discard=false;int requestedLane=-1;size_t requestedDelay=0;std::chrono::steady_clock::time_point deadline{};
     juce::ComboBox lane;juce::TextButton capture,cancelButton,advisorButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;
 };
