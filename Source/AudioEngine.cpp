@@ -823,14 +823,16 @@ bool AudioEngine::hasMusesInsert(int lane) const
     return false;
 }
 
-bool AudioEngine::attenuateMusesFader(int lane,float expected,double db)
+bool AudioEngine::attenuateMusesFader(int lane,float expected,double db,float* applied)
 {
     if(isPlaying()||isStepPreviewPlaying()||isInputMonitoringEnabled()||musesMonitor().active()||
        !std::isfinite(expected)||expected<=0||expected>2||!std::isfinite(db)||db> -1.||db< -24.||
        hasMusesInsert(lane))return false;
     const auto target=float(expected*std::pow(10.,db/20.));
     if(target<=0||target>=expected)return false;
-    return tracks[size_t(lane)]->gain.compare_exchange_strong(expected,target);
+    if(!tracks[size_t(lane)]->gain.compare_exchange_strong(expected,target))return false;
+    if(applied)*applied=target;
+    return true;
 }
 
 float AudioEngine::getTrackGain(int trackIndex) const noexcept { return isValidTrackIndex(trackIndex) ? tracks[(size_t)trackIndex]->gain.load() : 0.0f; }

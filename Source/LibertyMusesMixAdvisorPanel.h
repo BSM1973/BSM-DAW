@@ -188,8 +188,8 @@ private:
             approve.setEnabled(!reviewing&&!finished);undo.setEnabled(reviewing&&!finished);
             body=tr(u8"Fader avant effets de toute la piste Audio ","Pre-FX fader for the entire audio track ")+
                 juce::String(historical->lane+1)+" | "+juce::String(attenuation,2)+" dB\n"+
-                tr(u8"Arrêtez la lecture et la préécoute. Fermez pour annuler. Pas d’annulation native pour cette action.",
-                   "Stop playback and preview. Close to cancel. No native undo for this action.")+
+                tr(u8"Arrêtez la lecture et la préécoute. Fermez pour annuler. Annuler et rétablir dans PRE/POST FX.",
+                   "Stop playback and preview. Close to cancel. Undo and redo in PRE/POST FX.")+
                 "\n"+body;
         }
         details.setText(body,false);

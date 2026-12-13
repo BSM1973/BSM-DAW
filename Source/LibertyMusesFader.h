@@ -33,17 +33,60 @@ struct FaderCapture {
         f.clip=xml.toString();
         return f;
     }
-    bool commit(AudioEngine& engine,std::uint64_t revision,double db)const{
+    bool matches(AudioEngine& engine,std::uint64_t revision,float expected)const{
         if(topology!=revision||engine.isPlaying())return false;
         auto now=read(engine,lane,revision);
         if(!now||now->count!=count||now->content!=content||now->bus!=bus||now->rate!=rate||
-           now->gain!=gain||now->pan!=pan||now->clip!=clip||source.expired()||
+           now->gain!=expected||now->pan!=pan||now->clip!=clip||source.expired()||
            now->source.lock()!=source.lock())return false;
         const auto& s=now->strip;
         if(s.inputGainDb!=strip.inputGainDb||s.highPassHz!=strip.highPassHz||
            s.eqEnabled!=strip.eqEnabled||s.eqLowDb!=strip.eqLowDb||
            s.eqMidDb!=strip.eqMidDb||s.eqHighDb!=strip.eqHighDb)return false;
-        return engine.attenuateMusesFader(lane,gain,db);
+        return true;
+    }
+    bool commit(AudioEngine& engine,std::uint64_t revision,double db,float* applied=nullptr)const{
+        return matches(engine,revision,gain)&&engine.attenuateMusesFader(lane,gain,db,applied);
+    }
+};
+
+// Message-thread history shared by both PRE/POST entry points. No audio
+// buffers are retained. The cursor moves only after a successful exchange.
+class FaderHistory final {
+    struct Edit { FaderCapture before;float after; };
+    static constexpr size_t limit=64;
+    std::vector<Edit> edits;
+    size_t cursor=0;
+    std::uint64_t version=0;
+public:
+    std::uint64_t generation()const noexcept{return version;}
+    int lane(bool redo,std::uint64_t revision)const noexcept{
+        if(redo?cursor==edits.size():cursor==0)return -1;
+        const auto& f=edits[redo?cursor:cursor-1].before;
+        return f.topology==revision?f.lane:-1;
+    }
+    bool apply(AudioEngine& engine,std::uint64_t revision,const FaderCapture& capture,double db){
+        Edit edit{capture,0.f};
+        edits.reserve(limit);
+        if(!capture.commit(engine,revision,db,&edit.after))return false;
+        if(!edits.empty()&&edits.front().before.topology!=revision){edits.clear();cursor=0;}
+        edits.erase(edits.begin()+cursor,edits.end());
+        if(edits.size()==limit)edits.erase(edits.begin());
+        edits.push_back(std::move(edit));
+        cursor=edits.size();++version;
+        return true;
+    }
+    bool restore(AudioEngine& engine,std::uint64_t revision,bool redo,int displayedLane){
+        if(displayedLane<0||lane(redo,revision)!=displayedLane||engine.isPlaying()||
+           engine.isStepPreviewPlaying()||engine.isInputMonitoringEnabled()||engine.musesMonitor().active())return false;
+        const auto& edit=edits[redo?cursor:cursor-1];
+        float expected=redo?edit.before.gain:edit.after;
+        const float target=redo?edit.after:edit.before.gain;
+        if(!edit.before.matches(engine,revision,expected))return false;
+        if(!engine.tracks[size_t(displayedLane)]->gain.compare_exchange_strong(expected,target))return false;
+        if(redo)++cursor;else --cursor;
+        ++version;
+        return true;
     }
 };
 }

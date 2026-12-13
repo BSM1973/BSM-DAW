@@ -17,6 +17,8 @@ struct PrePostControls{
     std::function<std::optional<std::uint64_t>()> topologyRevision={};
     std::function<bool(const PrePostSnapshot*,size_t,bool,bool)> monitor={};
     std::function<std::function<bool(double)>(int)> bindFader={};
+    std::function<int(bool)> historyLane={};
+    std::function<bool(bool,int)> restoreFader={};
     explicit operator bool()const{return bool(laneCount)&&bool(arm)&&bool(take)&&bool(cancel);}
 };
 // Single owned window; historical evidence expires with its capture owner.
@@ -49,6 +51,10 @@ public:
         stopAudio.setComponentID("muses-preview-stop");
         playA.onClick=[this]{listen(false);};playB.onClick=[this]{listen(true);};
         stopAudio.onClick=[this]{stopMonitor();setStatus(juce::String::fromUTF8("Préécoute arrêtée."));};
+        addAndMakeVisible(undoGain);addAndMakeVisible(redoGain);
+        undoGain.setComponentID("muses-fader-undo");redoGain.setComponentID("muses-fader-redo");
+        undoGain.onClick=[this]{restoreGain(false);};
+        redoGain.onClick=[this]{restoreGain(true);};
         advisorButton.setButtonText("Mix Advisor");
         advisorButton.setComponentID("muses-prepost-mix-advisor");
         advisorButton.onClick=[this]{
@@ -78,7 +84,7 @@ public:
         delaySamples.onValueChange=[this]{if(busy())cancelCapture();else clearSelectionResult();};
         matched.onClick=[this]{stopMonitor();refresh();};
         capture.onClick=[this]{begin();};cancelButton.onClick=[this]{cancelCapture();};
-        advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(false);
+        advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(true);
         setSize(660,500);refreshLanes();setStatus("Lancez la lecture du projet, puis capturez.");refresh();startTimerHz(15);
     }
     ~PrePostPanel()override{stopTimer();cancelCapture();if(worker.valid())worker.wait();}
@@ -100,11 +106,21 @@ public:
     const CapturedMixAdvice& historicalAdvice()const noexcept{return capturedAdvice;}
     bool hasAdvisorWindow()const noexcept{return bool(advisorWindow);}
     bool busy()const{return waiting||worker.valid();}
+    bool keyPressed(const juce::KeyPress& key)override{
+        const auto mods=key.getModifiers();
+        if(!mods.isCommandDown()||mods.isAltDown()||
+           (key.getKeyCode()!='Z'&&key.getKeyCode()!='Y'))return false;
+        if(dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()))return false;
+        const bool redo=mods.isShiftDown()||key.getKeyCode()=='Y';
+        if(!(redo?redoGain:undoGain).isEnabled())return false;
+        restoreGain(redo);return true;
+    }
     void resized()override{
         playA.setBounds(206,8,92,28);playB.setBounds(304,8,96,28);stopAudio.setBounds(406,8,80,28);
         advisorButton.setBounds(492,8,156,28);
         lane.setBounds(12,48,180,28);capture.setBounds(200,48,100,28);cancelButton.setBounds(308,48,90,28);
-        matched.setBounds(406,48,242,28);status.setBounds(12,82,636,26);delayLabel.setBounds(12,110,164,24);delaySamples.setBounds(180,110,468,24);advice.setBounds(12,332,636,156);
+        matched.setBounds(406,48,242,28);status.setBounds(12,82,636,26);delayLabel.setBounds(12,110,164,24);delaySamples.setBounds(180,110,468,24);advice.setBounds(12,332,636,120);
+        undoGain.setBounds(12,460,314,28);redoGain.setBounds(334,460,314,28);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff769aff));g.setFont(18.f);
@@ -214,7 +230,26 @@ private:
         }
         refreshLanes();refresh();
     }
+    void restoreGain(bool redo){
+        const int index=redo?redoLane:undoLane;
+        if(busy()||index<0||!controls.restoreFader)return;
+        if(!controls.restoreFader(redo,index)){
+            setStatus(juce::String::fromUTF8("Action refusée. Arrêtez la lecture et la préécoute, puis vérifiez la piste."));
+        }else{
+            clearResult();
+            setStatus(juce::String::fromUTF8(redo?"Gain rétabli sur Audio ":"Gain restauré sur Audio ")+juce::String(index+1));
+        }
+        refresh();
+    }
     void refresh(){
+        auto historyButton=[this](juce::TextButton& button,int& index,bool redo){
+            index=controls.historyLane&&controls.restoreFader?controls.historyLane(redo):-1;
+            auto label=juce::String::fromUTF8(redo?"Rétablir le gain":"Annuler la correction");
+            if(index>=0)label+=" · Audio "+juce::String(index+1);
+            if(button.getButtonText()!=label)button.setButtonText(label);
+            button.setEnabled(index>=0&&!busy());
+        };
+        historyButton(undoGain,undoLane,false);historyButton(redoGain,redoLane,true);
         const bool playable=controls.monitor&&requestedTopology&&pcm&&report.levelComparable&&hasResult()&&!busy();
         playA.setEnabled(playable);playB.setEnabled(playable);stopAudio.setEnabled(playable);
         advisorButton.setEnabled(report.available&&!busy());
@@ -239,7 +274,8 @@ private:
     }
     std::function<bool(double)> boundFader;
     std::shared_ptr<const PrePostSnapshot> pcm;
-    juce::TextButton playA,playB,stopAudio;
+    int undoLane=-1,redoLane=-1;
+    juce::TextButton playA,playB,stopAudio,undoGain,redoGain;
     PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
     std::unique_ptr<CapturedMixAdvisorWindow> advisorWindow;
     std::optional<std::uint64_t> requestedTopology;

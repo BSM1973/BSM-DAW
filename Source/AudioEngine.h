@@ -22,6 +22,7 @@
 #include <vector>
 #include <thread>
 
+namespace liberty::muses { class FaderHistory; }
 class AudioEngine final : private juce::AudioIODeviceCallback, private juce::MidiInputCallback
 {
 public:
@@ -324,7 +325,8 @@ public:
     void setTrackGain(int trackIndex, float gain) noexcept;
     // Message thread only. No plugin access in the audio callback.
     bool hasMusesInsert(int lane) const;
-    bool attenuateMusesFader(int lane,float expected,double db);
+    bool attenuateMusesFader(int lane,float expected,double db,float* applied=nullptr);
+    friend class liberty::muses::FaderHistory;
     void setChannelInputGainDb(int trackIndex, float db) noexcept;
     void setChannelHighPassHz(int trackIndex, float hz) noexcept;
     void setChannelCompressor(int trackIndex, bool enabled, float thresholdDb, float ratio) noexcept;

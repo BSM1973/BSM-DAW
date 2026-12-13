@@ -304,7 +304,8 @@ inline bool runDialogueSmoke(){
             item.observed=-.1;item.gainRangeAvailable=true;item.gainMinDb=-4.;item.gainMaxDb=-1.;
             evidence.findings.push_back(item);
             int writes=0;
-            MixAdvisorPanel guarded(evidence,[&](double db){++writes;return bound->commit(engine,7,db);});
+            FaderHistory history;
+            MixAdvisorPanel guarded(evidence,[&](double db){++writes;return history.apply(engine,7,*bound,db);});
             auto* reviewButton=dynamic_cast<juce::TextButton*>(guarded.findChildWithID("muses-mix-approve"));
             auto* confirmButton=dynamic_cast<juce::TextButton*>(guarded.findChildWithID("muses-mix-undo"));
             if(!reviewButton||!confirmButton||!reviewButton->isEnabled()||confirmButton->isEnabled())return fail("fader controls");
@@ -313,7 +314,33 @@ inline bool runDialogueSmoke(){
             reviewButton->onClick();confirmButton->onClick();confirmButton->onClick();
             if(writes!=1||std::abs(engine.getTrackGain(0)-std::pow(10.,-.05))>1.e-6||
                confirmButton->isEnabled()||bound->commit(engine,7,-1.))return fail("single fader commit");
-            engine.setTrackGain(0,1.f);
+            const float lowered=engine.getTrackGain(0);
+            if(history.lane(false,7)!=0||history.lane(true,7)!=-1||history.restore(engine,8,false,0)||
+               history.restore(engine,7,false,1)||history.generation()!=1)return fail("history lane and revision");
+            engine.setTrackGain(0,.61f);
+            if(history.restore(engine,7,false,0)||engine.getTrackGain(0)!=.61f)return fail("history stale gain");
+            engine.setTrackGain(0,lowered);
+            engine.setChannelInputGainDb(0,1.f);
+            if(history.restore(engine,7,false,0))return fail("history stale strip");
+            engine.setChannelInputGainDb(0,0.f);
+            PrePostControls historyControls;
+            historyControls.historyLane=[&](bool redo){return history.lane(redo,7);};
+            historyControls.restoreFader=[&](bool redo,int lane){return history.restore(engine,7,redo,lane);};
+            PrePostPanel historyPanel(std::move(historyControls));
+            auto* undoGain=dynamic_cast<juce::TextButton*>(historyPanel.findChildWithID("muses-fader-undo"));
+            auto* redoGain=dynamic_cast<juce::TextButton*>(historyPanel.findChildWithID("muses-fader-redo"));
+            if(!undoGain||!redoGain||!undoGain->isEnabled()||redoGain->isEnabled())return fail("history UI");
+            undoGain->onClick();
+            if(engine.getTrackGain(0)!=1.f||undoGain->isEnabled()||!redoGain->isEnabled())return fail("history exact undo");
+            redoGain->onClick();
+            if(engine.getTrackGain(0)!=lowered||redoGain->isEnabled())return fail("history exact redo");
+            auto second=FaderCapture::read(engine,0,7);
+            if(!second||!history.apply(engine,7,*second,-2.)||!history.restore(engine,7,false,0)||
+               engine.getTrackGain(0)!=lowered||history.apply(engine,7,*second,1.)||history.lane(true,7)!=0||
+               !history.apply(engine,7,*second,-3.)||history.lane(true,7)!=-1||
+               !history.restore(engine,7,false,0)||!history.restore(engine,7,false,0)||
+               engine.getTrackGain(0)!=1.f)return fail("history chain and redo invalidation");
+            std::printf("MUSES fader history: exact undo/redo, stale state, UI buttons and branching passed\n");
             std::printf("MUSES guarded fader: revision, stale input, cancel, confirmation and replay passed\n");
         }
         engine.setCpuProfiling(true,false);

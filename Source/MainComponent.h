@@ -132,13 +132,22 @@ public:
         auto bound=liberty::muses::FaderCapture::read(audioEngine,lane,musesDestinationRevision);
         if(!bound)return {};
         juce::Component::SafePointer<MainComponent> host(this);
-        return [host,bound](double db){
+        return [host,bound,version=musesFaderHistory.generation()](double db){
             auto* h=host.getComponent();
             if(!h||h->musesPrePostOwner||!h->canMusesListen()||
-               !bound->commit(h->audioEngine,h->musesDestinationRevision,db))return false;
+               h->musesFaderHistory.generation()!=version||
+               !h->musesFaderHistory.apply(h->audioEngine,h->musesDestinationRevision,*bound,db))return false;
             h->repaint();
             return true;
         };
+    }
+    int musesHistoryLane(bool redo)const noexcept{
+        return musesFaderHistory.lane(redo,musesDestinationRevision);
+    }
+    bool restoreMusesFader(bool redo,int lane){
+        if(musesPrePostOwner||!canMusesListen()||
+           !musesFaderHistory.restore(audioEngine,musesDestinationRevision,redo,lane))return false;
+        repaint();return true;
     }
     bool monitorMusesCapture(int client,const liberty::muses::PrePostSnapshot* pcm,size_t delay,bool match,bool post){
         auto& monitor=audioEngine.musesMonitor();
@@ -1548,6 +1557,7 @@ private:
     bool polyPreviewMidiSource = false;
     PolyGridGesture polyGesture;
     std::map<std::pair<int, int>, LibertyPolyGridEditing> polyGridEditors;
+    liberty::muses::FaderHistory musesFaderHistory;
     std::uint64_t musesDestinationRevision=0;
     int stepSequencerMidiTarget = 0; bool draggingStepSequencerPattern = false; int draggedStepSequencerInstrument = -1; std::map<int, juce::String> customTrackNames; std::unique_ptr<AudioSettingsWindow> audioSettingsWindow; std::unique_ptr<juce::FileChooser> projectFileChooser; std::vector<std::vector<float>> waveformMin; std::vector<std::vector<float>> waveformMax; std::vector<juce::File> trackSourceFiles; std::vector<juce::String> pendingAudioFileNames; std::vector<double> pendingAudioLengths; std::vector<double> pendingAudioStartSeconds; std::vector<PendingAudioWarpState> pendingAudioWarpStates; juce::File currentProjectFile; juce::String savedProjectStateSignature; std::function<void()> pendingProjectAction; int selectedTrack = 0; int armedInstrumentTrack = -1; int monitoredInstrumentTrack = -1; int dynamicMidiTrackCount = 1; int dynamicInstrumentTrackCount = 1; int trackScrollRows = 0; bool isPlaying = false; double playheadSeconds = 0.0; double tempoBpm = 120.0; int timeSignatureNumerator = 4; int timeSignatureDenominator = 4; double midiClipStartSeconds = 0.0; double midiClipLengthSeconds = 2.0; bool midiClipLengthUserDefined = false; TempoControls tempoControls { this }; std::unique_ptr<ProjectButton> projectButton; MidiClipOverlay midiClipOverlay { this }; bool draggingClip = false; int draggedTrack = -1; int draggedPatternInstrument = -1; int draggedPatternClip = -1; float dragStartMouseX = 0.0f; double dragStartSeconds = 0.0; int mixerDragMode = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)

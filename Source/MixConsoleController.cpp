@@ -2093,6 +2093,14 @@ private:
              [host](int lane)->std::function<bool(double)>{
                  if(auto* editor=host.getComponent())return editor->bindMusesFader(lane);
                  return {};
+             },
+             [host](bool redo){
+                 if(auto* editor=host.getComponent())return editor->musesHistoryLane(redo);
+                 return -1;
+             },
+             [host](bool redo,int lane){
+                 if(auto* editor=host.getComponent())return editor->restoreMusesFader(redo,lane);
+                 return false;
              }});
      }
      mixerPrePostWindow->openForLane(lane);
