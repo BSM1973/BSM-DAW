@@ -29,6 +29,14 @@ struct MonitorCallbackProbe {
         auto callback=[&]{
             e.audioDeviceIOCallbackWithContext(nullptr,0,output.getArrayOfWritePointers(),2,block,context);
         };
+        // Check every sample, on both channels, including non-finite failures.
+        auto silent=[&]{
+            for(int ch=0;ch<2;++ch)for(int i=0;i<block;++i){
+                const float v=output.getSample(ch,i);
+                if(!std::isfinite(v)||std::abs(v)>1.e-6f)return false;
+            }
+            return true;
+        };
         struct Reset {
             AudioEngine& engine;
             ~Reset(){engine.musesMonitor().cancel();engine.deviceRunning.store(false);}
@@ -36,7 +44,10 @@ struct MonitorCallbackProbe {
         e.deviceRunning.store(true);
         constexpr int interval=1024, frames=64*interval;
         e.resetCpuPerformanceWhileStopped();
-        for(int p=0;p<frames;p+=block)callback();
+        for(int p=0;p<frames;p+=block){
+            callback();
+            if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
+        }
         idle=e.getCpuPerformance();
         e.resetCpuPerformanceWhileStopped();
         int switches=0;
@@ -44,6 +55,10 @@ struct MonitorCallbackProbe {
             const int segment=p/interval;
             if(p%interval==0){
                 if(!m.listen(1,*pair,0,false,(segment&1)!=0,rate))return false;
+                // A different client cannot change the side or stop this lease.
+                if(m.listen(2,*pair,0,false,(segment&1)==0,rate))return false;
+                m.stop(2);
+                if(!m.active())return false;
                 if(p)++switches;
             }
             callback();
@@ -64,7 +79,12 @@ struct MonitorCallbackProbe {
         if(idle.blocks!=std::uint64_t(frames/block)||preview.blocks!=idle.blocks||switches!=63)return false;
         m.stop(1);
         callback();
-        if(m.active()||output.getMagnitude(0,block)>1.e-6f)return false;
+        if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
+        // Rejected starts must not arm the monitor or leak stale PCM.
+        if(m.listen(1,*pair,0,false,false,rate==48000?44100.:48000.)||
+           m.listen(1,*pair,4097,false,false,rate)||m.active())return false;
+        callback();
+        if(!silent())return false;
         if(!m.listen(1,*pair,0,true,true,rate))return false;
         callback();
         for(int ch=0;ch<2;++ch)for(int i=0;i<block;++i){
@@ -72,7 +92,23 @@ struct MonitorCallbackProbe {
             const float actual=output.getSample(ch,i);
             if(!std::isfinite(actual)||std::abs(actual-expected)>2.e-6)return false;
         }
-        return e.transportSamples.load()==startPosition;
+        // Cancel (not only Stop) must silence the next stereo callback,
+        // and release the lease for another client.
+        m.cancel();
+        callback();
+        if(m.active()||!silent())return false;
+        if(!m.listen(2,*pair,0,false,false,rate))return false;
+        callback();
+        for(int ch=0;ch<2;++ch)for(int i=0;i<block;++i){
+            const double expected=pair->pre[size_t(ch)][size_t(i)]*std::min(1.,i/(rate*.002));
+            const float actual=output.getSample(ch,i);
+            if(!std::isfinite(actual)||std::abs(actual-expected)>2.e-6)return false;
+        }
+        m.stop(2);
+        callback();
+        if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
+        std::printf("MUSES RT GUARDS: rate=%d block=%d stereo_silence=PASS ownership=PASS invalid_start=PASS cancel_restart=PASS\n",rate,block);
+        return true;
     }
 };
 }
