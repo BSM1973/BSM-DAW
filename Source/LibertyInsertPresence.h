@@ -1,0 +1,34 @@
+#pragma once
+#include <array>
+#include <atomic>
+#include <cstddef>
+
+// Writers hold their manager's existing lock. Audio sees only occupancy,
+// never a processor pointer. Loaded slots still use the protected renderer.
+class LibertyInsertPresence final {
+    static_assert(std::atomic<unsigned>::is_always_lock_free,"insert masks must be lock-free");
+    static constexpr int lanes=1024;
+    std::array<std::atomic<unsigned>,2*lanes> masks{};
+public:
+    LibertyInsertPresence() noexcept {clear();}
+    void clear() noexcept {
+        for(auto& mask:masks)mask.store(0,std::memory_order_release);
+    }
+    void publish(int lane,bool instrument,unsigned occupied) noexcept {
+        if(lane>=0&&lane<lanes)
+            masks[std::size_t(lane+(instrument?lanes:0))].store(occupied&255u,std::memory_order_release);
+    }
+    unsigned read(int lane,bool instrument)const noexcept {
+        if(lane<0)return 0;
+        if(lane>=lanes)return 255u; // keep legacy slot checks beyond the cache
+        return masks[std::size_t(lane+(instrument?lanes:0))].load(std::memory_order_acquire);
+    }
+    template<class Hosted,class Knob>
+    static void visit(unsigned hosted,unsigned knob,Hosted processHost,Knob processKnob){
+        if(!(hosted|knob))return;
+        for(int i=0;i<8;++i){
+            if(hosted&(1u<<i))processHost(i);
+            if(knob&(1u<<i))processKnob(i);
+        }
+    }
+};

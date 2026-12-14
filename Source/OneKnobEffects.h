@@ -1,4 +1,5 @@
 #pragma once
+#include "LibertyInsertPresence.h"
 
 #include <JuceHeader.h>
 #include <vector>
@@ -47,6 +48,7 @@ public:
 
     void prepare(double sampleRate, int maximumBlockSize);
     void clearAllEffects();
+    unsigned realtimeInsertMask(int lane,bool instrument)const noexcept{return insertPresence.read(lane,instrument);}
     void setEffect(int trackIndex, LibertyOneKnobRack::Type type);
     void clearEffect(int trackIndex);
     LibertyOneKnobRack::Type getEffect(int trackIndex) const;
@@ -65,6 +67,7 @@ public:
 
 private:
     LibertyOneKnobManager();
+    LibertyInsertPresence insertPresence;
     bool validTrack(int trackIndex) const noexcept { return trackIndex >= 0; }
     void ensureTrack(int trackIndex);
     double preparedSampleRate = 48000.0;

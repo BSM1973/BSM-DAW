@@ -1,10 +1,30 @@
 #include "../Source/MixerProgressiveFx.h"
+#include "../Source/LibertyInsertPresence.h"
 #include <array>
 #include <cassert>
 #include <iostream>
 int main()
 {
     using namespace LibertyMixerProgressiveFx;
+    LibertyInsertPresence presence;
+    assert(!presence.read(0,false)&&!presence.read(0,true));
+    presence.publish(0,false,129u);presence.publish(0,true,16u);
+    assert(presence.read(0,false)==129u&&presence.read(0,true)==16u);
+    assert(!presence.read(1,false)&&presence.read(1024,false)==255u);
+    presence.clear();
+    assert(!presence.read(0,false)&&!presence.read(0,true));
+    for(unsigned a=0;a<256;++a)for(unsigned b=0;b<256;++b){
+        std::array<int,16> order{};
+        int count=0;
+        LibertyInsertPresence::visit(a,b,[&](int i){order.at(count++)=2*i;},
+            [&](int i){order.at(count++)=2*i+1;});
+        int pos=0;
+        for(int i=0;i<8;++i){
+            if(a&(1u<<i))assert(order.at(pos++)==2*i);
+            if(b&(1u<<i))assert(order.at(pos++)==2*i+1);
+        }
+        assert(count==pos);
+    }
     // Loading a synth on a collapsed instrument strip automatically
     // opens its separate FX rack. Repeated sync must respect manual collapse.
     static_assert(revealOnInstrumentLoad(false,true),"synth load must expose FX 1");

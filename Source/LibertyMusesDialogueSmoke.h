@@ -3,6 +3,7 @@
 #include "LibertyMusesCollaboration.h"
 #include "LibertyMusesDialogueWindow.h"
 #include "PluginHost.h"
+#include "OneKnobEffects.h"
 #include "LibertyMusesMixAdvisorPanel.h"
 #include "LibertyMusesFader.h"
 #include "LibertyMusesMonitorProbe.h"
@@ -29,6 +30,23 @@ inline bool runDialogueSmoke(){
         LibertyPluginHost::PluginParameterInventory rejected;juce::String error;
         if(host.inspectDetachedPluginParameters(unknown,rejected,error)||!rejected.parameters.empty())
             return fail("unknown native parameter inventory");
+        juce::PluginDescription fx;
+        fx.fileOrIdentifier="liberty.native.love-eq";fx.pluginFormatName="Liberty Native";
+        auto& knob=LibertyOneKnobManager::instance();
+        if(host.realtimeInsertMask(0,false)||host.realtimeInsertMask(0,true)||knob.realtimeInsertMask(0,false))
+            return fail("expected empty test inserts");
+        if(!host.loadEffectForTrackSlot(0,7,fx,error)||!host.loadEffectForInstrumentTrackSlot(0,2,fx,error))
+            return fail("native effect installation");
+        knob.setEffect(3,LibertyOneKnobRack::Type::drive);
+        if(host.realtimeInsertMask(0,false)!=128u||host.realtimeInsertMask(0,true)!=4u||
+           knob.realtimeInsertMask(0,false)!=8u||knob.realtimeInsertMask(0,true)!=0u)
+            return fail("sparse insert publication");
+        if(host.loadEffectForTrackSlot(0,7,unknown,error)||host.realtimeInsertMask(0,false)!=128u)
+            return fail("failed replacement lost active insert");
+        host.unloadEffectForTrackSlot(0,7);host.unloadEffectForInstrumentTrackSlot(0,2);knob.clearEffect(3);
+        if(host.realtimeInsertMask(0,false)||host.realtimeInsertMask(0,true)||knob.realtimeInsertMask(0,false))
+            return fail("insert removal publication");
+        std::printf("MUSES INSERTS: sparse audio, instrument, One Knob, rejected replacement and removal passed\n");
     }
 #endif
     {

@@ -1,4 +1,5 @@
 #pragma once
+#include "LibertyInsertPresence.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -76,6 +77,8 @@ public:
     juce::File getBlacklistFolder() const;
 
     static constexpr int effectSlotsPerTrack = 8;
+    static_assert(effectSlotsPerTrack==8);
+    unsigned realtimeInsertMask(int lane,bool instrument)const noexcept{return insertPresence.read(lane,instrument);}
     bool loadEffectForTrack(int trackIndex, const juce::PluginDescription& description, juce::String& error);
     bool loadEffectForTrackSlot(int trackIndex, int slotIndex, const juce::PluginDescription& description, juce::String& error, const juce::MemoryBlock* presetState = nullptr);
     bool loadInstrument(const juce::PluginDescription& description, juce::String& error);
@@ -208,6 +211,8 @@ private:
     mutable juce::CriticalSection lock;
     std::atomic<bool> shutdownCompleted { false };
     std::atomic<int> offlineInstrumentTrack { -1 };
+    LibertyInsertPresence insertPresence;
+    void publishEffectPresence(int lane,bool instrument) noexcept;
     static constexpr int realtimePresenceCapacity=1024;
     std::array<std::atomic<bool>,realtimePresenceCapacity> realtimeInstrumentPresent{};
     mutable std::atomic<std::uint64_t> realtimeLockMisses{0};

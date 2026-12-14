@@ -3166,10 +3166,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 if (rendered)
                 {
                     // Keep the same effects chain as arrangement instruments.
-                    for (int slot=0;slot<LibertyPluginHost::effectSlotsPerTrack;++slot)
-                    {
-                        host.processInstrumentEffectSlot(previewTrack, slot, bus);
-                    }
+                    LibertyInsertPresence::visit(host.realtimeInsertMask(previewTrack,true),
+                        0u,
+                        [&](int slot){host.processInstrumentEffectSlot(previewTrack, slot, bus);},
+                        [](int){});
                     meterBus(state.meterPeak,state.meterPeakRight,
                              state.meterRmsLeft,state.meterRmsRight,state.meterCorrelation,bus);
                     if(!routeToBus(state.mixerBusRoute.load(),bus)&&!anyBusSolo)
@@ -3252,11 +3252,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     state.pan.load(std::memory_order_relaxed));
             if(rendered)
             {
-                for(int slot=0;slot<LibertyPluginHost::effectSlotsPerTrack;++slot)
-                {
-                    host.processInstrumentEffectSlot(instrumentTrack,slot,bus);
-                    oneKnob.process(100000 + instrumentTrack * 8 + slot,bus);
-                }
+                LibertyInsertPresence::visit(host.realtimeInsertMask(instrumentTrack,true),
+                    oneKnob.realtimeInsertMask(instrumentTrack,true),
+                    [&](int slot){host.processInstrumentEffectSlot(instrumentTrack,slot,bus);},
+                    [&](int slot){oneKnob.process(100000 + instrumentTrack * 8 + slot,bus);});
                 bus.applyGain(getLibertyPerformInstrumentMacro(this));
                 meterBus(state.meterPeak,state.meterPeakRight,
                          state.meterRmsLeft,state.meterRmsRight,state.meterCorrelation,bus);
@@ -3381,11 +3380,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     for(int ch=0;ch<insertChannels;++ch)trackBus.setSample(ch,n,trackBus.getSample(ch,n)*gain);
                 }
             }
-            for (int slot = 0; slot < LibertyPluginHost::effectSlotsPerTrack; ++slot)
-            {
-                pluginHost.processAudioEffectSlot(trackIndex, slot, trackBus);
-                oneKnob.processInsertSlot(trackIndex, slot, trackBus);
-            }
+            LibertyInsertPresence::visit(pluginHost.realtimeInsertMask(trackIndex,false),
+                oneKnob.realtimeInsertMask(trackIndex,false),
+                [&](int slot){pluginHost.processAudioEffectSlot(trackIndex, slot, trackBus);},
+                [&](int slot){oneKnob.processInsertSlot(trackIndex, slot, trackBus);});
             prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Post channel processing and post-inserts; shared with the real
             // mixer output before the summing bus. No DSP parameter changes.
@@ -3546,11 +3544,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                                                     state.pan.load(std::memory_order_relaxed));
             if (instrumentRendered)
             {
-                for (int slot = 0; slot < LibertyPluginHost::effectSlotsPerTrack; ++slot)
-                {
-                    pluginHost.processInstrumentEffectSlot(instrumentTrack, slot, instrumentBus);
-                    oneKnob.process(100000 + instrumentTrack * 8 + slot, instrumentBus);
-                }
+                LibertyInsertPresence::visit(pluginHost.realtimeInsertMask(instrumentTrack,true),
+                    oneKnob.realtimeInsertMask(instrumentTrack,true),
+                    [&](int slot){pluginHost.processInstrumentEffectSlot(instrumentTrack, slot, instrumentBus);},
+                    [&](int slot){oneKnob.process(100000 + instrumentTrack * 8 + slot, instrumentBus);});
                 // Instrument strips must show audio after instruments and FX.
                 instrumentBus.applyGain(getLibertyPerformInstrumentMacro(this));
                 state.auditionTransition.process(instrumentBus,numSamples,rate,position,auditionRevision);
