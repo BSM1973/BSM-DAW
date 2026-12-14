@@ -65,7 +65,8 @@ public:
     bool renderOfflineForTesting(juce::AudioBuffer<float>& destination,
                                  double renderSampleRate, int blockSamples,
                                  bool allowSpectralCache = true,
-                                 void (*beforeBlock)(AudioEngine&,int,void*)=nullptr,void* context=nullptr,int pacedSeconds=0);
+                                 void (*beforeBlock)(AudioEngine&,int,void*)=nullptr,void* context=nullptr,int pacedSeconds=0,
+                                 LibertyCpu::DeadlineBreakdown* timing=nullptr);
     // Dedicated stopped offline engines only; never enabled by hardware.
     bool configureOfflineMulticoreForTesting(unsigned workers,bool adaptive=false);
     std::uint64_t getParallelBlocksForTesting() const noexcept {return parallelBlocks;}

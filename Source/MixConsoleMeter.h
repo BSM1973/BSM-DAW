@@ -311,6 +311,28 @@ inline void publishStereoCorrelationSamples(StereoCorrelationAccumulator& accumu
     publishCorrelationMean(accumulator.rightSquare,rightEnergy*inverse,samples);
     publishCorrelationMean(accumulator.product,cross*inverse,samples);
 }
+// Exact positive zero only. Treat negative zero, non-finite samples and any
+// nonzero tail as ordinary audio. Bound the comparison for large device blocks.
+inline bool zeroBlock(const float* data,int samples) noexcept
+{
+    static constexpr std::array<float,512> silence{};
+    return data&&samples>0&&samples<=static_cast<int>(silence.size())&&
+           std::memcmp(data,silence.data(),size_t(samples)*sizeof(float))==0;
+}
+inline bool publishSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
+                                std::atomic<std::uint64_t>& rmsRight,
+                                StereoCorrelationAccumulator& correlation,
+                                const float* left,const float* right,int samples) noexcept
+{
+    if(!zeroBlock(left,samples)||!zeroBlock(right,samples))return false;
+    // Keep silent samples in the weighted denominators and retain earlier peaks.
+    publishRms(rmsLeft,0.f,samples);
+    publishRms(rmsRight,0.f,samples);
+    publishCorrelationMean(correlation.leftSquare,0.,samples);
+    publishCorrelationMean(correlation.rightSquare,0.,samples);
+    publishCorrelationMean(correlation.product,0.,samples);
+    return true;
+}
 // Stereo master: reuse the same sums for RMS and correlation. For outliers
 // retain the separate paths (only correlation clamps individual samples).
 inline void publishMasterLevels(std::atomic<std::uint64_t>& rmsLeft,
@@ -321,6 +343,7 @@ inline void publishMasterLevels(std::atomic<std::uint64_t>& rmsLeft,
     if(samples<=0)return;
     if(left&&right)
     {
+        if(publishSilentStereo(rmsLeft,rmsRight,correlation,left,right,samples))return;
         double le=0.,re=0.,cross=0.;
         bool bounded=true;
         for(int i=0;i<samples;++i)

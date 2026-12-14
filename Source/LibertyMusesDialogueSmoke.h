@@ -351,7 +351,8 @@ inline bool runDialogueSmoke(){
             const int renderFrames=rate==44100?43008:48000;
             baseline.setSize(2,renderFrames);captured.setSize(2,renderFrames);
             engine.resetCpuPerformanceWhileStopped();
-            if(!engine.renderOfflineForTesting(baseline,rate,block,false))return fail("pre/post perf baseline");
+            LibertyCpu::DeadlineBreakdown timing[4]{};
+            if(!engine.renderOfflineForTesting(baseline,rate,block,false,nullptr,nullptr,0,&timing[0]))return fail("pre/post perf baseline");
             const auto off=engine.getCpuPerformance();
             struct Repeated{PrePostSnapshot* pair;int count=0;bool valid=true;} repeated{pair.get()};
             engine.resetCpuPerformanceWhileStopped();
@@ -366,7 +367,7 @@ inline bool runDialogueSmoke(){
                             if(!std::isfinite(r.pair->pre[ch][i])||r.pair->pre[ch][i]!=r.pair->post[ch][i])r.valid=false;
                         if(!t.arm(0))r.valid=false;
                     }
-                },&repeated))return fail("pre/post perf repeated capture");
+                },&repeated,0,&timing[1]))return fail("pre/post perf repeated capture");
             const auto on=engine.getCpuPerformance();tap.cancel();
             if(!repeated.valid||repeated.count<5||off.blocks==0||off.blocks!=on.blocks)return fail("pre/post repeated count");
             // With a neutral strip, every captured PCM sample must remain unchanged.
@@ -376,8 +377,16 @@ inline bool runDialogueSmoke(){
                     return fail("pre/post neutral exact PCM parity");
             for(int ch=0;ch<2;++ch)for(int i=0;i<renderFrames;++i)if(std::abs(baseline.getSample(ch,i)-captured.getSample(ch,i))>1.e-6f)return fail("pre/post repeated parity");
             LibertyCpu::Snapshot idle,previewStats;
-            if(!MonitorCallbackProbe::run(engine,*pair,rate,block,idle,previewStats))
+            if(!MonitorCallbackProbe::run(engine,*pair,rate,block,idle,previewStats,timing[2],timing[3]))
                 return fail("idle A/B callback, switch ramp, stop, RMS or transport");
+            const char* modes[]={"playback","capture","idle","preview"};
+            const std::uint64_t misses[]={off.overruns,on.overruns,idle.overruns,previewStats.overruns};
+            for(int mode=0;mode<4;++mode){
+                const auto& d=timing[mode];
+                if(d.total()!=misses[mode])return fail("incomplete deadline accounting");
+                if(d.total())std::printf("MUSES RT CPU: rate=%d block=%d mode=%s cpu_over=%llu cpu_within=%llu cpu_unknown=%llu\n",
+                    rate,block,modes[mode],(unsigned long long)d.over,(unsigned long long)d.within,(unsigned long long)d.unknown);
+            }
             playbackMiss+=off.overruns;captureMiss+=on.overruns;
             idleMiss+=idle.overruns;previewMiss+=previewStats.overruns;
             std::printf("MUSES RT AB: rate=%d block=%d budget_us=%.3f switches=63 idle_avg=%.4f preview_avg=%.4f idle_peak=%.4f preview_peak=%.4f idle_deadline=%llu preview_deadline=%llu\n",

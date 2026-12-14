@@ -8,7 +8,8 @@ namespace liberty::muses {
 // No device is opened. Do not equate elapsed wall time with hardware xruns.
 struct MonitorCallbackProbe {
     static bool run(AudioEngine& e,const PrePostSnapshot& captured,int rate,int block,
-                    LibertyCpu::Snapshot& idle,LibertyCpu::Snapshot& preview){
+                    LibertyCpu::Snapshot& idle,LibertyCpu::Snapshot& preview,
+                    LibertyCpu::DeadlineBreakdown& idleTime,LibertyCpu::DeadlineBreakdown& previewTime){
         if(e.isInitialised()||e.isAudioDeviceRunning()||e.isPlaying()||e.isInputMonitoringEnabled()||
            e.isStepPreviewPlaying()||e.musesMonitor().active()||e.getSampleRate()!=rate||
            captured.rate!=rate||captured.frames!=prePostFrames||block<32||block>512||1024%block)return false;
@@ -26,8 +27,12 @@ struct MonitorCallbackProbe {
         const auto startPosition=e.transportSamples.load();
         juce::AudioBuffer<float> output(2,block);
         juce::AudioIODeviceCallbackContext context{};
-        auto callback=[&]{
+        auto callback=[&](LibertyCpu::DeadlineBreakdown* timing=nullptr){
+            const auto prior=timing?e.getCpuPerformance().overruns:0;
+            const auto start=timing?LibertyCpu::DeadlineBreakdown::threadNs():-1;
             e.audioDeviceIOCallbackWithContext(nullptr,0,output.getArrayOfWritePointers(),2,block,context);
+            if(timing&&e.getCpuPerformance().overruns!=prior)
+                timing->classify(start,LibertyCpu::DeadlineBreakdown::threadNs(),LibertyCpu::budgetFor(rate,block));
         };
         // Check every sample, on both channels, including non-finite failures.
         auto silent=[&]{
@@ -45,7 +50,7 @@ struct MonitorCallbackProbe {
         constexpr int interval=1024, frames=64*interval;
         e.resetCpuPerformanceWhileStopped();
         for(int p=0;p<frames;p+=block){
-            callback();
+            callback(&idleTime);
             if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
         }
         idle=e.getCpuPerformance();
@@ -61,7 +66,7 @@ struct MonitorCallbackProbe {
                 if(!m.active())return false;
                 if(p)++switches;
             }
-            callback();
+            callback(&previewTime);
             if(!m.active()||e.transportSamples.load()!=startPosition)return false;
             for(int i=0;i<block;++i){
                 const size_t j=size_t(p+i)%prePostFrames;

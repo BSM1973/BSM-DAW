@@ -4,6 +4,10 @@ int main(){
     using namespace LibertyCpu;
     assert(budgetFor(48000,480)==10000000);
     assert(budgetFor(0,128)==0&&budgetFor(48000,0)==0);
+    DeadlineBreakdown d;
+    d.classify(7,1007,1000);d.classify(7,1008,1000);
+    d.classify(-1,-1,1000);d.classify(9,8,1000);d.classify(0,20,0);
+    assert(d.total()==5&&d.over==1&&d.within==1&&d.unknown==3);
     Meter m;m.add(500,1000);m.add(1500,1000);m.add(1000,1000);m.add(5,0);
     const auto s=m.snapshot();
     assert(s.blocks==3&&s.elapsedNs==3000&&s.budgetNs==3000&&s.overruns==1);

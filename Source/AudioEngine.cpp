@@ -2248,7 +2248,7 @@ void AudioEngine::renderOfflineTrack(void* ctx,int index) noexcept
 
 bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
                                           double renderSampleRate, int blockSamples,
-                                          bool allowSpectralCache,void (*beforeBlock)(AudioEngine&,int,void*),void* hookContext,int pacedSeconds)
+                                          bool allowSpectralCache,void (*beforeBlock)(AudioEngine&,int,void*),void* hookContext,int pacedSeconds,LibertyCpu::DeadlineBreakdown* timing)
 {
     // Dedicated headless test instances only: do not call concurrently with
     // the hardware callback or while the audio device is running.
@@ -2342,11 +2342,15 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(offlineAdaptive&&requestedOfflineWorkers&&!usedParallel)++adaptiveSerialBlocks;
         const auto started=usedParallel&&offlineAdaptive?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
         const auto before=transportSamples.load(std::memory_order_relaxed);
+        const auto previousMiss=timing?getCpuPerformance().overruns:0;
+        const auto threadStart=timing?LibertyCpu::DeadlineBreakdown::threadNs():-1;
         const double cpuStart=pacedSeconds>0?threadCpuSeconds():-1.;
         const auto callbackStart=std::chrono::steady_clock::now();
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
         const auto callbackEnd=std::chrono::steady_clock::now();
         const double cpuEnd=pacedSeconds>0?threadCpuSeconds():-1.;
+        if(timing&&getCpuPerformance().overruns!=previousMiss)
+            timing->classify(threadStart,LibertyCpu::DeadlineBreakdown::threadNs(),LibertyCpu::budgetFor(renderSampleRate,count));
         expectedPosition=before+count;
         if(pacedSeconds>0){
             const double elapsed=std::chrono::duration<double>(callbackEnd-callbackStart).count();
@@ -2948,6 +2952,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     {
         const int samples=bus.getNumSamples();
         if(samples<=0||bus.getNumChannels()<=0)return;
+        if(bus.getNumChannels()>1&&LibertyMixConsoleMeter::publishSilentStereo(
+               rmsLeft,rmsRight,correlation,bus.getReadPointer(0),bus.getReadPointer(1),samples))return;
         LibertyMixConsoleMeter::publish(left,bus.getMagnitude(0,0,samples));
         LibertyMixConsoleMeter::publishRms(rmsLeft,bus.getRMSLevel(0,0,samples),samples);
         if(bus.getNumChannels()>1)
@@ -3344,7 +3350,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             if(input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn){
                 const float* left=trackBus.getReadPointer(0);
                 const float* right=insertChannels>1?trackBus.getReadPointer(1):nullptr;
-                for(int n=0;n<numSamples;++n){
+                // A zero detector stays at zero. Never skip release of a prior
+                // envelope, insert processing, analysis taps or bus routing.
+                const bool silent=track.channelDynamicsEnvelope==0.f&&
+                    LibertyMixConsoleMeter::zeroBlock(left,numSamples)&&
+                    (!right||LibertyMixConsoleMeter::zeroBlock(right,numSamples));
+                if(!silent)for(int n=0;n<numSamples;++n){
                     float peak=juce::jmax(0.f,std::abs(left[n]));
                     if(right)peak=juce::jmax(peak,std::abs(right[n]));
                     track.channelDynamicsEnvelope=juce::jmax(peak,track.channelDynamicsEnvelope*release);

@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#if defined(__APPLE__)
+#include <time.h>
+#endif
 namespace LibertyCpu {
 using Clock=std::chrono::steady_clock;
 struct Snapshot {
@@ -16,6 +19,25 @@ inline std::uint64_t budgetFor(double rate,int frames) noexcept {
     const double ns=1.e9*double(frames)/rate;
     return ns>=1.0&&ns<double((std::numeric_limits<std::uint64_t>::max)())?static_cast<std::uint64_t>(ns):0;
 }
+// Detached test driver only. Sample thread CPU outside the renderer and
+// classify only overruns already recorded by the existing wall-clock meter.
+struct DeadlineBreakdown {
+    std::uint64_t over=0,within=0,unknown=0;
+    std::uint64_t total()const noexcept{return over+within+unknown;}
+    static std::int64_t threadNs() noexcept {
+#if defined(__APPLE__)
+        timespec ts{};
+        if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0)
+            return static_cast<std::int64_t>(ts.tv_sec)*1000000000LL+ts.tv_nsec;
+#endif
+        return -1;
+    }
+    void classify(std::int64_t begin,std::int64_t end,std::uint64_t budget) noexcept {
+        if(begin<0||end<begin||budget==0)++unknown;
+        else if(static_cast<std::uint64_t>(end-begin)>budget)++over;
+        else ++within;
+    }
+};
 class Meter {
     // Single callback writer; approximate atomic snapshots; reset only when quiescent.
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free,"64-bit realtime atomics required");
