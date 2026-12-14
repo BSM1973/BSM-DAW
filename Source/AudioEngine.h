@@ -680,7 +680,12 @@ private:
     std::shared_ptr<const GroupAuditionMask> groupAudition;
     std::atomic<std::uint64_t> groupAuditionGeneration{0};
     std::shared_ptr<const GroupMacroPreview> groupMacroPreview;
-    void mixAudioVoice(AudioTrackState&,float,float,double,std::int64_t,float* const*,int,int,bool applyAudition=true);
+    // Held by the callback until the synchronous worker batch has joined.
+    struct GroupBlock {
+        std::shared_ptr<const GroupAuditionMask> audition;
+        std::shared_ptr<const GroupMacroPreview> macros;
+    };
+    void mixAudioVoice(AudioTrackState&,float,float,double,std::int64_t,float* const*,int,int,const GroupBlock*);
 
     static constexpr std::size_t maxMidiPlaybackNotes = 256;
     struct MidiPlaybackNote
@@ -868,6 +873,7 @@ private:
         double rate;
         std::int64_t position;
         int frames,channels;
+        const GroupBlock* group;
     };
     static void renderOfflineTrack(void*,int) noexcept;
     std::atomic<int> preparedScratchFrames{0},inputLatencySamples{0},outputLatencySamples{0};

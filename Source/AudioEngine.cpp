@@ -2240,10 +2240,10 @@ void AudioEngine::renderOfflineTrack(void* ctx,int index) noexcept
     auto& track=*engine.tracks[(size_t)index];
     const auto gain=track.gain.load(),pan=track.pan.load();
     auto* data=buffer.getArrayOfWritePointers();
-    engine.mixAudioVoice(track,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames);
+    engine.mixAudioVoice(track,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
     if(const auto voices=std::atomic_load(&track.regionVoices))
         for(const auto& voice:*voices)
-            engine.mixAudioVoice(*voice,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames);
+            engine.mixAudioVoice(*voice,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
 }
 
 bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
@@ -2307,6 +2307,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     // after rendering. Thread CPU time helps separate scheduling stalls from DSP work.
     struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; };
     std::array<DeadlineSample,64> deadlineSamples{};
+    std::uint64_t cpuOver=0,cpuUnavailable=0;
     const auto threadCpuSeconds=[]() noexcept -> double {
 #if defined(__APPLE__)
         timespec ts{};
@@ -2352,6 +2353,8 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
             if(elapsed>count/renderSampleRate){
                 ++overruns;
+                if(cpuStart<0.||cpuEnd<cpuStart)++cpuUnavailable;
+                else if(cpuEnd-cpuStart>count/renderSampleRate)++cpuOver;
                 if(overruns<=deadlineSamples.size())
                     deadlineSamples[size_t(overruns-1)]={offset,elapsed,count/renderSampleRate,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.};
             }
@@ -2374,6 +2377,10 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             const auto& d=deadlineSamples[i];
             std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,budget_ms=%.6f,thread_cpu_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.budget*1000.,d.cpu<0.?-1.:d.cpu*1000.);
         }
+        std::fprintf(stderr,"group_soak_budget,wall_misses=%llu,cpu_over=%llu,cpu_within=%llu,cpu_unknown=%llu,timing=%s\n",
+            (unsigned long long)overruns,(unsigned long long)cpuOver,
+            (unsigned long long)(overruns-cpuOver-cpuUnavailable),(unsigned long long)cpuUnavailable,
+            !dynamicOk?"INVALID":overruns?"OPEN":"NO_MISSES_OBSERVED");
         // Preserve the existing result schema and count every deadline miss.
         std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,soakElapsed,callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
     }
@@ -2446,9 +2453,10 @@ void AudioEngine::setGroupAudition(std::shared_ptr<const GroupAuditionMask> mask
     }
 }
 void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lanePan,double rate,
-    std::int64_t position,float* const* outputChannelData,int numOutputChannels,int numSamples,bool applyAudition)
+    std::int64_t position,float* const* outputChannelData,int numOutputChannels,int numSamples,const GroupBlock* group)
 {
     if(rate<=0)return;
+    const bool applyAudition=group!=nullptr;
     do {
         if (!track.loaded.load(std::memory_order_acquire) || track.clipMuted.load()) continue;
         const auto startSample = static_cast<std::int64_t>(std::llround(track.startSeconds.load() * rate));
@@ -2465,8 +2473,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
         const auto mixEnd = juce::jmin(blockEnd, clipEnd);
         const auto samplesToMix = static_cast<int>(juce::jmax<std::int64_t>(0, mixEnd - mixStart));
         if (samplesToMix <= 0) continue;
-        // Inactive regions never acquire the shared audition snapshot.
-        const auto mask=applyAudition?getGroupAudition():std::shared_ptr<const GroupAuditionMask>{};
+        const auto* mask=group?group->audition.get():nullptr;
         const float auditionTarget=mask&&!mask->audioIds.count(track.clipId)?0.f:1.f;
         // Only continuous playback needs a transition; seeks and new clips
         // start at the intended level. State is owned by this voice's renderer.
@@ -2517,7 +2524,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
         const float clipPan=track.clipPan.load(std::memory_order_relaxed);
         const auto leftGain = gain * (pan > 0.0f ? 1.0f - pan : 1.0f) * (clipPan>0.f?1.f-clipPan:1.f);
         const auto rightGain = gain * (pan < 0.0f ? 1.0f + pan : 1.0f) * (clipPan<0.f?1.f+clipPan:1.f);
-        const auto preview=applyAudition?std::atomic_load(&groupMacroPreview):std::shared_ptr<const GroupMacroPreview>{};
+        const auto* preview=group?group->macros.get():nullptr;
         const auto found=preview?preview->find(track.clipId):GroupMacroPreview::const_iterator{};
         const bool previewActive=preview&&found!=preview->end();
         const float targetGain=previewActive&&found->second.gain?found->second.gainValue:staticGain;
@@ -3282,7 +3289,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     const auto rate = sampleRate.load();
     auto& pluginHost = LibertyPluginHost::instance();
     const auto auditionRevision=groupAuditionGeneration.load(std::memory_order_acquire);
-    const auto audition=getGroupAudition();
+    // Every active voice in this callback sees the same immutable snapshots.
+    const GroupBlock groupBlock{getGroupAudition(),std::atomic_load(&groupMacroPreview)};
+    const auto& audition=groupBlock.audition;
     const bool panicInstruments = instrumentPanicPending.exchange(false, std::memory_order_acq_rel);
     const bool resumeInstruments = instrumentResumePending.exchange(false, std::memory_order_acq_rel);
 
@@ -3293,7 +3302,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     {
         for(size_t i=0;i<tracks.size();++i)
             offlineAudible[i]=!tracks[i]->muted.load()&&(!anyPlaybackSolo||tracks[i]->solo.load());
-        OfflineTrackBatch batch{this,rate,position,numSamples,2};
+        OfflineTrackBatch batch{this,rate,position,numSamples,2,&groupBlock};
         parallelWorkerJobs+=static_cast<std::uint64_t>(offlinePool->run((int)tracks.size(),&AudioEngine::renderOfflineTrack,&batch,numSamples<=128?4:2));
         ++parallelBlocks;
     }
@@ -3391,10 +3400,11 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         }
         else
         {
-        mixAudioVoice(track,track.gain.load(),track.pan.load(),rate,position,outputChannelData,numOutputChannels,numSamples);
+        const float laneGain=track.gain.load(),lanePan=track.pan.load();
+        mixAudioVoice(track,laneGain,lanePan,rate,position,outputChannelData,numOutputChannels,numSamples,&groupBlock);
         if(const auto voices=std::atomic_load(&track.regionVoices))
             for(const auto& voice:*voices)
-                mixAudioVoice(*voice,track.gain.load(),track.pan.load(),rate,position,outputChannelData,numOutputChannels,numSamples);
+                mixAudioVoice(*voice,laneGain,lanePan,rate,position,outputChannelData,numOutputChannels,numSamples,&groupBlock);
         }
         processTrackInsertChain();
     }
