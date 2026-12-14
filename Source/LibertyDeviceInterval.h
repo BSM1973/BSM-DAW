@@ -1,0 +1,45 @@
+#pragma once
+#include "LibertyCpuMeter.h"
+
+namespace LibertyCpu {
+// UI snapshots only. No live meter reset and no device changes.
+struct DevicePoint {
+    Snapshot cpu{};
+    std::uint64_t starts{},stops{},oversized{},captures{},pre{},post{},switches{};
+    double rate{};
+    int frames{},outputs{},xruns=-1;
+    bool running{};
+    bool usable() const noexcept {
+        return running && outputs>0 && budgetFor(rate,frames)>0;
+    }
+};
+struct DeviceInterval {
+    std::uint64_t blocks{},elapsedNs{},budgetNs{},misses{},oversized{},captures{},pre{},post{},switches{};
+    int xruns=-1;
+    double averagePercent() const noexcept {
+        return budgetNs?100.*double(elapsedNs)/double(budgetNs):0.;
+    }
+    bool hasData() const noexcept {return blocks>0 && budgetNs>0;}
+};
+inline bool measureInterval(const DevicePoint& a,const DevicePoint& b,DeviceInterval& out) noexcept {
+    out={};
+    if(!a.usable()||!b.usable()||a.starts!=b.starts||a.stops!=b.stops||
+       a.rate!=b.rate||a.frames!=b.frames||a.outputs!=b.outputs||
+       b.cpu.blocks<a.cpu.blocks||b.cpu.elapsedNs<a.cpu.elapsedNs||
+       b.cpu.budgetNs<a.cpu.budgetNs||b.cpu.overruns<a.cpu.overruns||
+       b.oversized<a.oversized||b.captures<a.captures||b.pre<a.pre||b.post<a.post||
+       b.switches<a.switches)return false;
+    out.blocks=b.cpu.blocks-a.cpu.blocks;
+    out.elapsedNs=b.cpu.elapsedNs-a.cpu.elapsedNs;
+    out.budgetNs=b.cpu.budgetNs-a.cpu.budgetNs;
+    out.misses=b.cpu.overruns-a.cpu.overruns;
+    out.oversized=b.oversized-a.oversized;
+    out.captures=b.captures-a.captures;
+    out.pre=b.pre-a.pre;
+    out.post=b.post-a.post;
+    out.switches=b.switches-a.switches;
+    // Some drivers report no counter, or reset it independently.
+    if(a.xruns>=0 && b.xruns>=a.xruns)out.xruns=b.xruns-a.xruns;
+    return true;
+}
+}

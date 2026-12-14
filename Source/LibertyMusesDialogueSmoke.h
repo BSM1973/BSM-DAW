@@ -385,6 +385,7 @@ inline bool runDialogueSmoke(){
             const auto off=engine.getCpuPerformance();
             struct Repeated{PrePostSnapshot* pair;int count=0;bool valid=true;} repeated{pair.get()};
             engine.resetCpuPerformanceWhileStopped();
+            const auto deliveredBefore=tap.deliveredCount();
             if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,rate,block,false,
                 [](AudioEngine& e,int offset,void* context){
                     auto& r=*static_cast<Repeated*>(context);auto& t=e.musesPrePostTap();
@@ -398,6 +399,7 @@ inline bool runDialogueSmoke(){
                     }
                 },&repeated,0,&timing[1]))return fail("pre/post perf repeated capture");
             const auto on=engine.getCpuPerformance();tap.cancel();
+            if(tap.deliveredCount()-deliveredBefore!=std::uint64_t(repeated.count))return fail("delivered capture accounting");
             if(!repeated.valid||repeated.count<5||off.blocks==0||off.blocks!=on.blocks)return fail("pre/post repeated count");
             // With a neutral strip, every captured PCM sample must remain unchanged.
             if(pair->frames!=prePostFrames)return fail("pre/post neutral capture length");
@@ -413,6 +415,13 @@ inline bool runDialogueSmoke(){
             for(int mode=0;mode<4;++mode){
                 const auto& d=timing[mode];
                 if(d.total()!=misses[mode])return fail("incomplete deadline accounting");
+                for(size_t i=0;i<d.first.size()&&i<d.total();++i){
+                    const auto& miss=d.first[i];
+                    if(miss.wallNs<=miss.limitNs||miss.frame<0||miss.frame%block)return fail("invalid deadline trace");
+                    std::printf("MUSES RT MISS: rate=%d block=%d mode=%s frame=%d elapsed_us=%.3f limit_us=%.3f thread_us=%.3f\n",
+                        rate,block,modes[mode],miss.frame,miss.wallNs*.001,miss.limitNs*.001,
+                        miss.cpuNs<0?-1.:miss.cpuNs*.001);
+                }
                 if(d.total())std::printf("MUSES RT CPU: rate=%d block=%d mode=%s cpu_over=%llu cpu_within=%llu cpu_unknown=%llu\n",
                     rate,block,modes[mode],(unsigned long long)d.over,(unsigned long long)d.within,(unsigned long long)d.unknown);
             }

@@ -22,6 +22,7 @@ class PrePostTap final{
     std::atomic<int> phase{idle},lane{-1};
     PrePostSnapshot data;
     size_t pending=0;
+    std::atomic<std::uint64_t> delivered{0};
     void publish(Phase next)noexcept{
         int expected=writing;
         if(!phase.compare_exchange_strong(expected,next,std::memory_order_release,std::memory_order_relaxed)){
@@ -78,10 +79,13 @@ public:
         data.frames+=count;pending=0;
         publish(data.frames==prePostFrames?ready:armed);
     }
+    std::uint64_t deliveredCount()const noexcept{return delivered.load(std::memory_order_relaxed);}
     bool take(PrePostSnapshot& output)noexcept{
         int expected=ready;
         if(!phase.compare_exchange_strong(expected,reading,std::memory_order_acq_rel))return false;
-        output=data;phase.store(idle,std::memory_order_release);return true;
+        output=data;
+        delivered.fetch_add(1,std::memory_order_relaxed);
+        phase.store(idle,std::memory_order_release);return true;
     }
 };
 }

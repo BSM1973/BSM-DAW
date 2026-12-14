@@ -7,6 +7,7 @@ void refreshLibertyMixConsole(MainComponent*);
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "AudioEngine.h"
 #include "LibertyMusesFader.h"
+#include "LibertyDeviceInterval.h"
 #include "NoOverlapLayout.h"
 #include "MidiEngine.h"
 #include "StepSequencer.h"
@@ -1079,6 +1080,18 @@ private:
                 viewport.setScrollBarThickness(9);
                 viewport.setLookAndFeel(&controlsLookAndFeel);
                 addAndMakeVisible(viewport);
+                for(auto* button:{&measureButton,&copyButton}){
+                    button->setLookAndFeel(&controlsLookAndFeel);
+                    addAndMakeVisible(*button);
+                }
+                measureButton.onClick=[this]{ refreshMeasurement(true); };
+                copyButton.onClick=[this]{
+                    refreshMeasurement(false);
+                    if(report.isEmpty())return;
+                    juce::SystemClipboard::copyTextToClipboard(report);
+                    copyButton.setButtonText(juce::String::fromUTF8("Bilan copié"));
+                };
+                copyButton.setEnabled(false);
                 setSize(760, 650);
                 startTimerHz(1);
             }
@@ -1087,6 +1100,8 @@ private:
             {
                 // Disconnect before the look-and-feel member is destroyed.
                 stopTimer();
+                measureButton.setLookAndFeel(nullptr);
+                copyButton.setLookAndFeel(nullptr);
                 viewport.setViewedComponent(nullptr, false);
                 viewport.setLookAndFeel(nullptr);
                 selector->setLookAndFeel(nullptr);
@@ -1149,21 +1164,15 @@ private:
                     juce::jmax(0, w - 90), 32, juce::Justification::centredLeft, 1);
                 g.setColour(juce::Colour(0xff314553));
                 g.drawLine(37.0f, 226.0f, (float) juce::jmax(37, w - 37), 226.0f, 1.0f);
-                // An unobtrusive footer makes use of the empty area below the
-                // JUCE selector without drawing over its interactive controls.
-                const float footerY = (float) getHeight() - 53.0f;
-                if (footerY > 400.0f)
-                {
-                    g.setColour(juce::Colour(0xff314553));
-                    g.drawLine(37.0f, footerY - 12.0f,
-                               (float) juce::jmax(37, w - 37), footerY - 12.0f, 1.0f);
-                    g.setColour(juce::Colour(0xff91a8b7));
-                    g.setFont(juce::Font(12.0f));
-                    g.drawFittedText("LIBERTY  /  AUDIO ENGINE", 39, (int) footerY,
-                        juce::jmax(0, w - 78), 20,
-                        juce::Justification::centredLeft, 1);
-                }
-
+                const int y=getHeight()-65;
+                g.setColour(juce::Colour(0xff314553));
+                g.drawLine(37.f,float(y),float(w-37),float(y));
+                g.setColour(juce::Colour(warning?0xffffc274:0xff65e0dc));
+                g.setFont(juce::Font(13.f,juce::Font::bold));
+                g.drawFittedText(status,37,y+4,w-336,18,juce::Justification::centredLeft,1);
+                g.setFont(juce::Font(12.f));
+                g.setColour(juce::Colour(0xffd6e4ed));
+                g.drawFittedText(detail,37,y+22,w-336,18,juce::Justification::centredLeft,1);
 
                 // Bottom accent is inside the bay, away from all interactive controls.
                 const float railY = (float) getHeight() - 20.0f;
@@ -1187,6 +1196,8 @@ private:
                 midiOutputLabel.setBounds(37, 270, 255, 28);
                 midiOutputBox.setBounds(300, 270, juce::jmax(160, getWidth() - 340), 28);
                 viewport.setBounds(30, 310, availableWidth, juce::jmax(0, availableHeight - 72));
+                measureButton.setBounds(getWidth()-286,getHeight()-59,125,32);
+                copyButton.setBounds(getWidth()-154,getHeight()-59,118,32);
                 translateAudioControls(*selector);
                 // JUCE lays out the audio controls internally; allow scrolling
                 // instead of clipping controls at smaller window sizes.
@@ -1217,10 +1228,76 @@ private:
             {
                 // JUCE may rebuild its device controls after hardware changes.
                 // Re-apply only translations of recognised static English labels.
-                if (selector != nullptr && isShowing())
+                if (selector != nullptr && isShowing()){
                     translateAudioControls(*selector);
+                    refreshMeasurement(false);
+                }
                 refreshMidiInputs();
                 refreshMidiOutputs();
+            }
+
+            LibertyCpu::DevicePoint marker;
+            juce::TextButton measureButton{"Nouvelle mesure"},copyButton{"Copier le bilan"};
+            juce::String status=juce::String::fromUTF8("Temps réel  /  Mix Advisor");
+            juce::String detail=juce::String::fromUTF8("Lancez une mesure avant la capture et l’écoute A/B.");
+            juce::String report;
+            bool measuring=false,warning=false;
+            void refreshMeasurement(bool begin)
+            {
+                if(!begin&&!measuring)return;
+                LibertyCpu::DevicePoint now;
+                now.starts=audioEngine.getDeviceStartCount();
+                now.stops=audioEngine.getDeviceStopCount();
+                auto* device=audioEngine.getDeviceManager().getCurrentAudioDevice();
+                now.rate=audioEngine.getSampleRate();
+                now.frames=audioEngine.getBufferSize();
+                now.outputs=audioEngine.getOutputChannels();
+                now.cpu=audioEngine.getCpuPerformance();
+                now.oversized=audioEngine.getOversizedCallbackCount();
+                now.captures=audioEngine.musesPrePostTap().deliveredCount();
+                auto& monitor=audioEngine.musesMonitor();
+                now.pre=monitor.renderedFrames(false);
+                now.post=monitor.renderedFrames(true);
+                now.switches=monitor.renderedSwitches();
+                now.xruns=device?device->getXRunCount():-1;
+                now.running=device && audioEngine.isAudioDeviceRunning() &&
+                    now.starts==audioEngine.getDeviceStartCount() &&
+                    now.stops==audioEngine.getDeviceStopCount();
+                if(begin)marker=now;
+                LibertyCpu::DeviceInterval d;
+                measuring=LibertyCpu::measureInterval(marker,now,d);
+                report.clear();
+                copyButton.setButtonText("Copier le bilan");
+                warning=!measuring||d.misses||d.oversized||d.xruns>0;
+                const auto tr=[](const char* t){return juce::String::fromUTF8(t);};
+                const auto num=[](std::uint64_t x){return juce::String((juce::int64)x);};
+                if(!measuring){
+                    status=tr("Mesure interrompue");
+                    detail=tr("Vérifiez la sortie audio et relancez la mesure.");
+                }else if(!d.hasData()){
+                    status=tr("Mesure en cours");
+                    detail=tr("En attente des premiers blocs audio…");
+                }else{
+                    const auto xr=d.xruns<0?tr("indisponible"):juce::String(d.xruns);
+                    status=num(d.blocks)+tr(" blocs   ·   Dépassements ")+num(d.misses)+tr("   ·   XRuns ")+xr;
+                    detail=tr("Captures ")+num(d.captures)+tr("   ·   A ")+juce::String(d.pre/now.rate,2)
+                        +tr(" s   ·   B ")+juce::String(d.post/now.rate,2)+tr(" s   ·   Bascules ")+num(d.switches);
+                    report=tr("Liberty DAW — Mix Advisor / Mesure locale\n");
+                    report<<juce::Time::getCurrentTime().toISO8601(true)<<"\n"
+                          <<device->getTypeName()<<" / "<<device->getName()<<"\n"
+                          <<juce::String(now.rate,1)<<" Hz, "<<now.frames<<tr(" échantillons, ")
+                          <<now.outputs<<" sorties\n"
+                          <<tr("Latences déclarées en échantillons, entrée ")<<audioEngine.getInputLatencySamples()
+                          <<tr(", sortie ")<<audioEngine.getOutputLatencySamples()<<"\n"
+                          <<status<<"\n"<<detail<<"\n"
+                          <<tr("Temps audio cumulé ")<<juce::String(double(d.budgetNs)*1.e-9,3)<<" s\n"
+                          <<tr("Temps moyen du moteur en % du délai ")<<juce::String(d.averagePercent(),3)<<" %\n"
+                          <<tr("Blocs au-delà de la capacité préparée ")<<num(d.oversized)<<"\n"
+                          <<tr("Mesures globales du moteur. XRuns fournis par le pilote.\n")
+                          <<tr("Durées A/B rendues, transitions incluses. Sortie physique non vérifiée.");
+                }
+                copyButton.setEnabled(measuring&&d.hasData());
+                repaint(0,getHeight()-65,getWidth(),65);
             }
 
             void refreshMidiOutputs()

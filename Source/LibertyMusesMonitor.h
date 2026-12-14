@@ -12,7 +12,17 @@ class CaptureMonitor final {
     double rate=0.;
     float blend=0.f;
     int owner=0; // control thread only
+    // One audio writer. Count frames actually rendered by target side,
+    // including the ramp to that side. UI requests alone do not count.
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> rendered[2]{};
+    bool lastPost=false;
+    std::atomic<std::uint64_t> switches{0};
 public:
+    std::uint64_t renderedFrames(bool post) const noexcept {
+        return rendered[post?1:0].load(std::memory_order_relaxed);
+    }
+    std::uint64_t renderedSwitches() const noexcept {return switches.load(std::memory_order_relaxed);}
     bool active() const noexcept { return phase.load(std::memory_order_acquire)!=idle; }
     void cancel() noexcept {
         const int old=phase.exchange(stopping);
@@ -49,7 +59,7 @@ public:
             }
         }
         owner=client;rate=hz;cursor=0;remaining=frames*std::max(size_t(1),size_t(5.*hz)/frames);
-        side.store(post);blend=post?1.f:0.f;
+        side.store(post);blend=post?1.f:0.f;lastPost=post;
         expected=preparing;
         if(!phase.compare_exchange_strong(expected,ready)){phase.store(idle);return false;}
         return true;
@@ -61,16 +71,42 @@ public:
         if(rate!=hz||channels<2||!out||!out[0]||!out[1]||!std::isfinite(master)){
             phase.store(idle);return;
         }
-        const float target=side.load()?1.f:0.f;
+        const bool post=side.load()!=0;
+        const float target=post?1.f:0.f;
         const float gain=std::clamp(master,0.f,1.f);
-        for(int i=0;i<n&&remaining;++i){
+        const auto count=std::min(remaining,size_t(std::max(0,n)));
+        size_t i=0;
+        // Only read both sources during the crossfade. Once settled,
+        // render contiguous runs from the selected side up to the loop seam.
+        for(;i<count&&blend!=target;++i){
             blend+=std::clamp(target-blend,-1.f/128,1.f/128);
             for(size_t ch=0;ch<2;++ch){
                 const float a=samples[0][ch][cursor],b=samples[1][ch][cursor];
                 out[ch][i]=(a+(b-a)*blend)*gain;
             }
             if(++cursor==frames)cursor=0;
-            --remaining;
+        }
+        const auto& selected=samples[post?1:0];
+        while(i<count){
+            const auto run=std::min(count-i,frames-cursor);
+            for(size_t ch=0;ch<2;++ch){
+                const float* src=selected[ch].data()+cursor;
+                float* dst=out[ch]+i;
+                if(gain==1.f)std::copy_n(src,run,dst);
+                else for(size_t j=0;j<run;++j)dst[j]=src[j]*gain;
+            }
+            cursor+=run;
+            if(cursor==frames)cursor=0;
+            i+=run;
+        }
+        remaining-=count;
+        if(count){
+            auto& counter=rendered[post?1:0];
+            counter.store(counter.load(std::memory_order_relaxed)+count,std::memory_order_relaxed);
+            if(lastPost!=post){
+                lastPost=post;
+                switches.fetch_add(1,std::memory_order_relaxed);
+            }
         }
         expected=rendering;
         if(!phase.compare_exchange_strong(expected,remaining?ready:idle))phase.store(idle);

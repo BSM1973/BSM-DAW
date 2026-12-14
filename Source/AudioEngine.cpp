@@ -2309,13 +2309,6 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; };
     std::array<DeadlineSample,64> deadlineSamples{};
     std::uint64_t cpuOver=0,cpuUnavailable=0;
-    const auto threadCpuSeconds=[]() noexcept -> double {
-#if defined(__APPLE__)
-        timespec ts{};
-        if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)==0)return double(ts.tv_sec)+double(ts.tv_nsec)*1.e-9;
-#endif
-        return -1.;
-    };
     const auto soakStart=std::chrono::steady_clock::now();double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
     for (int offset = 0; offset < totalFrames; offset += blockSamples)
     {
@@ -2343,25 +2336,26 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(offlineAdaptive&&requestedOfflineWorkers&&!usedParallel)++adaptiveSerialBlocks;
         const auto started=usedParallel&&offlineAdaptive?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
         const auto before=transportSamples.load(std::memory_order_relaxed);
-        const auto previousMiss=timing?getCpuPerformance().overruns:0;
-        const auto threadStart=timing?LibertyCpu::DeadlineBreakdown::threadNs():-1;
-        const double cpuStart=pacedSeconds>0?threadCpuSeconds():-1.;
+        const auto prior=timing?getCpuPerformance():LibertyCpu::Snapshot{};
+        const bool timeThread=timing||pacedSeconds>0;
+        const auto threadStart=timeThread?LibertyCpu::DeadlineBreakdown::threadNs():-1;
         const auto callbackStart=std::chrono::steady_clock::now();
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
         const auto callbackEnd=std::chrono::steady_clock::now();
-        const double cpuEnd=pacedSeconds>0?threadCpuSeconds():-1.;
-        if(timing&&getCpuPerformance().overruns!=previousMiss)
-            timing->classify(threadStart,LibertyCpu::DeadlineBreakdown::threadNs(),LibertyCpu::budgetFor(renderSampleRate,count));
+        const auto threadEnd=timeThread?LibertyCpu::DeadlineBreakdown::threadNs():-1;
+        if(timing)timing->observe(offset,prior,getCpuPerformance(),threadStart,threadEnd,
+                                  LibertyCpu::budgetFor(renderSampleRate,count));
         expectedPosition=before+count;
         if(pacedSeconds>0){
             const double elapsed=std::chrono::duration<double>(callbackEnd-callbackStart).count();
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
             if(elapsed>count/renderSampleRate){
                 ++overruns;
-                if(cpuStart<0.||cpuEnd<cpuStart)++cpuUnavailable;
-                else if(cpuEnd-cpuStart>count/renderSampleRate)++cpuOver;
+                const double cpu=threadStart>=0&&threadEnd>=threadStart?double(threadEnd-threadStart)*1.e-9:-1.;
+                if(cpu<0.)++cpuUnavailable;
+                else if(cpu>count/renderSampleRate)++cpuOver;
                 if(overruns<=deadlineSamples.size())
-                    deadlineSamples[size_t(overruns-1)]={offset,elapsed,count/renderSampleRate,(cpuStart>=0.&&cpuEnd>=cpuStart)?cpuEnd-cpuStart:-1.};
+                    deadlineSamples[size_t(overruns-1)]={offset,elapsed,count/renderSampleRate,cpu};
             }
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
@@ -2936,6 +2930,10 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
 
 void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData, int numOutputChannels, int numSamples, const juce::AudioIODeviceCallbackContext&)
 {
+    const auto cpuBudget=LibertyCpu::budgetFor(sampleRate.load(std::memory_order_relaxed),numSamples);
+    const bool measureCpu=cpuProfiling.load(std::memory_order_relaxed);
+    const bool measureTracks=measureCpu&&cpuTrackProfiling.load(std::memory_order_relaxed);
+    LibertyCpu::Scope callbackCpu(measureCpu?&cpuTotal:nullptr,cpuBudget);
     if(captureMonitor->active()&&(isPlaying()||isStepPreviewPlaying()||isInputMonitoringEnabled()||!isAudioDeviceRunning()))
         captureMonitor->cancel();
     consumeOfflinePdcPlan();
@@ -2944,10 +2942,6 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     if(numSamples>preparedScratchFrames.load(std::memory_order_relaxed))
         oversizedCallbacks.fetch_add(1,std::memory_order_relaxed);
     // Prevent subnormal DSP tails from consuming disproportionate CPU time.
-    const auto cpuBudget=LibertyCpu::budgetFor(sampleRate.load(std::memory_order_relaxed),numSamples);
-    const bool measureCpu=cpuProfiling.load(std::memory_order_relaxed);
-    const bool measureTracks=measureCpu&&cpuTrackProfiling.load(std::memory_order_relaxed);
-    LibertyCpu::Scope callbackCpu(measureCpu?&cpuTotal:nullptr,cpuBudget);
     juce::ScopedNoDenormals noDenormals;
     #if defined(LIBERTY_NATIVE_PREVIEW)
     LibertyPluginHost::instance().setNativeTempo(metronomeBpm.load(std::memory_order_relaxed));

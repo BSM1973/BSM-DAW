@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -22,7 +23,21 @@ inline std::uint64_t budgetFor(double rate,int frames) noexcept {
 // Detached test driver only. Sample thread CPU outside the renderer and
 // classify only overruns already recorded by the existing wall-clock meter.
 struct DeadlineBreakdown {
+    struct Miss {
+        int frame{};
+        std::uint64_t wallNs{},limitNs{};
+        std::int64_t cpuNs=-1;
+    };
+    std::array<Miss,8> first{};
     std::uint64_t over=0,within=0,unknown=0;
+    void observe(int frame,const Snapshot& before,const Snapshot& after,
+                 std::int64_t start,std::int64_t end,std::uint64_t limit) noexcept {
+        if(after.overruns==before.overruns)return;
+        if(total()<first.size())
+            first[total()]={frame,after.elapsedNs-before.elapsedNs,limit,
+                            start>=0&&end>=start?end-start:-1};
+        classify(start,end,limit);
+    }
     std::uint64_t total()const noexcept{return over+within+unknown;}
     static std::int64_t threadNs() noexcept {
 #if defined(__APPLE__)

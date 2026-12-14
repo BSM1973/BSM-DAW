@@ -27,12 +27,13 @@ struct MonitorCallbackProbe {
         const auto startPosition=e.transportSamples.load();
         juce::AudioBuffer<float> output(2,block);
         juce::AudioIODeviceCallbackContext context{};
-        auto callback=[&](LibertyCpu::DeadlineBreakdown* timing=nullptr){
-            const auto prior=timing?e.getCpuPerformance().overruns:0;
+        auto callback=[&](LibertyCpu::DeadlineBreakdown* timing=nullptr,int frame=0){
+            auto* channels=output.getArrayOfWritePointers();
+            const auto prior=timing?e.getCpuPerformance():LibertyCpu::Snapshot{};
             const auto start=timing?LibertyCpu::DeadlineBreakdown::threadNs():-1;
-            e.audioDeviceIOCallbackWithContext(nullptr,0,output.getArrayOfWritePointers(),2,block,context);
-            if(timing&&e.getCpuPerformance().overruns!=prior)
-                timing->classify(start,LibertyCpu::DeadlineBreakdown::threadNs(),LibertyCpu::budgetFor(rate,block));
+            e.audioDeviceIOCallbackWithContext(nullptr,0,channels,2,block,context);
+            const auto end=timing?LibertyCpu::DeadlineBreakdown::threadNs():-1;
+            if(timing)timing->observe(frame,prior,e.getCpuPerformance(),start,end,LibertyCpu::budgetFor(rate,block));
         };
         // Check every sample, on both channels, including non-finite failures.
         auto silent=[&]{
@@ -48,9 +49,11 @@ struct MonitorCallbackProbe {
         } reset{e};
         e.deviceRunning.store(true);
         constexpr int interval=1024, frames=64*interval;
+        const auto preStart=m.renderedFrames(false),postStart=m.renderedFrames(true);
+        const auto switchesStart=m.renderedSwitches();
         e.resetCpuPerformanceWhileStopped();
         for(int p=0;p<frames;p+=block){
-            callback(&idleTime);
+            callback(&idleTime,p);
             if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
         }
         idle=e.getCpuPerformance();
@@ -66,7 +69,7 @@ struct MonitorCallbackProbe {
                 if(!m.active())return false;
                 if(p)++switches;
             }
-            callback(&previewTime);
+            callback(&previewTime,p);
             if(!m.active()||e.transportSamples.load()!=startPosition)return false;
             for(int i=0;i<block;++i){
                 const size_t j=size_t(p+i)%prePostFrames;
@@ -81,6 +84,8 @@ struct MonitorCallbackProbe {
             }
         }
         preview=e.getCpuPerformance();
+        if(m.renderedFrames(false)-preStart!=frames/2||m.renderedFrames(true)-postStart!=frames/2||
+           m.renderedSwitches()-switchesStart!=63)return false;
         if(idle.blocks!=std::uint64_t(frames/block)||preview.blocks!=idle.blocks||switches!=63)return false;
         m.stop(1);
         callback();
