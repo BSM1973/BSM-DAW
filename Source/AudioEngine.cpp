@@ -2965,8 +2965,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     {
         const int samples=bus.getNumSamples();
         if(samples<=0||bus.getNumChannels()<=0)return;
-        if(bus.getNumChannels()>1&&LibertyMixConsoleMeter::publishSilentStereo(
-               rmsLeft,rmsRight,correlation,bus.getReadPointer(0),bus.getReadPointer(1),samples))return;
+        if(bus.getNumChannels()>1&&LibertyMixConsoleMeter::tryPublishStereo(
+               rmsLeft,rmsRight,correlation,bus.getReadPointer(0),bus.getReadPointer(1),samples,&left,&right))return;
         LibertyMixConsoleMeter::publish(left,bus.getMagnitude(0,0,samples));
         LibertyMixConsoleMeter::publishRms(rmsLeft,bus.getRMSLevel(0,0,samples),samples);
         if(bus.getNumChannels()>1)

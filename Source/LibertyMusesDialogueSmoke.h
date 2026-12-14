@@ -170,6 +170,17 @@ inline bool runDialogueSmoke(){
         const auto startDisabled=std::chrono::steady_clock::now();
         if(!engine.renderOfflineForTesting(baseline,48000.,128,false))return fail("pre/post baseline callback");
         const auto disabledMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startDisabled).count();
+        // The imported 1 kHz stereo sine has opposite polarity, peak 0.5
+        // and RMS 0.5/sqrt(2) on both sides. Check the actual post-FX meters.
+        const auto lanePeaks=engine.consumeTrackStereoMeterPeaks(0);
+        const auto laneRms=engine.consumeTrackStereoMeterRms(0);
+        const auto lanePhase=engine.consumeTrackStereoCorrelation(0);
+        for(int ch=0;ch<2;++ch)
+            if(!(std::abs(lanePeaks[ch]-.5f)<1.e-5f && std::abs(laneRms[ch]-.35355339f)<1.e-5f))
+                return fail("post-FX stereo peak or RMS");
+        if(!lanePhase.valid||!(lanePhase.value<-.99999f))return fail("post-FX stereo correlation");
+        std::printf("MUSES STEREO METER: peak=%.6f rms=%.6f correlation=%.6f\n",
+                    lanePeaks[0],laneRms[0],lanePhase.value);
         auto& tap=engine.musesPrePostTap();
         auto pair=std::make_unique<PrePostSnapshot>();
         if(!tap.arm(0))return fail("pre/post arm");

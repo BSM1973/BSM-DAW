@@ -333,36 +333,43 @@ inline bool publishSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
     publishCorrelationMean(correlation.product,0.,samples);
     return true;
 }
-// Stereo master: reuse the same sums for RMS and correlation. For outliers
-// retain the separate paths (only correlation clamps individual samples).
+// One pass for ordinary stereo blocks. Publish nothing on outliers so the
+// caller can retain its original RMS and peak rules, including JUCE's.
+inline bool tryPublishStereo(std::atomic<std::uint64_t>& rmsLeft,
+                             std::atomic<std::uint64_t>& rmsRight,
+                             StereoCorrelationAccumulator& correlation,
+                             const float* left,const float* right,int samples,
+                             std::atomic<float>* peakLeft=nullptr,
+                             std::atomic<float>* peakRight=nullptr) noexcept
+{
+    if(!left||!right||samples<=0)return false;
+    if(publishSilentStereo(rmsLeft,rmsRight,correlation,left,right,samples))return true;
+    double le=0.,re=0.,cross=0.;
+    float pl=0.f,pr=0.f;
+    for(int i=0;i<samples;++i)
+    {
+        const double l=left[i],r=right[i];
+        if(!(std::abs(l)<=16. && std::abs(r)<=16.))return false;
+        le+=l*l;re+=r*r;cross+=l*r;
+        pl=std::max(pl,std::abs(left[i]));
+        pr=std::max(pr,std::abs(right[i]));
+    }
+    if(peakLeft)publish(*peakLeft,pl);
+    if(peakRight)publish(*peakRight,pr);
+    const double inverse=1./samples;
+    publishRms(rmsLeft,static_cast<float>(std::sqrt(le/samples)),samples);
+    publishRms(rmsRight,static_cast<float>(std::sqrt(re/samples)),samples);
+    publishCorrelationMean(correlation.leftSquare,le*inverse,samples);
+    publishCorrelationMean(correlation.rightSquare,re*inverse,samples);
+    publishCorrelationMean(correlation.product,cross*inverse,samples);
+    return true;
+}
 inline void publishMasterLevels(std::atomic<std::uint64_t>& rmsLeft,
                                 std::atomic<std::uint64_t>& rmsRight,
                                 StereoCorrelationAccumulator& correlation,
                                 const float* left,const float* right,int samples) noexcept
 {
-    if(samples<=0)return;
-    if(left&&right)
-    {
-        if(publishSilentStereo(rmsLeft,rmsRight,correlation,left,right,samples))return;
-        double le=0.,re=0.,cross=0.;
-        bool bounded=true;
-        for(int i=0;i<samples;++i)
-        {
-            const double l=left[i],r=right[i];
-            if(!(std::abs(l)<=16. && std::abs(r)<=16.)){bounded=false;break;}
-            le+=l*l;re+=r*r;cross+=l*r;
-        }
-        if(bounded)
-        {
-            const double inverse=1./samples;
-            publishRms(rmsLeft,static_cast<float>(std::sqrt(le/samples)),samples);
-            publishRms(rmsRight,static_cast<float>(std::sqrt(re/samples)),samples);
-            publishCorrelationMean(correlation.leftSquare,le*inverse,samples);
-            publishCorrelationMean(correlation.rightSquare,re*inverse,samples);
-            publishCorrelationMean(correlation.product,cross*inverse,samples);
-            return;
-        }
-    }
+    if(samples<=0||tryPublishStereo(rmsLeft,rmsRight,correlation,left,right,samples))return;
     publishRmsSamples(rmsLeft,left,samples);
     publishRmsSamples(rmsRight,right,samples);
     publishStereoCorrelationSamples(correlation,left,right,samples);
