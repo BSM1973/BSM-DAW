@@ -2037,7 +2037,7 @@ void AudioEngine::CallbackScratch::prepare(int frames)
         b.clear();
     };
     for(auto& b:buses)reserve(b);
-    reserve(drum);reserve(instrument);reserve(panic);reserve(baseline);reserve(track);
+    reserve(drum);reserve(instrument);reserve(panic);reserve(track);
     // MIDI capacity in bytes. Dense MIDI/SysEx may still grow the storage.
     for(auto* m:{&live,&piano,&notes,&panicNotes})
     {
@@ -3313,23 +3313,29 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         auto& track=*tracks[(size_t)trackIndex];
         if(track.muted.load() || (anyPlaybackSolo&&!track.solo.load()))continue;
         const int insertChannels = juce::jlimit(1, 2, numOutputChannels);
-        // Tracks are processed serially; reuse scratch storage across tracks and blocks.
-        auto& preInsertBaseline=callbackScratch.baseline;
-        preInsertBaseline.setSize(insertChannels, numSamples, false, false, true);
-        for (int ch = 0; ch < insertChannels; ++ch)
-            if (outputChannelData[ch] != nullptr) preInsertBaseline.copyFrom(ch, 0, outputChannelData[ch], numSamples);
-            else preInsertBaseline.clear(ch, 0, numSamples);
-        auto processTrackInsertChain = [&]()
+        // Render into a dedicated lane before inserts. Subtracting the previous
+        // mix from a rounded sum loses quiet samples and costs extra buffer passes.
+        auto& trackBus=callbackScratch.track;
+        trackBus.setSize(insertChannels,numSamples,false,false,true);
+        trackBus.clear();
+        float* laneOutput[2]{};
+        for(int ch=0;ch<insertChannels&&ch<numOutputChannels;++ch)
+            if(outputChannelData[ch])laneOutput[ch]=trackBus.getWritePointer(ch);
+        if(parallel)
         {
-            auto& trackBus=callbackScratch.track;
-            trackBus.setSize(insertChannels, numSamples, false, false, true);
-            for (int ch = 0; ch < insertChannels; ++ch)
-            {
-                if (outputChannelData[ch] == nullptr) { trackBus.clear(ch, 0, numSamples); continue; }
-                trackBus.copyFrom(ch, 0, outputChannelData[ch], numSamples);
-                trackBus.addFrom(ch, 0, preInsertBaseline, ch, 0, numSamples, -1.0f);
-                juce::FloatVectorOperations::copy(outputChannelData[ch], preInsertBaseline.getReadPointer(ch), numSamples);
-            }
+            const auto& rendered=offlineTrackBuffers[(size_t)trackIndex];
+            for(int ch=0;ch<insertChannels;++ch)
+                if(laneOutput[ch])juce::FloatVectorOperations::copy(laneOutput[ch],rendered.getReadPointer(ch),numSamples);
+        }
+        else
+        {
+            const float laneGain=track.gain.load(),lanePan=track.pan.load();
+            mixAudioVoice(track,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
+            if(const auto voices=std::atomic_load(&track.regionVoices))
+                for(const auto& voice:*voices)
+                    mixAudioVoice(*voice,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
+        }
+        {
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
             const float input=juce::Decibels::decibelsToGain(track.inputGainDb.load());
@@ -3395,24 +3401,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     if (outputChannelData[ch] != nullptr)
                         juce::FloatVectorOperations::add(outputChannelData[ch],
                             trackBus.getReadPointer(ch), numSamples);
-        };
-
-
-        if(parallel)
-        {
-            const auto& rendered=offlineTrackBuffers[(size_t)trackIndex];
-            for(int ch=0;ch<insertChannels;++ch)
-                if(outputChannelData[ch])juce::FloatVectorOperations::add(outputChannelData[ch],rendered.getReadPointer(ch),numSamples);
         }
-        else
-        {
-        const float laneGain=track.gain.load(),lanePan=track.pan.load();
-        mixAudioVoice(track,laneGain,lanePan,rate,position,outputChannelData,numOutputChannels,numSamples,&groupBlock);
-        if(const auto voices=std::atomic_load(&track.regionVoices))
-            for(const auto& voice:*voices)
-                mixAudioVoice(*voice,laneGain,lanePan,rate,position,outputChannelData,numOutputChannels,numSamples,&groupBlock);
-        }
-        processTrackInsertChain();
     }
 
     const bool midiLaneMuted = midiTrackMuted.load(std::memory_order_relaxed);

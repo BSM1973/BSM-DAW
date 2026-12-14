@@ -415,6 +415,38 @@ inline bool runDialogueSmoke(){
         std::printf("MUSES RT SUMMARY: headless=1 cases=20 captures=100 switches=1260 playback_misses=%llu capture_misses=%llu idle_misses=%llu preview_misses=%llu timing=%s hardware=UNTESTED\n",
             (unsigned long long)playbackMiss,(unsigned long long)captureMiss,(unsigned long long)idleMiss,(unsigned long long)previewMiss,
             (playbackMiss||captureMiss||idleMiss||previewMiss)?"OPEN":"NO_MISSES_OBSERVED");
+        // A quiet lane must reach PRE and POST unchanged by preceding tracks.
+        // Compare both taps and the actual stereo sum at small device blocks.
+        engine.setCpuProfiling(false,false);
+        if(!engine.loadAudioFileIntoTrack(1,wavFile,error))return fail("quiet lane WAV");
+        engine.setTrackGain(1,1.e-4f);engine.setTrackPan(1,0.f);
+        engine.setChannelInputGainDb(1,6.f);
+        auto isolated=std::make_unique<PrePostSnapshot>();
+        juce::AudioBuffer<float> quiet(2,int(prePostFrames));
+        baseline.setSize(2,int(prePostFrames));captured.setSize(2,int(prePostFrames));
+        for(int hz:{44100,48000,96000,192000}){
+            engine.setTrackMuted(0,false);engine.setTrackMuted(1,true);
+            if(!engine.renderOfflineForTesting(baseline,hz,32,false))return fail("foreground render");
+            engine.setTrackMuted(0,true);engine.setTrackMuted(1,false);
+            if(!tap.arm(1)||!engine.renderOfflineForTesting(quiet,hz,32,false)||!tap.take(*isolated))
+                return fail("isolated quiet capture");
+            engine.setTrackMuted(0,false);
+            if(!tap.arm(1)||!engine.renderOfflineForTesting(captured,hz,32,false)||!tap.take(*pair))
+                return fail("mixed quiet capture");
+            if(pair->lane!=1||isolated->lane!=1||pair->frames!=prePostFrames||isolated->frames!=prePostFrames||
+               pair->rate!=hz||isolated->rate!=hz||pair->firstFrame!=0||isolated->firstFrame!=0||
+               pair->pre!=isolated->pre||pair->post!=isolated->post||pair->pre==pair->post)
+                return fail("quiet lane PRE/POST isolation");
+            for(int ch=0;ch<2;++ch){
+                if(baseline.getMagnitude(ch,0,int(prePostFrames))<.2f||
+                   quiet.getMagnitude(ch,0,int(prePostFrames))<1.e-5f)return fail("quiet lane fixture");
+                for(int i=0;i<int(prePostFrames);++i){
+                    const float sum=baseline.getSample(ch,i)+quiet.getSample(ch,i);
+                    if(!std::isfinite(sum)||captured.getSample(ch,i)!=sum)return fail("independent stereo sum");
+                }
+            }
+            std::printf("MUSES LANE ISOLATION: rate=%d block=32 gain_db=-80 pre=exact post=exact sum=exact\n",hz);
+        }
         std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
     }
     DialogueHistory memory;

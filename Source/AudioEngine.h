@@ -827,7 +827,7 @@ private:
     struct CallbackScratch
     {
         std::array<juce::AudioBuffer<float>,maxMixerBuses> buses;
-        juce::AudioBuffer<float> drum, instrument, panic, baseline, track;
+        juce::AudioBuffer<float> drum, instrument, panic, track;
         juce::MidiBuffer live, piano, notes, panicNotes;
         void prepare(int frames);
     } callbackScratch;
