@@ -189,11 +189,23 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p ebu-report
-          if ! curl --fail --location --retry 2 --max-time 150 --user-agent 'Mozilla/5.0' --referer 'https://tech.ebu.ch/publications/ebu_loudness_test_set' 'https://tech.ebu.ch/files/live/sites/tech/files/shared/testmaterial/ebu-loudness-test-setv05.zip' -o /tmp/ebu-test.zip; then
-            echo 'NOT RUN: official EBU archive unavailable' | tee ebu-report/results.txt
+          # Gentoo media-libs/libebur128/Manifest, EBU Loudness Test Set v05.
+          sha512=60d022fdac47ad0be2688411be9daecbff85da994d6fa4921bba6cffab841b081d8b15d9ce284ad2253efb686463450a84a0d19cb0bad7a934546cc52dd73771
+          archive=ebu-loudness-test-setv05.zip
+          verified=false
+          for base in https://tech.ebu.ch/files/live/sites/tech/files/shared/testmaterial https://distfiles.gentoo.org/distfiles/de https://mirrors.kernel.org/gentoo/distfiles/de; do
+            if curl --proto '=https' --proto-redir '=https' --fail --location --retry 1 --max-time 100 "$base/$archive" -o /tmp/ebu-test.zip &&
+               echo "$sha512  /tmp/ebu-test.zip" | sha512sum -c -; then
+              echo "Verified $base/$archive" | tee ebu-report/results.txt
+              verified=true
+              break
+            fi
+          done
+          if [ "$verified" != true ]; then
+            echo 'NOT RUN: no verified EBU archive available' | tee ebu-report/results.txt
             exit 1
           fi
-          python3 Tests/LibertyMasteringEbu.py /tmp/ebu-test.zip /tmp/liberty-ebu-meter | tee ebu-report/results.txt
+          python3 Tests/LibertyMasteringEbu.py /tmp/ebu-test.zip /tmp/liberty-ebu-meter | tee -a ebu-report/results.txt
       - name: Upload EBU measurement report only (no reference audio)
         if: always()
         uses: actions/upload-artifact@v4
