@@ -4,6 +4,7 @@
 #include "LibertyMusesMonitor.h"
 #include "MixerBusRouting.h"
 #include "LibertyCpuMeter.h"
+#include "LibertyRegionVoices.h"
 #include "LibertyOfflinePool.h"
 #include "LibertyRealtimePlan.h"
 #include "LibertyDelayCompensation.h"
@@ -618,7 +619,8 @@ private:
         std::atomic<bool> crossfadeEnergy { false };
         std::atomic<double> autoCrossfadeOverlapStart { -1.0 }, autoCrossfadeOverlapEnd { -1.0 };
         std::atomic<double> clipTrimStart { 0.0 }, clipTrimEnd { 1.0 };
-        std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>> regionVoices;
+        using Regions=LibertyRegionVoices<AudioTrackState>;
+        std::shared_ptr<const Regions> regionVoices;
         std::atomic<float> inputGainDb { 0.0f }, highPassHz { 0.0f };
         std::atomic<bool> compressorEnabled { false }, gateEnabled { false }, eqEnabled { false };
         std::atomic<float> compressorThresholdDb { -18.0f }, compressorRatio { 4.0f }, gateThresholdDb { -55.0f };
@@ -641,6 +643,13 @@ private:
         float groupAuditionLevel=1.f;
         std::int64_t groupAuditionNextSample=-1;
         ClipAutomationPtr gainAutomation,panAutomation;
+        std::atomic<unsigned> automationMask{0};
+        void publishAutomation(ClipAutomationPtr gainCurve,ClipAutomationPtr panCurve) noexcept {
+            const unsigned mask=(gainCurve?1u:0u)|(panCurve?2u:0u);
+            std::atomic_store(&gainAutomation,std::move(gainCurve));
+            std::atomic_store(&panAutomation,std::move(panCurve));
+            automationMask.store(mask,std::memory_order_release);
+        }
         std::atomic<double> clipPitch { 0.0 };
         std::atomic<bool> clipReverse { false };
         std::atomic<float> pan { 0.0f };
@@ -684,6 +693,7 @@ private:
 
     static std::unique_ptr<AudioTrackState> prepareUniqueAudioVoice(const AudioClipMetadata&);
     static std::shared_ptr<AudioTrackState> prepareAudioVoice(const AudioClipMetadata&);
+    static std::shared_ptr<const AudioTrackState::Regions> prepareExtraVoices(const std::vector<AudioClipMetadata>&);
     std::shared_ptr<const GroupAuditionMask> groupAudition;
     std::atomic<std::uint64_t> groupAuditionGeneration{0};
     std::shared_ptr<const GroupMacroPreview> groupMacroPreview;

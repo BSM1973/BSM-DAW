@@ -9611,14 +9611,35 @@ bool runArrangementTests(){
                     for(int i=0;i<61;++i){auto clip=constant;clip.id="soak-"+juce::String(i);clip.startSeconds=i*60.;clip.lengthSeconds=60.;clip.sourceBuffer=sharedSource;soakClips.push_back(clip);if(i%2==0)mask->audioIds.insert(clip.id);}
                     require(soakEngine.replaceArrangementAudioClips(0,soakClips),"soak arrangement fixture");
                     juce::AudioBuffer<float> scratch(2,256);
-                    std::shared_ptr<const AudioEngine::GroupAuditionMask> selection=mask;
-                    auto switchMask=[](AudioEngine& engine,int offset,void* ctx){
-                        if(offset%(48000*16)==0){
-                            const auto& selected=*static_cast<std::shared_ptr<const AudioEngine::GroupAuditionMask>*>(ctx);
-                            engine.setGroupAudition((offset/(48000*16))%2?selected:std::shared_ptr<const AudioEngine::GroupAuditionMask>{});
+                    struct SoakCheck {
+                        std::shared_ptr<const AudioEngine::GroupAuditionMask> selection;
+                        const juce::AudioBuffer<float>& output;
+                        int blocks=0,muted=0,errors=0;
+                        void inspect(int start){
+                            // Both the 16 s mask and the 60 s clip boundary
+                            // align to blocks. The 240-frame ramp has settled
+                            // by the last sample. Inspect outside the callback.
+                            const bool silent=(start/(48000*16))%2 && (start/(48000*60))%2;
+                            ++blocks;
+                            if(silent)++muted;
+                            for(int ch=0;ch<2;++ch){
+                                const auto value=output.getSample(ch,255);
+                                if(!std::isfinite(value)||std::abs(value-(silent?0.f:.02f))>1.e-5f)++errors;
+                            }
                         }
+                    } check{mask,scratch};
+                    auto switchMask=[](AudioEngine& engine,int offset,void* ctx){
+                        auto& state=*static_cast<SoakCheck*>(ctx);
+                        if(offset)state.inspect(offset-256);
+                        if(offset%(48000*16)==0)
+                            engine.setGroupAudition((offset/(48000*16))%2?state.selection:std::shared_ptr<const AudioEngine::GroupAuditionMask>{});
                     };
-                    require(soakEngine.renderOfflineForTesting(scratch,48000,256,true,switchMask,&selection,3600),"60 minute paced callback soak");
+                    require(soakEngine.renderOfflineForTesting(scratch,48000,256,true,switchMask,&check,3600),"60 minute paced callback soak");
+                    check.inspect(3600*48000-256);
+                    std::fprintf(stderr,"group_soak_audio,blocks=%d,audible=%d,muted=%d,stereo_errors=%d\n",
+                                 check.blocks,check.blocks-check.muted,check.muted,check.errors);
+                    require(check.blocks==675000&&check.muted>0&&check.muted<check.blocks&&check.errors==0,
+                            "paced group stereo levels and audition mask");
                 }
             }
             require(!changeGroupParent(container,child),"performance container cycle rejection");

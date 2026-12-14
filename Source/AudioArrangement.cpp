@@ -47,7 +47,7 @@ std::unique_ptr<AudioEngine::AudioTrackState> AudioEngine::prepareUniqueAudioVoi
     v->buffer=std::const_pointer_cast<juce::AudioBuffer<float>>(c.sourceBuffer);
     v->bufferSampleRate.store(c.sourceSampleRate);v->startSeconds.store(c.startSeconds);v->lengthSeconds.store(c.lengthSeconds);
     v->clipId=c.id;v->fileName=c.sourceName;v->clipGain.store(c.clipGain);v->clipPan.store(c.clipPan);v->clipPitch.store(c.pitchSemitones);
-    v->gainAutomation=c.gainAutomation;v->panAutomation=c.panAutomation;
+    v->publishAutomation(c.gainAutomation,c.panAutomation);
     v->clipReverse.store(c.reverse);v->clipMuted.store(c.muted);v->clipOffset.store(c.offsetSeconds);
     v->clipTrimStart.store(c.trimStartFraction);v->clipTrimEnd.store(c.trimEndFraction);
     v->clipFadeIn.store(c.fadeInSeconds);v->clipFadeOut.store(c.fadeOutSeconds);
@@ -139,15 +139,9 @@ bool AudioEngine::duplicateTracksNative(int before,int expectedInstrumentCount,
             if(primary&&regions.empty())return false;
             auto track=primary?prepareUniqueAudioVoice(regions.front()):std::make_unique<AudioTrackState>();
             if(primary)regions.erase(regions.begin());
-            auto voices=std::make_shared<std::vector<std::shared_ptr<AudioTrackState>>>();
-            voices->reserve(regions.size());
-            for(const auto& clip:regions)voices->push_back(prepareAudioVoice(clip));
             track->clipMetadata=regions;
-            track->regionVoices=voices;
-            double endSeconds=0.0;
-            for(const auto& clip:regions)
-                endSeconds=juce::jmax(endSeconds,clip.startSeconds+clip.lengthSeconds);
-            track->playbackEndSeconds.store(endSeconds,std::memory_order_release);
+            track->regionVoices=prepareExtraVoices(regions);
+            track->playbackEndSeconds.store(track->regionVoices->endSeconds(),std::memory_order_release);
             const auto& original=*tracks[(size_t)lane];
             track->gain.store(original.gain.load());track->pan.store(original.pan.load());
             track->muted.store(original.muted.load());track->solo.store(original.solo.load());
@@ -372,7 +366,7 @@ bool AudioEngine::replaceArrangementAudioClips(int index,const std::vector<Audio
         t.startSeconds.store(primary->startSeconds.load());t.lengthSeconds.store(primary->lengthSeconds.load());
         t.fileName.swapWith(primary->fileName);t.clipId.swapWith(primary->clipId);
         t.clipGain.store(primary->clipGain.load());t.clipPan.store(primary->clipPan.load());t.clipPitch.store(primary->clipPitch.load());
-        std::atomic_store(&t.gainAutomation,primary->gainAutomation);std::atomic_store(&t.panAutomation,primary->panAutomation);
+        t.publishAutomation(primary->gainAutomation,primary->panAutomation);
         t.clipReverse.store(primary->clipReverse.load());t.clipMuted.store(primary->clipMuted.load());
         t.clipOffset.store(primary->clipOffset.load());t.clipEnvelopeLength.store(primary->clipEnvelopeLength.load());
         t.clipTrimStart.store(primary->clipTrimStart.load());t.clipTrimEnd.store(primary->clipTrimEnd.load());

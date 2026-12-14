@@ -1472,7 +1472,7 @@ bool AudioEngine::loadAudioFileIntoTrack(int trackIndex, const juce::File& file,
     std::atomic_store(&track.buffer, std::move(newBuffer));
     track.contentRevision.fetch_add(1, std::memory_order_relaxed);
     track.clipId = juce::Uuid().toString();
-    track.clipGain.store(1);track.clipPan.store(0);std::atomic_store(&track.gainAutomation,ClipAutomationPtr{});std::atomic_store(&track.panAutomation,ClipAutomationPtr{});track.clipPitch.store(0);track.clipReverse.store(false);track.clipMuted.store(false);
+    track.clipGain.store(1);track.clipPan.store(0);track.publishAutomation({},{});track.clipPitch.store(0);track.clipReverse.store(false);track.clipMuted.store(false);
     track.clipOffset.store(0);track.clipEnvelopeLength.store(0);track.clipFadeIn.store(0);track.clipFadeOut.store(0);
     track.autoCrossfadeInStart.store(-1);track.autoCrossfadeInEnd.store(-1);
     track.autoCrossfadeOutStart.store(-1);track.autoCrossfadeOutEnd.store(-1);
@@ -1483,7 +1483,7 @@ bool AudioEngine::loadAudioFileIntoTrack(int trackIndex, const juce::File& file,
     track.autoCrossfadeInPeer.store(-1);track.autoCrossfadeOutPeer.store(-1);
     track.autoCrossfadeOverlapStart.store(-1);track.autoCrossfadeOverlapEnd.store(-1);
     track.clipTrimStart.store(0);track.clipTrimEnd.store(1);track.warpFormant.store(0);
-    track.clipMetadata.clear();std::atomic_store(&track.regionVoices,std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>>{});
+    track.clipMetadata.clear();std::atomic_store(&track.regionVoices,std::shared_ptr<const AudioTrackState::Regions>{});
     track.playbackEndSeconds.store(0.0,std::memory_order_release);
     track.fileName = std::move(newFileName); track.lengthSeconds.store(newLengthSeconds); track.bufferSampleRate.store(outputRate); track.startSeconds.store(0.0);
     track.warpSourceSeconds[0].store(0.0, std::memory_order_relaxed);
@@ -1512,7 +1512,7 @@ void AudioEngine::clearAudioTrack(int trackIndex)
     if (wasInitialised) deviceManager.removeAudioCallback(this);
     auto& track = *tracks[(size_t)trackIndex];
     track.loaded.store(false, std::memory_order_release);
-    std::atomic_store(&track.buffer, std::shared_ptr<juce::AudioBuffer<float>>{}); track.contentRevision.fetch_add(1, std::memory_order_relaxed); track.lengthSeconds.store(0.0); track.bufferSampleRate.store(0.0); track.startSeconds.store(0.0); track.fileName.clear(); track.clipId.clear(); track.clipMetadata.clear();std::atomic_store(&track.regionVoices,std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>>{});
+    std::atomic_store(&track.buffer, std::shared_ptr<juce::AudioBuffer<float>>{}); track.contentRevision.fetch_add(1, std::memory_order_relaxed); track.lengthSeconds.store(0.0); track.bufferSampleRate.store(0.0); track.startSeconds.store(0.0); track.fileName.clear(); track.clipId.clear(); track.clipMetadata.clear();std::atomic_store(&track.regionVoices,std::shared_ptr<const AudioTrackState::Regions>{});
     // Clear the published arrangement end as well as editable clip metadata.
     track.playbackEndSeconds.store(0.0,std::memory_order_release);
     track.warpEnabled.store(false, std::memory_order_relaxed);
@@ -1904,6 +1904,15 @@ AudioEngine::AudioClipMetadata AudioEngine::readAudioClipProperties(const juce::
     return clip;
 }
 
+std::shared_ptr<const AudioEngine::AudioTrackState::Regions>
+AudioEngine::prepareExtraVoices(const std::vector<AudioClipMetadata>& clips)
+{
+    auto voices=std::make_shared<AudioTrackState::Regions>(clips.size());
+    for(const auto& clip:clips)
+        voices->add(clip.startSeconds,clip.lengthSeconds,prepareAudioVoice(clip));
+    return voices;
+}
+
 bool AudioEngine::replaceAudioClips(int trackIndex, const std::vector<AudioClipMetadata>& clips)
 {
     if(!isValidTrackIndex(trackIndex))return false;
@@ -1912,12 +1921,8 @@ bool AudioEngine::replaceAudioClips(int trackIndex, const std::vector<AudioClipM
         for(const auto& c:clips)
             if(!validAudioClip(c) || !ids.insert(c.id).second)return false;
         auto prepared=clips;
-        auto voices=std::make_shared<std::vector<std::shared_ptr<AudioTrackState>>>();
-        for(const auto& clip:clips)voices->push_back(prepareAudioVoice(clip));
-        std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>> voiceSnapshot=voices;
-        double endSeconds=0.0;
-        for(const auto& clip:prepared)
-            endSeconds=juce::jmax(endSeconds,clip.startSeconds+clip.lengthSeconds);
+        auto voiceSnapshot=prepareExtraVoices(prepared);
+        const double endSeconds=voiceSnapshot->endSeconds();
         const juce::ScopedLock lock(stateLock);
         tracks[(size_t)trackIndex]->clipMetadata.swap(prepared);
         std::atomic_store(&tracks[(size_t)trackIndex]->regionVoices,std::move(voiceSnapshot));
@@ -1984,7 +1989,7 @@ void AudioEngine::clearAudioClipMetadata(int trackIndex)
     if (!isValidTrackIndex(trackIndex))
         return;
     const juce::ScopedLock lock(stateLock);
-    tracks[(size_t)trackIndex]->clipMetadata.clear();std::atomic_store(&tracks[(size_t)trackIndex]->regionVoices,std::shared_ptr<const std::vector<std::shared_ptr<AudioTrackState>>>{});
+    tracks[(size_t)trackIndex]->clipMetadata.clear();std::atomic_store(&tracks[(size_t)trackIndex]->regionVoices,std::shared_ptr<const AudioTrackState::Regions>{});
     tracks[(size_t)trackIndex]->playbackEndSeconds.store(0.0,std::memory_order_release);
 }
 
@@ -2243,8 +2248,9 @@ void AudioEngine::renderOfflineTrack(void* ctx,int index) noexcept
     auto* data=buffer.getArrayOfWritePointers();
     engine.mixAudioVoice(track,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
     if(const auto voices=track.extraVoices())
-        for(const auto& voice:*voices)
-            engine.mixAudioVoice(*voice,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
+        voices->visit(batch.rate,batch.position,batch.frames,[&](AudioTrackState& voice){
+            engine.mixAudioVoice(voice,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
+        });
 }
 
 bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
@@ -2538,8 +2544,9 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             track.macroSmoothing=true;track.macroNextSample=mixEnd;
         }
         const float smoothing=smooth?(float)(1.-std::exp(-1./juce::jmax(1.,rate*.005))):0.f;
-        const auto gainCurve=std::atomic_load(&track.gainAutomation);
-        const auto panCurve=std::atomic_load(&track.panAutomation);
+        const auto automation=track.automationMask.load(std::memory_order_acquire);
+        const auto gainCurve=(automation&1u)?std::atomic_load(&track.gainAutomation):ClipAutomationPtr{};
+        const auto panCurve=(automation&2u)?std::atomic_load(&track.panAutomation):ClipAutomationPtr{};
         const double clipSamples=(double)juce::jmax<std::int64_t>(1,clipEnd-startSample);
         auto automatedGains=[&](int sample){
             float audition=1.f;
@@ -3340,8 +3347,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             const float laneGain=track.gain.load(),lanePan=track.pan.load();
             mixAudioVoice(track,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
             if(const auto voices=track.extraVoices())
-                for(const auto& voice:*voices)
-                    mixAudioVoice(*voice,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
+                voices->visit(rate,position,numSamples,[&](AudioTrackState& voice){
+                    mixAudioVoice(voice,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
+                });
         }
         {
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
@@ -3443,18 +3451,16 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 auto& panicBuffer=callbackScratch.panic;
                 pluginHost.renderInstrumentForTrack(instrumentTrack, panicBuffer, numSamples, panicMidi, 0.0f, 0.0f);
             }
-            if (trackMuted || (anyPlaybackSolo && !trackSolo)) continue;
+            if (!hasInstrument || trackMuted || (anyPlaybackSolo && !trackSolo)) continue;
             // Arrangement notes already contain absolute timeline positions.
             // The independent Step Sequencer preview uses its own note snapshot
             // and duration, never a fabricated one-second arrangement length.
             const auto arrangementNotes = std::atomic_load(&state.arrangementSnapshot);
-            const auto fallbackNotes = std::atomic_load(&state.noteSnapshot);
-            // An empty arrangement snapshot must not shadow populated track notes.
-            const auto noteSnapshot = audition ? arrangementNotes : ((arrangementNotes != nullptr && !arrangementNotes->notes.empty())
-                ? arrangementNotes : fallbackNotes);
+            // Skip the second snapshot when audition or arrangement already selected the source.
+            const auto noteSnapshot = (audition || (arrangementNotes && !arrangementNotes->notes.empty()))
+                ? arrangementNotes : std::atomic_load(&state.noteSnapshot);
             const bool usingArrangementNotes = noteSnapshot == arrangementNotes;
             const auto clipStart = usingArrangementNotes ? 0.0 : state.clipStartSeconds.load(std::memory_order_relaxed);
-            if (!hasInstrument) continue;
             // Native drum voices are one-shots: keep rendering their tails and
             // queued pad auditions even in blocks with no scheduled MIDI notes.
             // Process even without arrangement notes: plugin GUI keyboards and release tails need audio callbacks.

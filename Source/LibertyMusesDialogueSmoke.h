@@ -552,6 +552,21 @@ inline bool runDialogueSmoke(){
                     if(!std::isfinite(delta)||std::abs(delta)>1.e-6f)return fail("fixed level PCM parity");
                 }
             }
+            auto panned=fixedClip;
+            auto panCurve=std::make_shared<AudioEngine::ClipAutomationCurve>();
+            panCurve->relative=false;
+            panCurve->points={{0.,-1.f},{1.,-1.f}};
+            panned.panAutomation=panCurve;
+            if(!engine.replaceArrangementAudioClips(0,{panned})||
+               !engine.renderOfflineForTesting(captured,hz,32,false)||
+               captured.getMagnitude(1,0,int(prePostFrames))!=0.f||
+               !(captured.getMagnitude(0,0,int(prePostFrames))>.01f))
+                return fail("pan-only automation after gain automation");
+            if(!engine.replaceArrangementAudioClips(0,{fixedClip})||
+               !engine.renderOfflineForTesting(captured,hz,32,false))
+                return fail("automation removal render");
+            for(int ch=0;ch<2;++ch)for(int i=0;i<int(prePostFrames);++i)
+                if(captured.getSample(ch,i)!=baseline.getSample(ch,i))return fail("stale clip automation");
             std::printf("MUSES FIXED LEVEL: rate=%d block=32 unity_and_half_gain=passed\n",hz);
         }
         // Removing the extra region must not leave audible cached voices.
@@ -569,6 +584,31 @@ inline bool runDialogueSmoke(){
                 return fail("secondary removal or primary truncation");
         }
         std::printf("MUSES REGIONS: primary, delayed region and removal passed at 48 and 192 kHz\n");
+        // Compare indexed playback against a full scan. Swapping two
+        // isolated regions disables the index without changing the mix.
+        baseline.setSize(2,8192);captured.setSize(2,8192);
+        for(int hz:{44100,48000,96000,192000}){
+            std::vector<AudioEngine::AudioClipMetadata> regions;
+            for(int i=0;i<61;++i){
+                auto region=clips.front();
+                region.id="region-check-"+juce::String(i);
+                region.startSeconds=((i==13?12:i)*128.+.51)/hz;
+                region.lengthSeconds=((i%5==1?168.:93.)+.51)/hz;
+                region.clipGain=.3f+float(i%7)*.075f;
+                region.clipPan=i%2?.25f:-.25f;
+                regions.push_back(region);
+            }
+            if(!engine.replaceArrangementAudioClips(0,regions)||
+               !engine.renderOfflineForTesting(baseline,hz,32,false)||
+               !(baseline.getMagnitude(60*128+1,90)>.01f))return fail("indexed final region");
+            std::swap(regions[4],regions[44]);
+            if(!engine.replaceArrangementAudioClips(0,regions)||
+               !engine.renderOfflineForTesting(captured,hz,32,false))return fail("unsorted regions");
+            for(int ch=0;ch<2;++ch)for(int i=0;i<8192;++i)
+                if(captured.getSample(ch,i)!=baseline.getSample(ch,i))
+                    return fail("indexed overlap, order or rounding");
+            std::printf("MUSES REGION INDEX: rate=%d block=32 clips=61 stereo=exact\n",hz);
+        }
         std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
     }
     DialogueHistory memory;

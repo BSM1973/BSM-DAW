@@ -1,8 +1,49 @@
 #include "LibertyCpuMeter.h"
 #include "LibertyDeviceInterval.h"
 #include "LibertyMusesMonitor.h"
+#include "LibertyRegionVoices.h"
 #include <cassert>
+#include <cstdio>
+
+static void checkRegionWindows(){
+    // Same 60 secondary clips as GROUP. The primary is rendered separately.
+    LibertyRegionVoices<int> index(60);
+    for(int i=1;i<=60;++i)index.add(60.*i,60.,std::make_shared<int>(i));
+    int calls=0;
+    for(int p=0;p<48000*3600;p+=256){
+        int selected=0;
+        index.visit(48000.,p,256,[&](int i){assert(!selected);selected=i;++calls;});
+        assert(selected==p/(60*48000));
+    }
+    assert(calls==663750);
+    std::printf("GROUP index: 675000 blocks, %d secondary visits vs 40500000 full scan\n",calls);
+
+    // Non-monotonic seeks and rate changes, nested intervals, equal starts
+    // and sub-sample edges. Compare with the renderer's two separate rounds.
+    struct Region {double start,duration;};
+    const Region clips[]={{0.,.1},{.003,.002},{.003,.0001},{.01,.003},
+                          {130.51/48000.,9.51/48000.},{0.,.002}};
+    for(int sorted:{0,1}){
+        std::vector<Region> list(std::begin(clips),std::end(clips));
+        if(sorted)std::stable_sort(list.begin(),list.end(),[](auto a,auto b){return a.start<b.start;});
+        LibertyRegionVoices<int> regions(list.size());
+        for(int i=0;i<int(list.size());++i)regions.add(list[i].start,list[i].duration,std::make_shared<int>(i));
+        for(int rate:{192000,48000,44100,96000})for(int n:{1,32,127,512})
+            for(int p=rate/8;p>=0;p-=7){
+                auto active=[&](int i){
+                    const auto first=std::llround(list[i].start*rate);
+                    return p+n>first && p<first+std::llround(list[i].duration*rate);
+                };
+                int order=0,expected=0;
+                regions.visit(rate,p,n,[&](int i){if(active(i))order=10*order+i+1;});
+                for(int i=0;i<int(list.size());++i)if(active(i))expected=10*expected+i+1;
+                assert(order==expected);
+            }
+    }
+}
+
 int main(){
+    checkRegionWindows();
     using namespace LibertyCpu;
     assert(budgetFor(48000,480)==10000000);
     assert(budgetFor(0,128)==0&&budgetFor(48000,0)==0);
