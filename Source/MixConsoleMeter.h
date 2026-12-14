@@ -311,6 +311,39 @@ inline void publishStereoCorrelationSamples(StereoCorrelationAccumulator& accumu
     publishCorrelationMean(accumulator.rightSquare,rightEnergy*inverse,samples);
     publishCorrelationMean(accumulator.product,cross*inverse,samples);
 }
+// Stereo master: reuse the same sums for RMS and correlation. For outliers
+// retain the separate paths (only correlation clamps individual samples).
+inline void publishMasterLevels(std::atomic<std::uint64_t>& rmsLeft,
+                                std::atomic<std::uint64_t>& rmsRight,
+                                StereoCorrelationAccumulator& correlation,
+                                const float* left,const float* right,int samples) noexcept
+{
+    if(samples<=0)return;
+    if(left&&right)
+    {
+        double le=0.,re=0.,cross=0.;
+        bool bounded=true;
+        for(int i=0;i<samples;++i)
+        {
+            const double l=left[i],r=right[i];
+            if(!(std::abs(l)<=16. && std::abs(r)<=16.)){bounded=false;break;}
+            le+=l*l;re+=r*r;cross+=l*r;
+        }
+        if(bounded)
+        {
+            const double inverse=1./samples;
+            publishRms(rmsLeft,static_cast<float>(std::sqrt(le/samples)),samples);
+            publishRms(rmsRight,static_cast<float>(std::sqrt(re/samples)),samples);
+            publishCorrelationMean(correlation.leftSquare,le*inverse,samples);
+            publishCorrelationMean(correlation.rightSquare,re*inverse,samples);
+            publishCorrelationMean(correlation.product,cross*inverse,samples);
+            return;
+        }
+    }
+    publishRmsSamples(rmsLeft,left,samples);
+    publishRmsSamples(rmsRight,right,samples);
+    publishStereoCorrelationSamples(correlation,left,right,samples);
+}
 inline StereoCorrelationReading consumeStereoCorrelation(
     StereoCorrelationAccumulator& accumulator) noexcept
 {

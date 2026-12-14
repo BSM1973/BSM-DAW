@@ -3025,13 +3025,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                                                    std::abs(range.getEnd()));
                 LibertyMixConsoleMeter::publish(
                     channel==0?masterMeterPeak:masterMeterPeakRight,samplePeak);
-                LibertyMixConsoleMeter::publishRmsSamples(
-                    channel==0?masterMeterRmsLeft:masterMeterRmsRight,
-                    outputChannelData[channel],numSamples);
             }
-        if(numOutputChannels>1&&outputChannelData[0]!=nullptr&&outputChannelData[1]!=nullptr)
-            LibertyMixConsoleMeter::publishStereoCorrelationSamples(
-                masterMeterCorrelation,outputChannelData[0],outputChannelData[1],numSamples);
+        LibertyMixConsoleMeter::publishMasterLevels(masterMeterRmsLeft,masterMeterRmsRight,masterMeterCorrelation,
+            numOutputChannels>0?outputChannelData[0]:nullptr,
+            numOutputChannels>1?outputChannelData[1]:nullptr,numSamples);
     };
     // Shared processing manager: idle audition and arrangement use precisely
     // the same effect processor instance and channel states.
@@ -3608,15 +3605,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     {
         LibertyMixConsoleMeter::publish(masterMeterPeak,leftPeak);
         LibertyMixConsoleMeter::publish(masterMeterPeakRight,rightPeak);
-        if(numSamples>0)
-            for(int channel=0;channel<juce::jmin(2,numOutputChannels);++channel)
-                if(outputChannelData[channel]!=nullptr)
-                    LibertyMixConsoleMeter::publishRmsSamples(
-                        channel==0?masterMeterRmsLeft:masterMeterRmsRight,
-                        outputChannelData[channel],numSamples);
-        if(numSamples>0&&numOutputChannels>1&&outputChannelData[0]!=nullptr&&outputChannelData[1]!=nullptr)
-            LibertyMixConsoleMeter::publishStereoCorrelationSamples(
-                masterMeterCorrelation,outputChannelData[0],outputChannelData[1],numSamples);
+        LibertyMixConsoleMeter::publishMasterLevels(masterMeterRmsLeft,masterMeterRmsRight,masterMeterCorrelation,
+            numOutputChannels>0?outputChannelData[0]:nullptr,
+            numOutputChannels>1?outputChannelData[1]:nullptr,numSamples);
     }
     if (unsafeOutput || peak > 8.0f)
     {

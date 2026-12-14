@@ -9,6 +9,28 @@ using namespace LibertyMixConsoleMeter;
 
 int main()
 {
+    {
+        std::atomic<std::uint64_t> oldL{0},oldR{0},newL{0},newR{0};
+        StereoCorrelationAccumulator ref{},combined{};
+        auto compare=[&](const float* l,const float* r,int n){
+            publishRmsSamples(oldL,l,n);publishRmsSamples(oldR,r,n);
+            publishStereoCorrelationSamples(ref,l,r,n);
+            publishMasterLevels(newL,newR,combined,l,r,n);
+            assert(oldL.load()==newL.load()&&oldR.load()==newR.load());
+            assert(ref.leftSquare.load()==combined.leftSquare.load());
+            assert(ref.rightSquare.load()==combined.rightSquare.load());
+            assert(ref.product.load()==combined.product.load());
+        };
+        std::array<float,513> l{},r{};
+        compare(l.data(),r.data(),513);
+        for(int i=0;i<513;++i){l[i]=std::sin(.07f*i);r[i]=std::cos(.11f*i);}
+        for(int n:{0,1,32,64,127,128,256,512,513})compare(l.data(),r.data(),n);
+        compare(nullptr,r.data(),32);compare(l.data(),nullptr,32);
+        l[0]=-16.f;r[4]=16.f;compare(l.data(),r.data(),64);
+        l[1]=27.f;compare(l.data(),r.data(),64);
+        l[1]=std::numeric_limits<float>::quiet_NaN();compare(l.data(),r.data(),64);
+        r[8]=std::numeric_limits<float>::infinity();compare(l.data(),r.data(),64);
+    }
     std::atomic<float> audioPeak{0.f};
     publish(audioPeak,0.2f);
     publish(audioPeak,0.7f);
