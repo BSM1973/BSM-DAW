@@ -1,5 +1,6 @@
 #include <set>
 #include "AudioEngine.h"
+#include <type_traits>
 #include "PolyphonicStepGridTransport.h"
 #include "AudioCrossfadeCurve.h"
 #include "LibertyRepitchFilter.h"
@@ -2521,7 +2522,8 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
         };
         const float staticGain=track.clipGain.load();
         const auto gain = laneGain * staticGain; const auto pan = lanePan;
-        const double clipPitchRatio = std::pow(2.0, track.clipPitch.load() / 12.0);
+        const double pitch = track.clipPitch.load();
+        const double clipPitchRatio = pitch == 0.0 ? 1.0 : std::pow(2.0, pitch / 12.0);
         const bool clipReversed = track.clipReverse.load();
         // Independent cascaded balance: a centred clip is exactly unity.
         // Preserve existing track pan law and stereo channel separation.
@@ -2541,7 +2543,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             }
             track.macroSmoothing=true;track.macroNextSample=mixEnd;
         }
-        const float smoothing=(float)(1.-std::exp(-1./juce::jmax(1.,rate*.005)));
+        const float smoothing=smooth?(float)(1.-std::exp(-1./juce::jmax(1.,rate*.005))):0.f;
         const auto gainCurve=std::atomic_load(&track.gainAutomation);
         const auto panCurve=std::atomic_load(&track.panAutomation);
         const double clipSamples=(double)juce::jmax<std::int64_t>(1,clipEnd-startSample);
@@ -2594,25 +2596,36 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             const float* rightSource=audioBuffer->getReadPointer(sourceChannels==1?0:1);
             float* leftOut=numOutputChannels>0?outputChannelData[0]:nullptr;
             float* rightOut=numOutputChannels>1?outputChannelData[1]:nullptr;
-            for (int s = 0; s < samplesToMix; ++s)
+            // Select once per region. Both paths share the same position, trim
+            // and interpolation math, including the last fractional frame.
+            const auto renderLinear = [&](auto fixedLevel)
             {
-                const double localSeconds=(double)(sourceOffset+s)/rate+offsetSeconds;
-                const auto automated=automatedGains(s);
-                const double forwardPosition = localSeconds*rate*sourceStep;
-                if(forwardPosition>=trimEnd-trimStart)continue;
-                const double sourcePosition = juce::jlimit(0.0, static_cast<double>(lastSample),
-                    clipReversed ? trimEnd-1.0-forwardPosition : trimStart+forwardPosition);
-                const int i1 = static_cast<int>(std::floor(sourcePosition));
-                const int i2 = juce::jmin(lastSample, i1 + 1);
-                const float frac = static_cast<float>(sourcePosition - static_cast<double>(i1));
-                const auto readLinear = [&](const float* data)
+                constexpr bool fixed = decltype(fixedLevel)::value;
+                for (int s = 0; s < samplesToMix; ++s)
                 {
-                    return data[i1] + (data[i2] - data[i1]) * frac;
-                };
-                const float envelope=envelopeAt(localSeconds);
-                if(leftOut)leftOut[outputOffset+s]+=readLinear(leftSource)*automated.first*envelope;
-                if(rightOut)rightOut[outputOffset+s]+=readLinear(rightSource)*automated.second*envelope;
-            }
+                    const double localSeconds=(double)(sourceOffset+s)/rate+offsetSeconds;
+                    const auto automated=fixed ? std::pair<float,float>{leftGain,rightGain} : automatedGains(s);
+                    const double forwardPosition = localSeconds*rate*sourceStep;
+                    if(forwardPosition>=trimEnd-trimStart)continue;
+                    const double sourcePosition = juce::jlimit(0.0, static_cast<double>(lastSample),
+                        clipReversed ? trimEnd-1.0-forwardPosition : trimStart+forwardPosition);
+                    const int i1 = static_cast<int>(std::floor(sourcePosition));
+                    const int i2 = juce::jmin(lastSample, i1 + 1);
+                    const float frac = static_cast<float>(sourcePosition - static_cast<double>(i1));
+                    const auto readLinear = [&](const float* data)
+                    {
+                        return data[i1] + (data[i2] - data[i1]) * frac;
+                    };
+                    const float envelope=fixed ? 1.f : envelopeAt(localSeconds);
+                    if(leftOut)leftOut[outputOffset+s]+=readLinear(leftSource)*automated.first*envelope;
+                    if(rightOut)rightOut[outputOffset+s]+=readLinear(rightSource)*automated.second*envelope;
+                }
+            };
+            if(!auditionRamp && !smooth && !gainCurve && !panCurve &&
+               fi<=0. && fo<=0. && crossInEnd<=crossInStart && crossOutEnd<=crossOutStart)
+                renderLinear(std::true_type{});
+            else
+                renderLinear(std::false_type{});
 
             continue;
         }
@@ -3294,6 +3307,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     // Every active voice in this callback sees the same immutable snapshots.
     const GroupBlock groupBlock{getGroupAudition(),std::atomic_load(&groupMacroPreview)};
     const auto& audition=groupBlock.audition;
+    const float release=std::exp(-1.f/(.080f*(float)rate));
     const bool panicInstruments = instrumentPanicPending.exchange(false, std::memory_order_acq_rel);
     const bool resumeInstruments = instrumentResumePending.exchange(false, std::memory_order_acq_rel);
 
@@ -3338,7 +3352,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         {
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
-            const float input=juce::Decibels::decibelsToGain(track.inputGainDb.load());
+            const float inputDb=track.inputGainDb.load();
+            const float input=inputDb==0.f?1.f:juce::Decibels::decibelsToGain(inputDb);
             const bool eqOn=track.eqEnabled.load(), gateOn=track.gateEnabled.load(), compOn=track.compressorEnabled.load();
             const float hp=track.highPassHz.load();
             const float low=eqOn?juce::Decibels::decibelsToGain(track.eqLowDb.load()):1.f;
@@ -3349,7 +3364,6 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             const float hpAlpha=hp>0.f?std::exp(-6.2831853f*hp/(float)rate):0.f;
             const float lowAlpha=eqOn?std::exp(-6.2831853f*250.f/(float)rate):0.f;
             const float highAlpha=eqOn?std::exp(-6.2831853f*4000.f/(float)rate):0.f;
-            const float release=std::exp(-1.f/(.080f*(float)rate));
             // Neutral strip: do not rewrite unity PCM. Keep the same per-sample
             // envelope update so subsequent gate/compressor activation is unchanged.
             if(input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn){

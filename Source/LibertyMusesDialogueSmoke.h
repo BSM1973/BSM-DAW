@@ -447,6 +447,32 @@ inline bool runDialogueSmoke(){
             }
             std::printf("MUSES LANE ISOLATION: rate=%d block=32 gain_db=-80 pre=exact post=exact sum=exact\n",hz);
         }
+        // Force the general renderer with a unity curve, then verify the
+        // curve is actually consumed by changing it to half gain.
+        engine.setTrackMuted(1,true);
+        auto fixedClip=clips.front();
+        fixedClip.id="muses-fixed-level";
+        fixedClip.clipGain=.625f;fixedClip.clipPan=-.25f;
+        fixedClip.startSeconds=.00025;fixedClip.lengthSeconds=.03;
+        fixedClip.offsetSeconds=.003;fixedClip.pitchSemitones=3.;
+        for(int hz:{44100,48000,96000,192000}){
+            if(!engine.replaceArrangementAudioClips(0,{fixedClip})||
+               !engine.renderOfflineForTesting(baseline,hz,32,false)||
+               !(baseline.getMagnitude(0,int(prePostFrames))>.01f))return fail("fixed level reference");
+            for(float scale:{1.f,.5f}){
+                auto automatedClip=fixedClip;
+                auto curve=std::make_shared<AudioEngine::ClipAutomationCurve>();
+                curve->points={{0.,scale},{1.,scale}};
+                automatedClip.gainAutomation=curve;
+                if(!engine.replaceArrangementAudioClips(0,{automatedClip})||
+                   !engine.renderOfflineForTesting(captured,hz,32,false))return fail("level automation reference");
+                for(int ch=0;ch<2;++ch)for(int i=0;i<int(prePostFrames);++i){
+                    const float delta=captured.getSample(ch,i)-baseline.getSample(ch,i)*scale;
+                    if(!std::isfinite(delta)||std::abs(delta)>1.e-6f)return fail("fixed level PCM parity");
+                }
+            }
+            std::printf("MUSES FIXED LEVEL: rate=%d block=32 unity_and_half_gain=passed\n",hz);
+        }
         std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
     }
     DialogueHistory memory;
