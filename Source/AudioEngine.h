@@ -674,6 +674,12 @@ private:
         std::vector<AudioClipMetadata> clipMetadata;
         // Maximum region end in seconds, published by the editing thread.
         std::atomic<double> playbackEndSeconds{0.0};
+        auto extraVoices()const noexcept {
+            // The editor publishes the end after swapping the voice list.
+            // Zero means no extra regions, independent of the primary clip.
+            return playbackEndSeconds.load(std::memory_order_acquire)>0.
+                ?std::atomic_load(&regionVoices):decltype(regionVoices){};
+        }
     };
 
     static std::unique_ptr<AudioTrackState> prepareUniqueAudioVoice(const AudioClipMetadata&);

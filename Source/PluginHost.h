@@ -134,7 +134,8 @@ public:
     void showEffectEditorForInstrumentTrack(int instrumentTrack);
     void showEffectEditorForInstrumentTrackSlot(int instrumentTrack, int slotIndex);
     void processInstrumentEffect(int instrumentTrack, juce::AudioBuffer<float>& buffer, int numSamples);
-    void processAudioEffectSlot(int trackIndex, int slotIndex, juce::AudioBuffer<float>& buffer);
+    // False means an expected insert did not process this block.
+    bool processAudioEffectSlot(int trackIndex, int slotIndex, juce::AudioBuffer<float>& buffer);
     void processInstrumentEffectSlot(int instrumentTrack, int slotIndex, juce::AudioBuffer<float>& buffer);
     void resetInstrumentEffectState(int instrumentTrack);
 
@@ -156,8 +157,28 @@ private:
     LibertyPluginHost();
     ~LibertyPluginHost();
 
-    struct Slot
+    struct Slot final : private juce::AudioProcessorListener
     {
+        // Registered only on hosted audio inserts, never on instruments.
+        // Slots are individually allocated and keep a stable address.
+        std::atomic<int> observedLane{-1};
+        void observeAudioLane(int lane){
+            if(processor&&lane>=0&&lane<512){
+                observedLane=lane;
+                processor->addListener(this);
+            }
+        }
+        void detach(){
+            if(processor&&observedLane>=0)processor->removeListener(this);
+            observedLane=-1;
+        }
+        ~Slot() override {detach();}
+        void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {
+            LibertyAudioInsertRevision::changed(observedLane);
+        }
+        void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails&) override {
+            LibertyAudioInsertRevision::changed(observedLane);
+        }
         std::unique_ptr<juce::AudioProcessor> processor;
         juce::PluginDescription description;
         juce::AudioBuffer<float> baseline;

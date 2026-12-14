@@ -308,13 +308,31 @@ void LibertyOneKnobManager::setEffect(int i,LibertyOneKnobRack::Type t){if(!vali
     if(editors[(size_t)i])editors[(size_t)i].reset();}
 void LibertyOneKnobManager::clearEffect(int i){setEffect(i,LibertyOneKnobRack::Type::none);}
 LibertyOneKnobRack::Type LibertyOneKnobManager::getEffect(int i)const{if(!validTrack(i))return LibertyOneKnobRack::Type::none;const juce::ScopedLock s(lock);return i<(int)racks.size()&&racks[(size_t)i]?racks[(size_t)i]->getType():LibertyOneKnobRack::Type::none;}
-void LibertyOneKnobManager::setAmount(int i,float a){if(!validTrack(i))return;const juce::ScopedLock s(lock);ensureTrack(i);racks[(size_t)i]->setAmount(a);}
+void LibertyOneKnobManager::setAmount(int i,float a)
+{
+    if(!validTrack(i))return;
+    const juce::ScopedLock s(lock);
+    ensureTrack(i);
+    auto& rack=*racks[(size_t)i];
+    const auto before=rack.getAmount();
+    rack.setAmount(a);
+    if(i<100000&&rack.getType()!=LibertyOneKnobRack::Type::none&&rack.getAmount()!=before)
+        LibertyAudioInsertRevision::changed(i/8);
+}
 float LibertyOneKnobManager::getAmount(int i)const{const juce::ScopedLock s(lock);return i>=0&&i<(int)racks.size()&&racks[(size_t)i]?racks[(size_t)i]->getAmount():0;}
 juce::String LibertyOneKnobManager::getName(int i)const{const juce::ScopedLock s(lock);return i>=0&&i<(int)racks.size()&&racks[(size_t)i]?racks[(size_t)i]->getName():juce::String{};}
 bool LibertyOneKnobManager::hasEffect(int i)const{return getEffect(i)!=LibertyOneKnobRack::Type::none;}
 void LibertyOneKnobManager::resetEffectState(int i){if(!validTrack(i))return;const juce::ScopedLock s(lock);if(i<(int)racks.size()&&racks[(size_t)i])racks[(size_t)i]->reset();}
 void LibertyOneKnobManager::process(int i,juce::AudioBuffer<float>&b){if(!validTrack(i)||!lock.tryEnter())return;if(i<(int)racks.size()&&racks[(size_t)i])racks[(size_t)i]->process(b);lock.exit();}
-void LibertyOneKnobManager::processInsertSlot(int logicalTrackIndex,int slotIndex,juce::AudioBuffer<float>&b){if(logicalTrackIndex<0||slotIndex<0||slotIndex>=8)return;const int key=logicalTrackIndex*8+slotIndex;if(!lock.tryEnter())return;if(key<(int)racks.size()&&racks[(size_t)key]&&racks[(size_t)key]->getType()!=LibertyOneKnobRack::Type::none)racks[(size_t)key]->process(b);lock.exit();}
+bool LibertyOneKnobManager::processInsertSlot(int logicalTrackIndex,int slotIndex,juce::AudioBuffer<float>& b)
+{
+    if(logicalTrackIndex<0||slotIndex<0||slotIndex>=8||!lock.tryEnter())return false;
+    const auto key=size_t(logicalTrackIndex)*8+size_t(slotIndex);
+    const bool present=key<racks.size()&&racks[key]&&racks[key]->getType()!=LibertyOneKnobRack::Type::none;
+    if(present)racks[key]->process(b);
+    lock.exit();
+    return present;
+}
 void LibertyOneKnobManager::beginAudioTrackBlock(int i,float*const*d,int ch,int n){if(!validTrack(i)||!hasEffect(i)||n<=0||!lock.tryEnter())return;ensureTrack(i);int cc=juce::jlimit(1,2,ch);auto&b=*baselines[(size_t)i];b.setSize(cc,n,false,false,true);for(int c=0;c<cc;++c)d[c]?b.copyFrom(c,0,d[c],n):b.clear(c,0,n);lock.exit();}
 void LibertyOneKnobManager::endAudioTrackBlock(int i,float*const*d,int ch,int n){if(!validTrack(i)||!hasEffect(i)||n<=0||!lock.tryEnter())return;ensureTrack(i);int cc=juce::jlimit(1,2,ch);auto&b=*baselines[(size_t)i];auto&w=*workBuffers[(size_t)i];if(b.getNumSamples()!=n||b.getNumChannels()<cc){lock.exit();return;}w.setSize(cc,n,false,false,true);w.clear();for(int c=0;c<cc;++c)if(d[c]){w.copyFrom(c,0,d[c],n);w.addFrom(c,0,b,c,0,n,-1);}racks[(size_t)i]->process(w);for(int c=0;c<cc;++c)if(d[c]){juce::FloatVectorOperations::copy(d[c],b.getReadPointer(c),n);juce::FloatVectorOperations::add(d[c],w.getReadPointer(c),n);}lock.exit();}
 void LibertyOneKnobManager::processInstrumentBlock(float*const*d,int ch,int n){processInstrumentBlock(0,d,ch,n);}

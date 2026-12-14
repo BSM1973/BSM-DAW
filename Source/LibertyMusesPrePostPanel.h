@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesMixAdvisorPanel.h"
+#include "LibertyInsertPresence.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <chrono>
 #include <future>
@@ -169,13 +170,14 @@ private:
     }
     bool captureTopologyCurrent()const{
         if(requestedTrackCount<0)return true;
-        if(!controls||controls.laneCount()!=requestedTrackCount)return false;
+        if(!controls||controls.laneCount()!=requestedTrackCount||
+           requestedInserts!=LibertyAudioInsertRevision::read(requestedLane))return false;
         return !controls.topologyRevision||
             (requestedTopology.has_value()&&controls.topologyRevision()==requestedTopology);
     }
     void invalidateTopology(){
         cancelCapture();
-        setStatus(juce::String::fromUTF8(u8"Structure du projet modifiée : nouvelle capture nécessaire."));
+        setStatus(juce::String::fromUTF8("Projet ou effets modifiés. Relancez la capture."));
     }
     void clearSelectionResult(){
         if(hasResult()){
@@ -199,6 +201,7 @@ private:
         // A failed new request must never leave the previous result visible.
         clearResult();
         const int count=controls.laneCount();
+        requestedInserts=LibertyAudioInsertRevision::read(selected);
         const auto topology=controls.topologyRevision?controls.topologyRevision():std::optional<std::uint64_t>{};
         if(controls.bindFader&&topology&&selected>=0&&selected<count)
             boundFader=controls.bindFader(selected);
@@ -279,6 +282,7 @@ private:
     PrePostControls controls;PrePostReport report;CapturedMixAdvice capturedAdvice;std::future<CapturedMixAdvice> worker;
     std::unique_ptr<CapturedMixAdvisorWindow> advisorWindow;
     std::optional<std::uint64_t> requestedTopology;
+    std::uint64_t requestedInserts=0;
     int requestedTrackCount=-1;
     bool waiting=false,discard=false;int requestedLane=-1;size_t requestedDelay=0;std::chrono::steady_clock::time_point deadline{};
     juce::ComboBox lane;juce::TextButton capture,cancelButton,advisorButton;juce::ToggleButton matched;juce::Label status,delayLabel;juce::Slider delaySamples;juce::TextEditor advice;

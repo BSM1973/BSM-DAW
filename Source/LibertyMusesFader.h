@@ -7,13 +7,14 @@ namespace liberty::muses {
 // Bind before arming, then reconstruct the same state on explicit confirmation.
 struct FaderCapture {
     int lane=-1, count=0, bus=-1;
-    std::uint64_t topology=0, content=0;
+    std::uint64_t topology=0, content=0, inserts=0;
     double rate=0.;
     float gain=0,pan=0;
     AudioEngine::ChannelProcessingSettings strip;
     std::weak_ptr<const juce::AudioBuffer<float>> source;
     juce::String clip;
     static std::optional<FaderCapture> read(AudioEngine& engine,int index,std::uint64_t revision){
+        const auto insertsBefore=LibertyAudioInsertRevision::read(index);
         if(index<0||index>=engine.getAudioTrackCount()||engine.isTrackMuted(index)||
            engine.hasMusesInsert(index))return {};
         const auto clips=engine.getArrangementAudioClips(index);
@@ -31,12 +32,14 @@ struct FaderCapture {
         juce::XmlElement xml("clip");
         AudioEngine::writeAudioClipProperties(xml,c);
         f.clip=xml.toString();
+        f.inserts=LibertyAudioInsertRevision::read(index);
+        if(f.inserts!=insertsBefore)return {};
         return f;
     }
     bool matches(AudioEngine& engine,std::uint64_t revision,float expected)const{
         if(topology!=revision||engine.isPlaying())return false;
         auto now=read(engine,lane,revision);
-        if(!now||now->count!=count||now->content!=content||now->bus!=bus||now->rate!=rate||
+        if(!now||now->count!=count||now->content!=content||now->inserts!=inserts||now->bus!=bus||now->rate!=rate||
            now->gain!=expected||now->pan!=pan||now->clip!=clip||source.expired()||
            now->source.lock()!=source.lock())return false;
         const auto& s=now->strip;

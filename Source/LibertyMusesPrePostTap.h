@@ -1,4 +1,5 @@
 #pragma once
+#include "LibertyInsertPresence.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -22,6 +23,7 @@ class PrePostTap final{
     std::atomic<int> phase{idle},lane{-1};
     PrePostSnapshot data;
     size_t pending=0;
+    std::uint64_t insertRevision=0;
     std::atomic<std::uint64_t> delivered{0};
     void publish(Phase next)noexcept{
         int expected=writing;
@@ -37,6 +39,7 @@ public:
         if(!phase.compare_exchange_strong(expected,configuring,std::memory_order_acq_rel))return false;
         lane.store(selected,std::memory_order_relaxed);data.lane=selected;
         data.frames=0;data.rate=0.;data.firstFrame=0;pending=0;
+        insertRevision=LibertyAudioInsertRevision::read(selected);
         phase.store(armed,std::memory_order_release);return true;
     }
     void cancel()noexcept{
@@ -69,6 +72,13 @@ public:
         for(size_t ch=0;ch<2;++ch)std::copy_n(pcm[channels==1?0:ch],pending,data.pre[ch].data()+data.frames);
         return pending;
     }
+    // A nonblocking insert miss invalidates the entire partial pair.
+    // Retry from the next contiguous block unless cancelled by the UI.
+    void discardBlock(size_t count)noexcept{
+        if(!count)return;
+        data.frames=0;pending=0;
+        publish(armed);
+    }
     void end(size_t count,const float* const* pcm,int channels,int frames)noexcept{
         if(!count)return;
         if(phase.load(std::memory_order_relaxed)==cancelling){pending=0;publish(idle);return;}
@@ -83,6 +93,10 @@ public:
     bool take(PrePostSnapshot& output)noexcept{
         int expected=ready;
         if(!phase.compare_exchange_strong(expected,reading,std::memory_order_acq_rel))return false;
+        if(insertRevision!=LibertyAudioInsertRevision::read(data.lane)){
+            phase.store(idle,std::memory_order_release);
+            return false;
+        }
         output=data;
         delivered.fetch_add(1,std::memory_order_relaxed);
         phase.store(idle,std::memory_order_release);return true;

@@ -295,6 +295,43 @@ inline bool runDialogueSmoke(){
         for(int i=0;i<500&&livePanel.busy();++i){livePanel.pollCapture();juce::Thread::sleep(10);}
         if(livePanel.busy()||livePanel.hasResult()||liveAdvisor->isEnabled()||
            livePanel.historicalAdvice().report.available)return fail("historical mix advisor cancellation");
+        // A change on an unrelated lane must leave the capture available.
+        // Parameter notifications invalidate evidence even if the value
+        // changes back before the next panel refresh.
+        {
+            auto& host=LibertyPluginHost::instance();
+            auto& knob=LibertyOneKnobManager::instance();
+            auto processor=std::make_unique<juce::AudioProcessorGraph>();
+            auto* control=new juce::AudioParameterFloat(juce::ParameterID{"testLevel",1},
+                                                        "Test level",0.f,1.f,.5f);
+            processor->addParameter(control);
+            if(!host.installAudioEffectForTesting(0,6,std::move(processor),48000.,128))
+                return fail("hosted notification fixture");
+            if(!recapture())return fail("hosted parameter capture");
+            liveAdvisor->onClick();buttonB->onClick();
+            knob.setEffect(8,LibertyOneKnobRack::Type::drive);
+            knob.setAmount(8,.72f);knob.clearEffect(8);livePanel.pollCapture();
+            if(!livePanel.hasResult()||!livePanel.hasAdvisorWindow()||!preview->active())
+                return fail("other lane invalidated capture");
+            control->setValueNotifyingHost(.25f);control->setValueNotifyingHost(.5f);
+            livePanel.pollCapture();
+            if(livePanel.hasResult()||livePanel.hasAdvisorWindow()||preview->active())
+                return fail("stale hosted parameter evidence");
+            host.unloadEffectForTrackSlot(0,6);
+            knob.setEffect(2,LibertyOneKnobRack::Type::drive);
+            liveCapture->onClick();
+            if(!livePanel.busy())return fail("pending knob capture");
+            knob.setAmount(2,.31f);livePanel.pollCapture();
+            if(livePanel.busy()||panelArmed||livePanel.hasResult())return fail("pending knob edit");
+            if(!recapture())return fail("knob replacement capture");
+            knob.setEffect(2,LibertyOneKnobRack::Type::punch);
+            livePanel.pollCapture();
+            if(livePanel.hasResult())return fail("same-slot replacement");
+            knob.clearEffect(2);
+            if(host.processAudioEffectSlot(0,6,baseline)||knob.processInsertSlot(0,2,baseline))
+                return fail("absent insert reported processing");
+            std::printf("MUSES INSERT GUARD: notified parameter return, preview stop, lane isolation, knob edit and replacement passed\n");
+        }
         // A new project can have exactly the same track count and lane indices.
         if(!recapture())return fail("topology initial capture");
         liveAdvisor->onClick();
@@ -372,6 +409,30 @@ inline bool runDialogueSmoke(){
                engine.getTrackGain(0)!=1.f)return fail("history chain and redo invalidation");
             std::printf("MUSES fader history: exact undo/redo, stale state, UI buttons and branching passed\n");
             std::printf("MUSES guarded fader: revision, stale input, cancel, confirmation and replay passed\n");
+        }
+        {
+            auto stale=FaderCapture::read(engine,0,7);
+            auto& knob=LibertyOneKnobManager::instance();
+            knob.setEffect(1,LibertyOneKnobRack::Type::drive);knob.clearEffect(1);
+            if(!stale||stale->commit(engine,7,-2.)||engine.getTrackGain(0)!=1.f)
+                return fail("temporary insert revived stale fader");
+            const auto* inputs=baseline.getArrayOfReadPointers();
+            if(!tap.arm(0))return fail("partial insert capture");
+            const auto start=tap.begin(0,48000.,0,inputs,2,128);
+            tap.end(start,inputs,2,128);
+            const auto missed=tap.begin(0,48000.,128,inputs,2,128);
+            if(!start||!missed)return fail("no partial insert block");
+            tap.discardBlock(missed);
+            const auto retry=tap.begin(0,48000.,256,inputs,2,int(prePostFrames));
+            tap.end(retry,inputs,2,int(prePostFrames));
+            if(!tap.take(*pair)||pair->firstFrame!=256||pair->frames!=prePostFrames)
+                return fail("missed insert joined partial capture");
+            if(!tap.arm(0))return fail("insert rearm");
+            const auto ready=tap.begin(0,48000.,0,inputs,2,int(prePostFrames));
+            tap.end(ready,inputs,2,int(prePostFrames));
+            knob.setEffect(1,LibertyOneKnobRack::Type::drive);knob.clearEffect(1);
+            if(tap.take(*pair)||tap.isBusy()||tap.isReady())return fail("stale ready insert capture");
+            std::printf("MUSES INSERT CAPTURE: restart, ready discard and transient fader invalidation passed\n");
         }
         engine.setCpuProfiling(true,false);
         std::uint64_t playbackMiss=0,captureMiss=0,idleMiss=0,previewMiss=0;
@@ -493,6 +554,21 @@ inline bool runDialogueSmoke(){
             }
             std::printf("MUSES FIXED LEVEL: rate=%d block=32 unity_and_half_gain=passed\n",hz);
         }
+        // Removing the extra region must not leave audible cached voices.
+        engine.clearAudioTrack(1);
+        auto tail=fixedClip;tail.id="muses-secondary";tail.startSeconds=.05;
+        for(int hz:{48000,192000}){
+            const int first=hz/20,length=hz/100;
+            baseline.setSize(2,hz/10);
+            if(!engine.replaceArrangementAudioClips(0,{fixedClip,tail})||
+               !engine.renderOfflineForTesting(baseline,hz,32,false)||
+               !(baseline.getMagnitude(first,length)>.01f))return fail("delayed secondary region");
+            if(!engine.replaceArrangementAudioClips(0,{fixedClip})||
+               !engine.renderOfflineForTesting(baseline,hz,32,false)||
+               baseline.getMagnitude(first,length)!=0.f||!(baseline.getMagnitude(0,length)>.01f))
+                return fail("secondary removal or primary truncation");
+        }
+        std::printf("MUSES REGIONS: primary, delayed region and removal passed at 48 and 192 kHz\n");
         std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
     }
     DialogueHistory memory;

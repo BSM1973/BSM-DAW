@@ -291,8 +291,8 @@ std::int64_t AudioEngine::getProjectLengthSamples() const noexcept
         // Round the published maximum at the current device rate, without shared ownership in the callback.
         length=juce::jmax(length,(std::int64_t)std::llround(track.playbackEndSeconds.load(std::memory_order_acquire)*rate));
         if (!track.loaded.load(std::memory_order_acquire)) continue;
-        const auto audioBuffer = std::atomic_load(&track.buffer);
-        if (audioBuffer == nullptr) continue;
+        // loaded is published after the primary PCM and timing metadata.
+        // Length needs only the times, not another shared buffer reference.
         const auto start = static_cast<std::int64_t>(std::llround(track.startSeconds.load() * rate));
         const auto duration = static_cast<std::int64_t>(std::llround(track.lengthSeconds.load() * rate));
         length = juce::jmax(length, start + duration);
@@ -2242,7 +2242,7 @@ void AudioEngine::renderOfflineTrack(void* ctx,int index) noexcept
     const auto gain=track.gain.load(),pan=track.pan.load();
     auto* data=buffer.getArrayOfWritePointers();
     engine.mixAudioVoice(track,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
-    if(const auto voices=std::atomic_load(&track.regionVoices))
+    if(const auto voices=track.extraVoices())
         for(const auto& voice:*voices)
             engine.mixAudioVoice(*voice,gain,pan,batch.rate,batch.position,data,batch.channels,batch.frames,batch.group);
 }
@@ -3339,7 +3339,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         {
             const float laneGain=track.gain.load(),lanePan=track.pan.load();
             mixAudioVoice(track,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
-            if(const auto voices=std::atomic_load(&track.regionVoices))
+            if(const auto voices=track.extraVoices())
                 for(const auto& voice:*voices)
                     mixAudioVoice(*voice,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
         }
@@ -3394,11 +3394,15 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     for(int ch=0;ch<insertChannels;++ch)trackBus.setSample(ch,n,trackBus.getSample(ch,n)*gain);
                 }
             }
+            bool insertsComplete=true;
             LibertyInsertPresence::visit(pluginHost.realtimeInsertMask(trackIndex,false),
                 oneKnob.realtimeInsertMask(trackIndex,false),
-                [&](int slot){pluginHost.processAudioEffectSlot(trackIndex, slot, trackBus);},
-                [&](int slot){oneKnob.processInsertSlot(trackIndex, slot, trackBus);});
-            prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
+                [&](int slot){if(!pluginHost.processAudioEffectSlot(trackIndex,slot,trackBus))insertsComplete=false;},
+                [&](int slot){if(!oneKnob.processInsertSlot(trackIndex,slot,trackBus))insertsComplete=false;});
+            if(insertsComplete)
+                prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
+            else
+                prePostAnalysis.discardBlock(musesCapture);
             // Post channel processing and post-inserts; shared with the real
             // mixer output before the summing bus. No DSP parameter changes.
             meterBus(track.meterPeak,track.meterPeakRight,

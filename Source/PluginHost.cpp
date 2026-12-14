@@ -106,11 +106,11 @@ void LibertyPluginHost::shutdown()
     const juce::ScopedLock scoped(lock);
     for (auto& chain : trackEffects) for (auto& slot : chain) if (slot)
     {
-        closeEditor(*slot); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
+        closeEditor(*slot); slot->detach(); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
     }
     for (auto& chain : instrumentEffects) for (auto& slot : chain) if (slot)
     {
-        closeEditor(*slot); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
+        closeEditor(*slot); slot->detach(); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
     }
     for (auto& slot : instruments) if (slot)
     {
@@ -126,15 +126,15 @@ void LibertyPluginHost::clearProjectPlugins()
     const juce::ScopedLock scoped(lock);
     for (auto& chain : trackEffects) for (auto& slot : chain) if (slot)
     {
-        closeEditor(*slot); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
+        closeEditor(*slot); slot->detach(); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
     }
     for (auto& chain : instrumentEffects) for (auto& slot : chain) if (slot)
     {
-        closeEditor(*slot); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
+        closeEditor(*slot); slot->detach(); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
     }
     for (auto& slot : instruments) if (slot)
     {
-        closeEditor(*slot); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
+        closeEditor(*slot); slot->detach(); if (slot->processor) slot->processor->releaseResources(); slot->processor.reset(); slot->description = {};
     }
     insertPresence.clear();
     trackEffects.clear();
@@ -608,7 +608,10 @@ bool LibertyPluginHost::insertNativeChain(bool instrument,int lane,const NativeC
     }
     // Publish only after every processor has been resolved, prepared and validated.
     while((int)effects.size()<=lane)effects.emplace_back();
-    for(int i=0;i<effectSlotsPerTrack;++i)if(staged[(size_t)i])effects[(size_t)lane][(size_t)i]=std::move(staged[(size_t)i]);
+    for(int i=0;i<effectSlotsPerTrack;++i)if(staged[(size_t)i]){
+        if(!instrument)staged[(size_t)i]->observeAudioLane(lane);
+        effects[(size_t)lane][(size_t)i]=std::move(staged[(size_t)i]);
+    }
     publishEffectPresence(lane,instrument);
     if(stagedInstrument){ensureInstrumentSlot(lane);instruments[(size_t)lane]=std::move(stagedInstrument);publishInstrumentPresence(lane);}
     return true;
@@ -734,6 +737,7 @@ bool LibertyPluginHost::loadIntoSlot(Slot& slot,
         instance->setStateInformation(presetState->getData(),(int)presetState->getSize());
     }
     closeEditor(slot);
+    slot.detach();
     if (slot.processor) slot.processor->releaseResources();
     slot.processor = std::move(instance);
     slot.description = resolvedDescription;
@@ -770,7 +774,10 @@ bool LibertyPluginHost::loadEffectForTrackSlot(int trackIndex, int slotIndex, co
     if (!validTrack(trackIndex) || slotIndex < 0 || slotIndex >= effectSlotsPerTrack) { error = "Slot FX invalide."; return false; }
     const juce::ScopedLock scoped(lock); ensureAudioTrackSlot(trackIndex);
     const bool ok=loadIntoSlot(*trackEffects[(size_t)trackIndex][(size_t)slotIndex], description, error, false, presetState);
-    publishEffectPresence(trackIndex,false);
+    if(ok){
+        trackEffects[(size_t)trackIndex][(size_t)slotIndex]->observeAudioLane(trackIndex);
+        publishEffectPresence(trackIndex,false);
+    }
     return ok;
 }
 
@@ -800,11 +807,11 @@ void LibertyPluginHost::unloadEffectForTrack(int trackIndex)
     const juce::ScopedLock scoped(lock);
     if (trackIndex >= (int)trackEffects.size() || !trackEffects[(size_t)trackIndex][0]) return;
     auto& slot = *trackEffects[(size_t)trackIndex][0];
-    closeEditor(slot); if (slot.processor) slot.processor->releaseResources(); slot.processor.reset(); slot.description = {};
+    closeEditor(slot); slot.detach(); if (slot.processor) slot.processor->releaseResources(); slot.processor.reset(); slot.description = {};
     publishEffectPresence(trackIndex,false);
 }
 
-void LibertyPluginHost::unloadEffectForTrackSlot(int t,int si){const juce::ScopedLock scoped(lock);if(t<0||si<0||si>=effectSlotsPerTrack||t>=(int)trackEffects.size()||!trackEffects[(size_t)t][(size_t)si])return;auto&x=*trackEffects[(size_t)t][(size_t)si];closeEditor(x);if(x.processor)x.processor->releaseResources();x.processor.reset();x.description={};publishEffectPresence(t,false);}
+void LibertyPluginHost::unloadEffectForTrackSlot(int t,int si){const juce::ScopedLock scoped(lock);if(t<0||si<0||si>=effectSlotsPerTrack||t>=(int)trackEffects.size()||!trackEffects[(size_t)t][(size_t)si])return;auto&x=*trackEffects[(size_t)t][(size_t)si];closeEditor(x);x.detach();if(x.processor)x.processor->releaseResources();x.processor.reset();x.description={};publishEffectPresence(t,false);}
 bool LibertyPluginHost::hasEffectForTrackSlot(int t,int si)const{const juce::ScopedLock scoped(lock);return t>=0&&si>=0&&si<effectSlotsPerTrack&&t<(int)trackEffects.size()&&trackEffects[(size_t)t][(size_t)si]&&trackEffects[(size_t)t][(size_t)si]->processor;}
 juce::String LibertyPluginHost::getEffectNameForTrackSlot(int t,int si)const{const juce::ScopedLock scoped(lock);return t>=0&&si>=0&&si<effectSlotsPerTrack&&t<(int)trackEffects.size()&&trackEffects[(size_t)t][(size_t)si]&&trackEffects[(size_t)t][(size_t)si]->processor?trackEffects[(size_t)t][(size_t)si]->description.name:juce::String{};}
 void LibertyPluginHost::unloadInstrument(){ unloadInstrumentForTrack(0); }
@@ -852,6 +859,7 @@ bool LibertyPluginHost::installAudioEffectForTesting(int t,int si,std::unique_pt
     processor->setRateAndBufferSizeDetails(rate,frames);
     processor->prepareToPlay(rate,frames);
     slot.processor=std::move(processor);
+    slot.observeAudioLane(t);
     publishEffectPresence(t,false);
     return true;
 }
@@ -930,7 +938,9 @@ bool LibertyPluginHost::getEffectStateForTrackSlot(int t,int si,juce::MemoryBloc
 bool LibertyPluginHost::setEffectStateForTrackSlot(int t,int si,const juce::MemoryBlock& state)
 {
     const juce::ScopedLock sl(lock); if(t<0||si<0||si>=effectSlotsPerTrack||t>=(int)trackEffects.size()||!trackEffects[(size_t)t][(size_t)si]||!trackEffects[(size_t)t][(size_t)si]->processor)return false;
-    trackEffects[(size_t)t][(size_t)si]->processor->setStateInformation(state.getData(),(int)state.getSize()); return true;
+    trackEffects[(size_t)t][(size_t)si]->processor->setStateInformation(state.getData(),(int)state.getSize());
+    LibertyAudioInsertRevision::changed(t);
+    return true;
 }
 bool LibertyPluginHost::getEffectStateForInstrumentTrackSlot(int t,int si,juce::MemoryBlock& out) const
 {
@@ -1105,7 +1115,7 @@ bool LibertyPluginHost::loadEffectForInstrumentTrackSlot(int t,int si,const juce
     return ok;
 }
 void LibertyPluginHost::unloadEffectForInstrumentTrack(int t){unloadEffectForInstrumentTrackSlot(t,0);}
-void LibertyPluginHost::unloadEffectForInstrumentTrackSlot(int t,int si){const juce::ScopedLock scoped(lock);if(t<0||si<0||si>=effectSlotsPerTrack||t>=(int)instrumentEffects.size()||!instrumentEffects[(size_t)t][(size_t)si])return;auto&x=*instrumentEffects[(size_t)t][(size_t)si];closeEditor(x);if(x.processor)x.processor->releaseResources();x.processor.reset();x.description={};publishEffectPresence(t,true);}
+void LibertyPluginHost::unloadEffectForInstrumentTrackSlot(int t,int si){const juce::ScopedLock scoped(lock);if(t<0||si<0||si>=effectSlotsPerTrack||t>=(int)instrumentEffects.size()||!instrumentEffects[(size_t)t][(size_t)si])return;auto&x=*instrumentEffects[(size_t)t][(size_t)si];closeEditor(x);x.detach();if(x.processor)x.processor->releaseResources();x.processor.reset();x.description={};publishEffectPresence(t,true);}
 bool LibertyPluginHost::hasEffectForInstrumentTrack(int t)const{return hasEffectForInstrumentTrackSlot(t,0);}
 bool LibertyPluginHost::hasEffectForInstrumentTrackSlot(int t,int si)const{const juce::ScopedLock scoped(lock);return t>=0&&si>=0&&si<effectSlotsPerTrack&&t<(int)instrumentEffects.size()&&instrumentEffects[(size_t)t][(size_t)si]&&instrumentEffects[(size_t)t][(size_t)si]->processor;}
 juce::String LibertyPluginHost::getEffectNameForInstrumentTrack(int t)const{return getEffectNameForInstrumentTrackSlot(t,0);}
@@ -1114,18 +1124,21 @@ void LibertyPluginHost::showEffectEditorForInstrumentTrack(int t){const juce::Sc
 void LibertyPluginHost::showEffectEditorForInstrumentTrackSlot(int t,int si){const juce::ScopedLock scoped(lock);if(t<0||si<0||si>=effectSlotsPerTrack||t>=(int)instrumentEffects.size()||!instrumentEffects[(size_t)t][(size_t)si])return;auto&x=*instrumentEffects[(size_t)t][(size_t)si];if(x.processor)showEditor(x,"Liberty - "+x.description.name);}
 void LibertyPluginHost::processInstrumentEffect(int t,juce::AudioBuffer<float>& buffer,int n){if(t<0||n<=0||!lock.tryEnter())return;if(t>=(int)instrumentEffects.size()){lock.exit();return;}juce::MidiBuffer empty;for(auto&slot:instrumentEffects[(size_t)t])if(slot&&slot->processor)slot->processor->processBlock(buffer,empty);lock.exit();}
 
-void LibertyPluginHost::processAudioEffectSlot(int t,int si,juce::AudioBuffer<float>& buffer)
+bool LibertyPluginHost::processAudioEffectSlot(int t,int si,juce::AudioBuffer<float>& buffer)
 {
-    if(t<0||si<0||si>=effectSlotsPerTrack)return;
-    if(!lock.tryEnter()){realtimeLockMisses.fetch_add(1,std::memory_order_relaxed);return;}
+    if(t<0||si<0||si>=effectSlotsPerTrack)return false;
+    if(!lock.tryEnter()){realtimeLockMisses.fetch_add(1,std::memory_order_relaxed);return false;}
+    bool processed=false;
     if(t<(int)trackEffects.size()&&trackEffects[(size_t)t][(size_t)si]&&trackEffects[(size_t)t][(size_t)si]->processor)
     {
         auto& slot=*trackEffects[(size_t)t][(size_t)si];
         slot.effectMidi.clear();
         slot.processor->processBlock(buffer,slot.effectMidi);
         slot.effectMidi.clear();
+        processed=true;
     }
     lock.exit();
+    return processed;
 }
 void LibertyPluginHost::processInstrumentEffectSlot(int t,int si,juce::AudioBuffer<float>& buffer)
 {
