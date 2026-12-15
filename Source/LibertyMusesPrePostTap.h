@@ -16,6 +16,10 @@ struct PrePostSnapshot{
     std::int64_t firstFrame=0;
     size_t frames=0;
     std::array<std::array<float,prePostFrames>,2> pre{},post{};
+    std::uint64_t insertRevision=0;
+    bool insertsCurrent() const noexcept {
+        return insertRevision==LibertyAudioInsertRevision::read(lane);
+    }
 };
 class PrePostTap final{
     enum Phase:int {idle,configuring,armed,writing,ready,cancelling,reading};
@@ -23,7 +27,6 @@ class PrePostTap final{
     std::atomic<int> phase{idle},lane{-1};
     PrePostSnapshot data;
     size_t pending=0,unchangedPrefix=0;
-    std::uint64_t insertRevision=0;
     std::atomic<std::uint64_t> delivered{0};
     void publish(Phase next)noexcept{
         int expected=writing;
@@ -39,7 +42,11 @@ public:
         if(!phase.compare_exchange_strong(expected,configuring,std::memory_order_acq_rel))return false;
         lane.store(selected,std::memory_order_relaxed);data.lane=selected;
         data.frames=0;data.rate=0.;data.firstFrame=0;pending=0;
-        insertRevision=LibertyAudioInsertRevision::read(selected);
+        data.insertRevision=LibertyAudioInsertRevision::read(selected);
+        if(LibertyAudioInsertRevision::editing(selected)){
+            phase.store(idle,std::memory_order_release);
+            return false;
+        }
         phase.store(armed,std::memory_order_release);return true;
     }
     // The device is about to resume callback processing. A partial
@@ -107,18 +114,23 @@ public:
         if(!isReady())return false;
         int expected=ready;
         if(!phase.compare_exchange_strong(expected,reading,std::memory_order_acq_rel))return false;
-        if(insertRevision!=LibertyAudioInsertRevision::read(data.lane)){
+        if(!data.insertsCurrent()){
             phase.store(idle,std::memory_order_release);
             return false;
         }
         // Materialise independent PRE and POST arrays off the audio thread.
         output.lane=data.lane;output.rate=data.rate;output.firstFrame=data.firstFrame;
         output.frames=data.frames;output.pre=data.pre;
+        output.insertRevision=data.insertRevision;
         for(size_t ch=0;ch<2;++ch){
             auto* dst=output.post[ch].data();
             if(unchangedPrefix)std::copy_n(data.pre[ch].data(),unchangedPrefix,dst);
             if(unchangedPrefix<data.frames)
                 std::copy_n(data.post[ch].data()+unchangedPrefix,data.frames-unchangedPrefix,dst+unchangedPrefix);
+        }
+        if(!output.insertsCurrent()){
+            phase.store(idle,std::memory_order_release);
+            return false;
         }
         delivered.fetch_add(1,std::memory_order_relaxed);
         phase.store(idle,std::memory_order_release);return true;

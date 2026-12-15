@@ -162,6 +162,7 @@ private:
         // Registered only on hosted audio inserts, never on instruments.
         // Slots are individually allocated and keep a stable address.
         std::atomic<int> observedLane{-1};
+        LibertyAudioInsertRevision::Gestures gestures;
         void observeAudioLane(int lane){
             if(processor&&lane>=0&&lane<512){
                 observedLane=lane;
@@ -170,9 +171,15 @@ private:
         }
         void detach(){
             if(processor&&observedLane>=0)processor->removeListener(this);
-            observedLane=-1;
+            gestures.detach(observedLane.exchange(-1));
         }
         ~Slot() override {detach();}
+        void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int) override {
+            gestures.begin(observedLane);
+        }
+        void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*,int) override {
+            gestures.end(observedLane);
+        }
         void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {
             LibertyAudioInsertRevision::changed(observedLane);
         }

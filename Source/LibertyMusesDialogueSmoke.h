@@ -209,7 +209,12 @@ inline bool runDialogueSmoke(){
         std::optional<std::uint64_t> topology=0;
         int trackCount=2;
         PrePostPanel livePanel({[&]{return trackCount;},[&](int lane){panelArmed=panelAllowArm&&lane==0;panelDelivered=false;return panelArmed;},
-            [&](PrePostSnapshot& out){if(!panelArmed||panelDelivered)return false;out=*pair;panelDelivered=true;return true;},[&]{panelArmed=false;},[&]{return topology;},
+            [&](PrePostSnapshot& out){
+                if(!panelArmed||panelDelivered)return false;
+                out=*pair;
+                out.insertRevision=LibertyAudioInsertRevision::read(out.lane);
+                panelDelivered=true;return true;
+            },[&]{panelArmed=false;},[&]{return topology;},
             [&](const PrePostSnapshot* pcm,size_t delay,bool match,bool post){
                 if(!pcm){preview->stop(1);return true;}
                 return preview->listen(1,*pcm,delay,match,post,48000.);
@@ -313,11 +318,41 @@ inline bool runDialogueSmoke(){
             knob.setAmount(8,.72f);knob.clearEffect(8);livePanel.pollCapture();
             if(!livePanel.hasResult()||!livePanel.hasAdvisorWindow()||!preview->active())
                 return fail("other lane invalidated capture");
+            const auto priorFrames=preview->renderedFrames(true);
             control->setValueNotifyingHost(.25f);control->setValueNotifyingHost(.5f);
+            // The UI has not polled yet. Never overwrite the regular idle output.
+            std::fill_n(leftPreview,512,.25f);std::fill_n(rightPreview,512,-.25f);
+            if(preview->render(outputsPreview,2,512,48000.,.5f)||preview->active()||
+               preview->renderedFrames(true)!=priorFrames)return fail("stale render before UI poll");
+            for(int i=0;i<512;++i)
+                if(leftPreview[i]!=.25f||rightPreview[i]!=-.25f)return fail("stale preview overwrote idle output");
             livePanel.pollCapture();
             if(livePanel.hasResult()||livePanel.hasAdvisorWindow()||preview->active())
                 return fail("stale hosted parameter evidence");
+            if(!recapture())return fail("gesture capture");
+            liveAdvisor->onClick();buttonA->onClick();
+            if(!preview->active())return fail("gesture preview start");
+            // A gesture can wrap silent writes that never call setValueNotifyingHost.
+            juce::AudioProcessorParameter* param=control;
+            const auto other=LibertyAudioInsertRevision::read(1);
+            param->beginChangeGesture();
+            param->setValue(.75f);
+            const auto during=LibertyAudioInsertRevision::read(0);
+            const bool busyEdit=LibertyAudioInsertRevision::editing(0);
+            livePanel.pollCapture();
+            const bool cleared=!livePanel.hasResult()&&!livePanel.hasAdvisorWindow()&&!preview->active();
+            liveCapture->onClick();
+            const bool blocked=!livePanel.busy()&&!tap.arm(0);
+            const bool unaffected=tap.arm(1);
+            tap.cancel();
+            param->endChangeGesture();
+            if(!busyEdit||!cleared||!blocked||!unaffected||LibertyAudioInsertRevision::editing(0)||
+               LibertyAudioInsertRevision::read(0)==during||LibertyAudioInsertRevision::read(1)!=other||
+               !recapture())return fail("gesture boundaries, lane isolation or rearm");
             host.unloadEffectForTrackSlot(0,6);
+            livePanel.pollCapture();
+            if(livePanel.hasResult())return fail("gesture capture survived removal");
+            std::printf("MUSES INSERT GESTURES: silent write, capture exclusion, lane isolation and pre-poll stop passed\n");
             knob.setEffect(2,LibertyOneKnobRack::Type::drive);
             liveCapture->onClick();
             if(!livePanel.busy())return fail("pending knob capture");

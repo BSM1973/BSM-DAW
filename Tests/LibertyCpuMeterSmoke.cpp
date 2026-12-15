@@ -93,12 +93,70 @@ static void checkCaptureBlocks(){
     assert(!tap->isBusy()&&!tap->take(*pair)&&tap->deliveredCount()==9);
 }
 
+static void checkInsertChanges(){
+    using namespace liberty::muses;
+    auto tap=std::make_unique<PrePostTap>();
+    auto pair=std::make_unique<PrePostSnapshot>();
+    auto monitor=std::make_unique<CaptureMonitor>();
+    LibertyAudioInsertRevision::Gestures a,b;
+    a.begin(3);a.begin(3);b.begin(3);
+    assert(!tap->arm(3)&&tap->arm(2));
+    tap->cancel();
+    a.end(3);a.detach(3);
+    assert(!tap->arm(3));
+    b.end(3);b.end(3);
+    assert(!LibertyAudioInsertRevision::editing(3)&&tap->arm(3));
+    std::array<float,prePostFrames> pcm{};
+    pcm.fill(.5f);
+    const float* dry[]={pcm.data()};
+    auto capture=[&]{
+        const auto n=tap->begin(3,48000.,0,dry,1,int(prePostFrames));
+        assert(n==prePostFrames);
+        tap->end(n,dry,1,int(n),true);
+    };
+    capture();
+    b.begin(3);b.end(3);
+    assert(!tap->take(*pair)&&tap->arm(3));
+    capture();
+    assert(tap->take(*pair)&&pair->insertsCurrent());
+    float l[32]{},r[32]{};
+    float* out[]={l,r};
+    assert(monitor->listen(1,*pair,0,false,false,48000.));
+    a.begin(4);
+    assert(monitor->render(out,2,32,48000.,1.f));
+    a.end(4);
+    assert(monitor->listen(1,*pair,0,false,true,48000.));
+    std::fill_n(l,32,.25f);std::fill_n(r,32,-.25f);
+    b.begin(3);b.detach(3);
+    assert(!pair->insertsCurrent()&&!monitor->render(out,2,32,48000.,1.f));
+    assert(!monitor->active()&&!monitor->listen(1,*pair,0,false,false,48000.));
+    assert(monitor->renderedFrames(false)==32&&!monitor->renderedFrames(true)&&!monitor->renderedSwitches());
+    for(int i=0;i<32;++i)assert(l[i]==.25f&&r[i]==-.25f);
+    assert(tap->arm(3));
+    tap->cancel();
+}
+
 int main(){
     checkRegionWindows();
+    checkInsertChanges();
     checkCaptureBlocks();
     using namespace LibertyCpu;
     assert(budgetFor(48000,480)==10000000);
     assert(budgetFor(0,128)==0&&budgetFor(48000,0)==0);
+    {
+        PacedSchedule schedule;
+        auto at=[](int ms){return Clock::time_point{}+std::chrono::milliseconds(ms);};
+        // One long block, two fast but late blocks, then recovery.
+        schedule.observe(0,at(0),at(31),at(10),true);
+        schedule.observe(10,at(31),at(32),at(20),false);
+        schedule.observe(20,at(32),at(33),at(30),false);
+        schedule.observe(30,at(33),at(40),at(40),false);
+        assert(schedule.blocks==4&&schedule.lateFinishes==3&&schedule.lateAtEntry==2);
+        assert(schedule.alsoOverBudget==1&&schedule.longestRun==3&&!schedule.consecutive);
+        assert(schedule.worstDelay==std::chrono::milliseconds(21)&&schedule.worstFrame==0);
+        schedule.observe(40,at(49),at(51),at(50),false);
+        assert(schedule.lateAtEntry==2&&schedule.lateFinishes==4&&schedule.consecutive==1);
+    }
     DeadlineBreakdown d;
     d.classify(7,1007,1000);d.classify(7,1008,1000);
     d.classify(-1,-1,1000);d.classify(9,8,1000);d.classify(0,20,0);

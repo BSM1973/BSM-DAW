@@ -53,6 +53,24 @@ struct DeadlineBreakdown {
         else ++within;
     }
 };
+// Test driver only. A quick callback may still finish after its scheduled
+// end during a catch-up. Never add these counts to elapsed-time overruns.
+struct PacedSchedule {
+    std::uint64_t blocks=0,lateFinishes=0,lateAtEntry=0,alsoOverBudget=0;
+    std::uint64_t consecutive=0,longestRun=0;
+    Clock::duration worstDelay{};
+    int worstFrame=-1;
+    void observe(int frame,Clock::time_point start,Clock::time_point end,
+                 Clock::time_point deadline,bool overBudget) noexcept {
+        ++blocks;
+        if(end<=deadline){consecutive=0;return;}
+        ++lateFinishes;
+        if(start>deadline)++lateAtEntry;
+        if(overBudget)++alsoOverBudget;
+        if(++consecutive>longestRun)longestRun=consecutive;
+        if(end-deadline>worstDelay){worstDelay=end-deadline;worstFrame=frame;}
+    }
+};
 class Meter {
     // Single callback writer; approximate atomic snapshots; reset only when quiescent.
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free,"64-bit realtime atomics required");

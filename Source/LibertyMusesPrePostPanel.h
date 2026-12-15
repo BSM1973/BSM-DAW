@@ -208,6 +208,9 @@ private:
         if(selected<0||selected>=count||(controls.topologyRevision&&!topology)){
             setStatus(juce::String::fromUTF8("Piste indisponible. Vérifiez le projet."));refresh();return;
         }
+        if(LibertyAudioInsertRevision::editing(selected)){
+            boundFader={};setStatus(juce::String::fromUTF8("Réglage d’effet en cours. Terminez le réglage avant de capturer."));refresh();return;
+        }
         // Reuse a single destination for all polls of this request.
         auto destination=std::make_shared<PrePostSnapshot>();
         if(!controls.arm(selected)){

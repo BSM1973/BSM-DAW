@@ -12,6 +12,8 @@ class CaptureMonitor final {
     double rate=0.;
     float blend=0.f;
     int owner=0; // control thread only
+    int lane=-1;
+    std::uint64_t insertRevision=0;
     // One audio writer. Count frames actually rendered by target side,
     // including the ramp to that side. UI requests alone do not count.
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
@@ -30,11 +32,12 @@ public:
     }
     void stop(int client) noexcept { if(client==owner)cancel(); }
     bool listen(int client,const PrePostSnapshot& s,size_t delay,bool match,bool post,double hz) noexcept {
-        if(s.frames!=prePostFrames||delay>4096||s.rate!=hz||!std::isfinite(hz)||hz<8000||hz>384000)return false;
+        if(!s.insertsCurrent()||s.frames!=prePostFrames||delay>4096||s.rate!=hz||!std::isfinite(hz)||hz<8000||hz>384000)return false;
         int expected=idle;
         if(!phase.compare_exchange_strong(expected,preparing)){
             // The UI always stops before replacing a capture or changing matching.
-            if(owner!=client||(expected!=ready&&expected!=rendering))return false;
+            if(owner!=client||(expected!=ready&&expected!=rendering)||
+               lane!=s.lane||insertRevision!=s.insertRevision)return false;
             side.store(post);
             return true;
         }
@@ -58,6 +61,7 @@ public:
                 samples[1][ch][i]=float(s.post[ch][i+delay]*common*ratio*fade);
             }
         }
+        lane=s.lane;insertRevision=s.insertRevision;
         owner=client;rate=hz;cursor=0;remaining=frames*std::max(size_t(1),size_t(5.*hz)/frames);
         side.store(post);blend=post?1.f:0.f;lastPost=post;
         expected=preparing;
@@ -68,7 +72,10 @@ public:
     bool render(float* const* out,int channels,int n,double hz,float master) noexcept {
         int expected=ready;
         if(!phase.compare_exchange_strong(expected,rendering))return false;
-        if(rate!=hz||channels<2||!out||!out[0]||!out[1]||!std::isfinite(master)){
+        // Do not wait for the UI timer. Leave the regular output and
+        // playback counters untouched on the first obsolete block.
+        if(insertRevision!=LibertyAudioInsertRevision::read(lane)||
+           rate!=hz||channels<2||!out||!out[0]||!out[1]||!std::isfinite(master)){
             phase.store(idle);return false;
         }
         const bool post=side.load()!=0;

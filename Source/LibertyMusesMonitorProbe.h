@@ -120,6 +120,16 @@ struct MonitorCallbackProbe {
         m.stop(2);
         callback();
         if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
+        // A notified edit must stop playback on the very next audio block
+        // without polling the panel or incrementing activity counters.
+        if(!m.listen(2,*pair,0,false,true,rate))return false;
+        const auto activeBefore=e.previewActivity().blocks;
+        const auto framesBefore=m.renderedFrames(true);
+        LibertyAudioInsertRevision::changed(pair->lane);
+        callback();
+        if(m.active()||!silent()||e.transportSamples.load()!=startPosition||
+           e.previewActivity().blocks!=activeBefore||m.renderedFrames(true)!=framesBefore||
+           m.listen(2,*pair,0,false,false,rate))return false;
         std::printf("MUSES RT GUARDS: rate=%d block=%d stereo_silence=PASS ownership=PASS invalid_start=PASS cancel_restart=PASS\n",rate,block);
         return true;
     }

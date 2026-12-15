@@ -10,7 +10,13 @@
 class LibertyAudioInsertRevision final {
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     inline static std::array<std::atomic<std::uint64_t>,512> revisions{};
+    inline static std::array<std::atomic<unsigned>,512> gestures{};
+    static_assert(std::atomic<unsigned>::is_always_lock_free);
 public:
+    static bool editing(int lane) noexcept {
+        return lane>=0&&std::size_t(lane)<gestures.size()&&
+               gestures[std::size_t(lane)].load(std::memory_order_acquire)!=0;
+    }
     static void changed(int lane) noexcept {
         if(lane>=0&&std::size_t(lane)<revisions.size())
             revisions[std::size_t(lane)].fetch_add(1,std::memory_order_release);
@@ -19,6 +25,38 @@ public:
         return lane>=0&&std::size_t(lane)<revisions.size()
             ?revisions[std::size_t(lane)].load(std::memory_order_acquire):0;
     }
+    // One instance per observed insert. Multiple parameters or slots can
+    // be touched together. Removing a slot releases only its own gestures.
+    class Gestures final {
+        std::atomic<unsigned> depth{0};
+    public:
+        void begin(int lane) noexcept {
+            if(lane<0||std::size_t(lane)>=gestures.size())return;
+            gestures[std::size_t(lane)].fetch_add(1,std::memory_order_release);
+            depth.fetch_add(1,std::memory_order_release);
+            changed(lane);
+        }
+        void end(int lane) noexcept {
+            if(lane<0||std::size_t(lane)>=gestures.size())return;
+            changed(lane);
+            // A plugin can send an end without a matching start.
+            auto count=depth.load(std::memory_order_acquire);
+            while(count){
+                if(depth.compare_exchange_weak(count,count-1,std::memory_order_acq_rel)){
+                    gestures[std::size_t(lane)].fetch_sub(1,std::memory_order_release);
+                    break;
+                }
+            }
+        }
+        void detach(int lane) noexcept {
+            if(lane<0||std::size_t(lane)>=gestures.size())return;
+            const auto open=depth.exchange(0,std::memory_order_acq_rel);
+            if(open){
+                changed(lane);
+                gestures[std::size_t(lane)].fetch_sub(open,std::memory_order_release);
+            }
+        }
+    };
 };
 
 // Writers hold their manager's existing lock. Audio sees only occupancy,

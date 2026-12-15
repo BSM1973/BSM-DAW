@@ -2314,6 +2314,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     // after rendering. Thread CPU time helps separate scheduling stalls from DSP work.
     struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; };
     std::array<DeadlineSample,64> deadlineSamples{};
+    LibertyCpu::PacedSchedule schedule;
     std::uint64_t cpuOver=0,cpuUnavailable=0;
     const auto soakStart=std::chrono::steady_clock::now();double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
     for (int offset = 0; offset < totalFrames; offset += blockSamples)
@@ -2355,7 +2356,11 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(pacedSeconds>0){
             const double elapsed=std::chrono::duration<double>(callbackEnd-callbackStart).count();
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
-            if(elapsed>count/renderSampleRate){
+            const auto deadline=soakStart+std::chrono::duration_cast<LibertyCpu::Clock::duration>(
+                std::chrono::duration<double>((offset+count)/renderSampleRate));
+            const bool overBudget=elapsed>count/renderSampleRate;
+            schedule.observe(offset,callbackStart,callbackEnd,deadline,overBudget);
+            if(overBudget){
                 ++overruns;
                 const double cpu=threadStart>=0&&threadEnd>=threadStart?double(threadEnd-threadStart)*1.e-9:-1.;
                 if(cpu<0.)++cpuUnavailable;
@@ -2366,7 +2371,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
             if(!dynamicOk)break;
-            std::this_thread::sleep_until(soakStart+std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>((offset+count)/renderSampleRate)));
+            std::this_thread::sleep_until(deadline);
             if(offset==0||((offset+count)/int(renderSampleRate*60)!=offset/int(renderSampleRate*60)))
                 std::fprintf(stderr,"group_soak_progress,%.3f,%.3f,%llu\n",(offset+count)/renderSampleRate,callbackSeconds,(unsigned long long)overruns);
         }
@@ -2386,6 +2391,11 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             (unsigned long long)overruns,(unsigned long long)cpuOver,
             (unsigned long long)(overruns-cpuOver-cpuUnavailable),(unsigned long long)cpuUnavailable,
             !dynamicOk?"INVALID":overruns?"OPEN":"NO_MISSES_OBSERVED");
+        std::fprintf(stderr,"group_soak_schedule,blocks=%llu,late_finishes=%llu,late_at_entry=%llu,also_over_budget=%llu,longest_run=%llu,worst_delay_ms=%.6f,worst_frame=%d\n",
+            (unsigned long long)schedule.blocks,(unsigned long long)schedule.lateFinishes,
+            (unsigned long long)schedule.lateAtEntry,(unsigned long long)schedule.alsoOverBudget,
+            (unsigned long long)schedule.longestRun,std::chrono::duration<double,std::milli>(schedule.worstDelay).count(),
+            schedule.worstFrame);
         // Preserve the existing result schema and count every deadline miss.
         std::fprintf(stderr,"group_soak_result,%d,%.3f,%.6f,%.6f,%llu,%d\n",pacedSeconds,soakElapsed,callbackSeconds,maxCallbackSeconds,(unsigned long long)overruns,(int)dynamicOk);
     }
