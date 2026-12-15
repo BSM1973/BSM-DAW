@@ -323,15 +323,18 @@ bool AudioEngine::replaceArrangementAudioClips(int index,const std::vector<Audio
             const double earlierEnd=earlier.startSeconds+earlier.lengthSeconds;
             const double laterEnd=later.startSeconds+later.lengthSeconds;
             // Ignore equal-start layers, containment and non-overlapping clips.
-            if(!(earlier.startSeconds<later.startSeconds && later.startSeconds<earlierEnd
-                 && earlierEnd<=laterEnd))continue;
+            if(!(earlier.startSeconds<later.startSeconds &&
+                 LibertyAudioCrossfade::hasOverlap(later.startSeconds,earlierEnd) &&
+                 earlierEnd<=laterEnd))continue;
             const double start=later.startSeconds,end=earlierEnd;
             bool tripleOverlap=false;
             for(size_t third=0;third<extras.size();++third){
                 if(third==chronological[i-1]||third==chronological[i])continue;
                 const auto& other=extras[third];
-                if(other.sourceBuffer && !other.muted && other.startSeconds<end
-                   && other.startSeconds+other.lengthSeconds>start){tripleOverlap=true;break;}
+                if(other.sourceBuffer && !other.muted && LibertyAudioCrossfade::hasOverlap(
+                       std::max(start,other.startSeconds),std::min(end,other.startSeconds+other.lengthSeconds))){
+                    tripleOverlap=true;break;
+                }
             }
             if(tripleOverlap)continue;
             const double overlap=end-start;

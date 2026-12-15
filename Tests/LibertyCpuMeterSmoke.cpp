@@ -1,4 +1,5 @@
 #include "LibertyCpuMeter.h"
+#include "AudioCrossfadeCurve.h"
 #include "LibertyDeviceInterval.h"
 #include "LibertyMusesMonitor.h"
 #include "LibertyRegionVoices.h"
@@ -99,12 +100,15 @@ static void checkInsertChanges(){
     auto pair=std::make_unique<PrePostSnapshot>();
     auto monitor=std::make_unique<CaptureMonitor>();
     LibertyAudioInsertRevision::Gestures a,b;
-    a.begin(3);a.begin(3);b.begin(3);
+    a.prepare(2);b.prepare(1);
+    a.begin(3,0);a.end(3,1);a.end(3,-1);
+    assert(!tap->arm(3)); // unrelated and malformed ends cannot release parameter 0
+    a.begin(3,1);b.begin(3,0);
     assert(!tap->arm(3)&&tap->arm(2));
     tap->cancel();
-    a.end(3);a.detach(3);
+    a.end(3,0);a.detach(3);
     assert(!tap->arm(3));
-    b.end(3);b.end(3);
+    b.end(3,0);b.end(3,0);
     assert(!LibertyAudioInsertRevision::editing(3)&&tap->arm(3));
     std::array<float,prePostFrames> pcm{};
     pcm.fill(.5f);
@@ -115,19 +119,19 @@ static void checkInsertChanges(){
         tap->end(n,dry,1,int(n),true);
     };
     capture();
-    b.begin(3);b.end(3);
+    b.begin(3,0);b.end(3,0);
     assert(!tap->take(*pair)&&tap->arm(3));
     capture();
     assert(tap->take(*pair)&&pair->insertsCurrent());
     float l[32]{},r[32]{};
     float* out[]={l,r};
     assert(monitor->listen(1,*pair,0,false,false,48000.));
-    a.begin(4);
+    a.prepare(1);a.begin(4,0);
     assert(monitor->render(out,2,32,48000.,1.f));
-    a.end(4);
+    a.end(4,0);
     assert(monitor->listen(1,*pair,0,false,true,48000.));
     std::fill_n(l,32,.25f);std::fill_n(r,32,-.25f);
-    b.begin(3);b.detach(3);
+    b.begin(3,0);b.detach(3);
     assert(!pair->insertsCurrent()&&!monitor->render(out,2,32,48000.,1.f));
     assert(!monitor->active()&&!monitor->listen(1,*pair,0,false,false,48000.));
     assert(monitor->renderedFrames(false)==32&&!monitor->renderedFrames(true)&&!monitor->renderedSwitches());
@@ -139,6 +143,17 @@ static void checkInsertChanges(){
 int main(){
     checkRegionWindows();
     checkInsertChanges();
+    for(int i=1;i<=60;++i){
+        const double start=i*15360/48000.;
+        const double end=(i-1)*15360/48000.+15360/48000.;
+        assert(!LibertyAudioCrossfade::hasOverlap(start,end));
+        assert(!LibertyAudioCrossfade::hasOverlap(start,start));
+        assert(!LibertyAudioCrossfade::hasOverlap(start,std::nextafter(start,start+1.)));
+        for(int rate:{44100,48000,96000,192000}){
+            assert(LibertyAudioCrossfade::hasOverlap(start-1./rate,end));
+            assert(!LibertyAudioCrossfade::hasOverlap(start+1./rate,end));
+        }
+    }
     checkCaptureBlocks();
     using namespace LibertyCpu;
     assert(budgetFor(48000,480)==10000000);

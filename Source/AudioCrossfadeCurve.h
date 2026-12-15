@@ -10,6 +10,13 @@ namespace LibertyAudioCrossfade
 {
 inline constexpr int customFirst=10, customLast=30, fineFirst=31, maxCurve=231;
 inline bool validCurve(int c) noexcept {return c>=0&&c<=maxCurve;}
+// A computed end (start + length) can be the very next double above
+// an adjacent clip's absolute start. No time inside that interval is
+// representable. Fading the incoming clip there would erase its first sample.
+inline bool hasOverlap(double start,double end) noexcept
+{
+    return start<end&&std::nextafter(start,end)<end;
+}
 inline double advancedShape(int curve,double p) noexcept
 {
     if(p<=0.0)return 0.0;

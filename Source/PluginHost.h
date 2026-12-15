@@ -165,6 +165,7 @@ private:
         LibertyAudioInsertRevision::Gestures gestures;
         void observeAudioLane(int lane){
             if(processor&&lane>=0&&lane<512){
+                gestures.prepare(processor->getParameters().size());
                 observedLane=lane;
                 processor->addListener(this);
             }
@@ -174,11 +175,11 @@ private:
             gestures.detach(observedLane.exchange(-1));
         }
         ~Slot() override {detach();}
-        void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int) override {
-            gestures.begin(observedLane);
+        void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int index) override {
+            gestures.begin(observedLane,index);
         }
-        void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*,int) override {
-            gestures.end(observedLane);
+        void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*,int index) override {
+            gestures.end(observedLane,index);
         }
         void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {
             LibertyAudioInsertRevision::changed(observedLane);

@@ -649,6 +649,33 @@ inline bool runDialogueSmoke(){
                 return fail("secondary removal or primary truncation");
         }
         std::printf("MUSES REGIONS: primary, delayed region and removal passed at 48 and 192 kHz\n");
+        // 0.05 + 0.01 is one double above 0.06, although these clips
+        // meet exactly on a sample at all four supported test rates.
+        for(int hz:{44100,48000,96000,192000}){
+            const int length=hz/100,join=6*length;
+            auto constant=std::make_shared<juce::AudioBuffer<float>>(2,length);
+            for(int i=0;i<length;++i){
+                constant->setSample(0,i,.125f);
+                constant->setSample(1,i,-.25f);
+            }
+            auto a=clips.front();
+            a.id="join-a";a.sourceBuffer=constant;a.sourceSampleRate=hz;
+            a.startSeconds=.05;a.lengthSeconds=.01;a.clipGain=1.f;a.clipPan=0.f;
+            auto b=a;b.id="join-b";b.startSeconds=.06;
+            baseline.setSize(2,8*length);
+            if(!engine.replaceArrangementAudioClips(0,{a,b})||
+               !engine.renderOfflineForTesting(baseline,hz,32,false))return fail("adjacent clip render");
+            for(int i=join-length;i<join+length;++i)
+                if(baseline.getSample(0,i)!=.125f||baseline.getSample(1,i)!=-.25f)
+                    return fail("dropped stereo frame at adjacent clip join");
+            b.startSeconds-=1./hz;
+            if(!engine.replaceArrangementAudioClips(0,{a,b}))return fail("one-sample overlap setup");
+            const auto joined=engine.getArrangementAudioClips(0);
+            if(joined.size()!=2||!(joined[0].autoCrossfadeOutEnd>joined[0].autoCrossfadeOutStart)||
+               !(joined[1].autoCrossfadeInEnd>joined[1].autoCrossfadeInStart))
+                return fail("one-sample automatic crossfade lost");
+        }
+        std::printf("MUSES JOINS: adjacent stereo PCM exact, real one-sample crossfades retained at four rates\n");
         // Compare indexed playback against a full scan. Swapping two
         // isolated regions disables the index without changing the mix.
         baseline.setSize(2,8192);captured.setSize(2,8192);

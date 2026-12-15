@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 // The two singleton FX managers share one revision per capturable audio
 // lane. Parameter callbacks may originate on the audio thread. No plugin
@@ -25,36 +26,50 @@ public:
         return lane>=0&&std::size_t(lane)<revisions.size()
             ?revisions[std::size_t(lane)].load(std::memory_order_acquire):0;
     }
-    // One instance per observed insert. Multiple parameters or slots can
-    // be touched together. Removing a slot releases only its own gestures.
+    // Allocate on listener registration only. Gesture end B must never
+    // release gesture A, even when both belong to the same processor.
     class Gestures final {
-        std::atomic<unsigned> depth{0};
+        std::unique_ptr<std::atomic<unsigned>[]> depth;
+        int parameters=0;
     public:
-        void begin(int lane) noexcept {
+        void prepare(int count){
+            if(count<=0)return;
+            depth=std::make_unique<std::atomic<unsigned>[]>(std::size_t(count));
+            for(int i=0;i<count;++i)depth[i].store(0,std::memory_order_relaxed);
+            parameters=count;
+        }
+        void begin(int lane,int index) noexcept {
             if(lane<0||std::size_t(lane)>=gestures.size())return;
-            gestures[std::size_t(lane)].fetch_add(1,std::memory_order_release);
-            depth.fetch_add(1,std::memory_order_release);
+            if(index>=0&&index<parameters){
+                gestures[std::size_t(lane)].fetch_add(1,std::memory_order_release);
+                depth[index].fetch_add(1,std::memory_order_release);
+            }
+            // Also expire evidence on events outside the registered layout.
             changed(lane);
         }
-        void end(int lane) noexcept {
-            if(lane<0||std::size_t(lane)>=gestures.size())return;
+        void end(int lane,int index) noexcept {
             changed(lane);
-            // A plugin can send an end without a matching start.
-            auto count=depth.load(std::memory_order_acquire);
+            if(lane<0||std::size_t(lane)>=gestures.size()||index<0||index>=parameters)return;
+            auto& current=depth[index];
+            auto count=current.load(std::memory_order_acquire);
             while(count){
-                if(depth.compare_exchange_weak(count,count-1,std::memory_order_acq_rel)){
+                if(current.compare_exchange_weak(count,count-1,std::memory_order_acq_rel)){
                     gestures[std::size_t(lane)].fetch_sub(1,std::memory_order_release);
                     break;
                 }
             }
         }
+        // Only after removing the listener, never in the render callback.
         void detach(int lane) noexcept {
             if(lane<0||std::size_t(lane)>=gestures.size())return;
-            const auto open=depth.exchange(0,std::memory_order_acq_rel);
+            unsigned open=0;
+            for(int i=0;i<parameters;++i)open+=depth[i].load(std::memory_order_relaxed);
             if(open){
                 changed(lane);
                 gestures[std::size_t(lane)].fetch_sub(open,std::memory_order_release);
             }
+            parameters=0;
+            depth.reset();
         }
     };
 };
