@@ -2318,6 +2318,12 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     LibertyCpu::PacedSchedule schedule;
     LibertyCpu::PacedWait pacer(pacedSeconds>0);
     std::uint64_t cpuOver=0,cpuUnavailable=0;
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+    LibertyCpu::HostedBlock hostedBlock;
+    hostedTiming={};
+    const bool traceHosted=pacedSeconds>0&&cpuProfiling.load(std::memory_order_relaxed);
+    juce::ScopedValueSetter<LibertyCpu::HostedBlock*> probe(hostedProbe,traceHosted?&hostedBlock:nullptr);
+#endif
     const auto soakStart=LibertyCpu::Clock::now();
     LibertyCpu::PacedRelease releaseTime{soakStart,false};
     double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
@@ -2347,7 +2353,12 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(offlineAdaptive&&requestedOfflineWorkers&&!usedParallel)++adaptiveSerialBlocks;
         const auto started=usedParallel&&offlineAdaptive?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
         const auto before=transportSamples.load(std::memory_order_relaxed);
-        const auto prior=timing?getCpuPerformance():LibertyCpu::Snapshot{};
+        bool readMeter=timing!=nullptr;
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+        hostedBlock={};
+        readMeter=readMeter||traceHosted;
+#endif
+        const auto prior=readMeter?getCpuPerformance():LibertyCpu::Snapshot{};
         const bool timeThread=timing||pacedSeconds>0;
         const auto threadStart=timeThread?LibertyCpu::DeadlineBreakdown::threadNs():-1;
         const auto callbackStart=std::chrono::steady_clock::now();
@@ -2368,6 +2379,12 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
                 std::chrono::duration<double>((offset+count)/renderSampleRate));
             const bool overBudget=elapsed>count/renderSampleRate;
             schedule.observe(offset,callbackStart,callbackEnd,deadline,overBudget,releaseTime);
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+            if(traceHosted)
+                hostedTiming.observe(offset,hostedBlock,prior,getCpuPerformance(),
+                    static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(callbackEnd-callbackStart).count()),
+                    LibertyCpu::budgetFor(renderSampleRate,count),overBudget);
+#endif
             if(overBudget){
                 ++overruns;
                 const double cpu=threadStart>=0&&threadEnd>=threadStart?double(threadEnd-threadStart)*1.e-9:-1.;
@@ -2616,11 +2633,26 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             const float* rightSource=audioBuffer->getReadPointer(sourceChannels==1?0:1);
             float* leftOut=numOutputChannels>0?outputChannelData[0]:nullptr;
             float* rightOut=numOutputChannels>1?outputChannelData[1]:nullptr;
-            // Select once per region. Both paths share the same position, trim
-            // and interpolation math, including the last fractional frame.
-            const auto renderLinear = [&](auto fixedLevel)
+            // Exact integer source positions need neither a round trip through
+            // seconds nor interpolation. Add (never overwrite) overlapping voices.
+            const bool fixedLevel=!auditionRamp&&!smooth&&!gainCurve&&!panCurve&&
+                fi<=0.&&fo<=0.&&crossInEnd<=crossInStart&&crossOutEnd<=crossOutStart;
+            if(fixedLevel&&!warpActive&&!clipReversed&&pitch==0.&&sourceRate==rate&&
+               offsetSeconds==0.&&trimStart==0.&&trimEnd==audioBuffer->getNumSamples()&&
+               leftGain==1.f&&rightGain==1.f)
             {
-                constexpr bool fixed = decltype(fixedLevel)::value;
+                // A region may extend beyond its PCM. Bound before narrowing.
+                if(sourceOffset<audioBuffer->getNumSamples()){
+                    const int start=static_cast<int>(sourceOffset);
+                    const int count=std::min(samplesToMix,audioBuffer->getNumSamples()-start);
+                    if(leftOut)juce::FloatVectorOperations::add(leftOut+outputOffset,leftSource+start,count);
+                    if(rightOut)juce::FloatVectorOperations::add(rightOut+outputOffset,rightSource+start,count);
+                }
+                continue;
+            }
+            const auto renderLinear = [&](auto levelTag)
+            {
+                constexpr bool fixed = decltype(levelTag)::value;
                 for (int s = 0; s < samplesToMix; ++s)
                 {
                     const double localSeconds=(double)(sourceOffset+s)/rate+offsetSeconds;
@@ -2641,8 +2673,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                     if(rightOut)rightOut[outputOffset+s]+=readLinear(rightSource)*automated.second*envelope;
                 }
             };
-            if(!auditionRamp && !smooth && !gainCurve && !panCurve &&
-               fi<=0. && fo<=0. && crossInEnd<=crossInStart && crossOutEnd<=crossOutStart)
+            if(fixedLevel)
                 renderLinear(std::true_type{});
             else
                 renderLinear(std::false_type{});
@@ -3390,12 +3421,13 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             // Neutral strip: do not rewrite unity PCM. Keep the same per-sample
             // envelope update so subsequent gate/compressor activation is unchanged.
             const bool neutralStrip=input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn;
+            bool silent=false;
             if(neutralStrip){
                 const float* left=trackBus.getReadPointer(0);
                 const float* right=insertChannels>1?trackBus.getReadPointer(1):nullptr;
                 // A zero detector stays at zero. Never skip release of a prior
                 // envelope, insert processing, analysis taps or bus routing.
-                const bool silent=track.channelDynamicsEnvelope==0.f&&
+                silent=track.channelDynamicsEnvelope==0.f&&
                     LibertyMixConsoleMeter::zeroBlock(left,numSamples)&&
                     (!right||LibertyMixConsoleMeter::zeroBlock(right,numSamples));
                 if(!silent)for(int n=0;n<numSamples;++n){
@@ -3428,7 +3460,16 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             const auto hostedMask=pluginHost.realtimeInsertMask(trackIndex,false);
             const auto knobMask=oneKnob.realtimeInsertMask(trackIndex,false);
             LibertyInsertPresence::visit(hostedMask,knobMask,
-                [&](int slot){if(!pluginHost.processAudioEffectSlot(trackIndex,slot,trackBus))insertsComplete=false;},
+                [&](int slot){
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+                    const auto begin=hostedProbe?LibertyCpu::Clock::now():LibertyCpu::Clock::time_point{};
+#endif
+                    const bool ok=pluginHost.processAudioEffectSlot(trackIndex,slot,trackBus);
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+                    if(hostedProbe)hostedProbe->add(LibertyCpu::Clock::now()-begin,ok);
+#endif
+                    if(!ok)insertsComplete=false;
+                },
                 [&](int slot){if(!oneKnob.processInsertSlot(trackIndex,slot,trackBus))insertsComplete=false;});
             if(insertsComplete)
                 prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples,
@@ -3437,8 +3478,14 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 prePostAnalysis.discardBlock(musesCapture);
             // Post channel processing and post-inserts; shared with the real
             // mixer output before the summing bus. No DSP parameter changes.
-            meterBus(track.meterPeak,track.meterPeakRight,
-                     track.meterRmsLeft,track.meterRmsRight,track.meterCorrelation,trackBus);
+            // An insert may emit a tail even on zero input. Reuse the strip's
+            // silence check only when both channels are still untouched.
+            if(silent&&insertChannels==2&&!(hostedMask|knobMask))
+                LibertyMixConsoleMeter::publishKnownSilentStereo(track.meterRmsLeft,
+                    track.meterRmsRight,track.meterCorrelation,numSamples);
+            else
+                meterBus(track.meterPeak,track.meterPeakRight,
+                         track.meterRmsLeft,track.meterRmsRight,track.meterCorrelation,trackBus);
             compensateOfflineLane(trackIndex,trackBus,numSamples);
             if(!routeToBus(track.mixerBusRoute.load(),trackBus)&&!anyBusSolo)
                 for (int ch = 0; ch < insertChannels; ++ch)

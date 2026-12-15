@@ -30,6 +30,13 @@ int main()
             assert(zeroBlock(zero.data(),n));
             compare(zero.data(),zero.data(),n);
             compare(zero.data(),r.data(),n);
+            // After signal, both paths must weight silence identically.
+            assert(publishSilentStereo(oldL,oldR,ref,zero.data(),zero.data(),n));
+            publishKnownSilentStereo(newL,newR,combined,n);
+            assert(oldL.load()==newL.load()&&oldR.load()==newR.load());
+            assert(ref.leftSquare.load()==combined.leftSquare.load());
+            assert(ref.rightSquare.load()==combined.rightSquare.load());
+            assert(ref.product.load()==combined.product.load());
         }
         assert(!zeroBlock(nullptr,32)&&!zeroBlock(zero.data(),513)&&!zeroBlock(zero.data(),0));
         for(float tail:{-0.f,1.e-30f,-.5f,std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}){

@@ -138,6 +138,26 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     if(ok)repeated.inspect(frames);
     std::printf("MUSES HOSTED PCM: format=%s stereo_frames=%d first_error=%d captures=%d\n",
                 wanted.toRawUTF8(),repeated.checked,repeated.firstError,repeated.captures);
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+    const auto& timing=engine->hostedTimingForTesting();
+    for(size_t i=0;i<timing.first.size()&&i<timing.wallMisses;++i){
+        const auto& miss=timing.first[i];
+        std::printf("MUSES HOSTED MISS: format=%s frame=%d outer_ms=%.6f inner_ms=%.6f insert_ms=%.6f other_ms=%.6f\n",
+            wanted.toRawUTF8(),miss.frame,miss.wallNs*1.e-6,miss.innerNs*1.e-6,
+            miss.insertNs*1.e-6,(miss.wallNs-miss.insertNs)*1.e-6);
+    }
+    std::printf("MUSES HOSTED TIMING: format=%s blocks=%llu calls=%llu failed=%llu invalid=%llu insert_avg_us=%.3f insert_max_ms=%.6f outer_misses=%llu inner_misses=%llu insert_only=%llu other_only=%llu both=%llu combined=%llu\n",
+        wanted.toRawUTF8(),(unsigned long long)timing.blocks,(unsigned long long)timing.calls,
+        (unsigned long long)timing.failed,(unsigned long long)timing.invalid,
+        timing.calls?timing.totalInsertNs*1.e-3/timing.calls:0.,timing.maxInsertNs*1.e-6,
+        (unsigned long long)timing.wallMisses,(unsigned long long)timing.innerMisses,
+        (unsigned long long)timing.insertOnly,(unsigned long long)timing.otherOnly,
+        (unsigned long long)timing.both,(unsigned long long)timing.combined);
+    if(timing.blocks!=frames/128||timing.calls!=timing.blocks||timing.failed||timing.invalid||
+       timing.innerMisses!=meter.overruns||
+       timing.wallMisses!=timing.insertOnly+timing.otherOnly+timing.both+timing.combined)
+        return fail("hosted insert coverage or timing intervals");
+#endif
     if(!ok||!repeated.valid||repeated.captures!=frames/int(prePostFrames)||repeated.checked!=frames||
        meter.blocks!=frames/128||engine->captureActivity().blocks!=meter.blocks||
        engine->captureActivity().overruns!=meter.overruns)return fail("hosted endurance/parity");

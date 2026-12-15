@@ -198,6 +198,34 @@ int main(){
     assert(budgetFor(48000,480)==10000000);
     assert(budgetFor(0,128)==0&&budgetFor(48000,0)==0);
     {
+        HostedTiming report;
+        auto observe=[&](int offset,std::uint64_t total,std::uint64_t inner,std::uint64_t insert){
+            Snapshot before{3,400,300,0,1},after{4,400+inner,400,0,1u+(inner>100)};
+            const HostedBlock block{insert,1,0};
+            report.observe(offset,block,before,after,total,100,total>100);
+        };
+        observe(0,100,95,90);
+        observe(1,111,110,101);
+        observe(2,120,99,10); // outer only
+        observe(3,240,235,121);
+        observe(4,140,130,40); // remainder equals the limit
+        assert(report.blocks==5&&report.calls==5&&!report.failed&&!report.invalid);
+        assert(report.wallMisses==4&&report.innerMisses==3);
+        assert(report.insertOnly==1&&report.otherOnly==1&&report.both==1&&report.combined==1);
+        assert(report.first[1].frame==2&&report.first[1].innerNs==99&&report.first[1].insertNs==10);
+        assert(report.totalInsertNs==362&&report.maxInsertNs==121);
+        observe(5,100,80,81);
+        observe(6,90,91,20);
+        HostedBlock skipped;
+        report.observe(7,skipped,{},Snapshot{1,10,100,0,0},11,100,false);
+        skipped.add(std::chrono::milliseconds(1),false);
+        assert(skipped.calls==1&&skipped.elapsedNs==1000000&&skipped.failed==1);
+        report.observe(8,skipped,{},Snapshot{1,1010000,2000000,0,0},1100000,2000000,false);
+        assert(report.invalid==3&&report.failed==1);
+        for(int i=0;i<100;++i)observe(i+9,110,109,105);
+        assert(report.wallMisses==104&&report.first.back().frame==68);
+    }
+    {
         PacedSchedule schedule;
         auto at=[](int ms){return Clock::time_point{}+std::chrono::milliseconds(ms);};
         // One long block, two fast but late blocks, then recovery.

@@ -107,6 +107,10 @@ public:
     static constexpr int cpuProfileTrackCapacity=128;
     void setCpuProfiling(bool enabled,bool perTrack=false) noexcept {cpuProfiling.store(enabled,std::memory_order_relaxed);cpuTrackProfiling.store(perTrack,std::memory_order_relaxed);}
     LibertyCpu::Snapshot getCpuPerformance() const noexcept {return cpuTotal.snapshot();}
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+    // Only read after a paced render on a dedicated, stopped engine.
+    const LibertyCpu::HostedTiming& hostedTimingForTesting() const noexcept {return hostedTiming;}
+#endif
     LibertyCpu::Counts captureActivity() const noexcept {return cpuCapture.snapshot();}
     LibertyCpu::Counts previewActivity() const noexcept {return cpuPreview.snapshot();}
     LibertyCpu::Snapshot getTrackCpuPerformance(int index,bool instrument) const noexcept {return index>=0&&index<cpuProfileTrackCapacity?(instrument?cpuInstrument:cpuAudio)[(size_t)index].snapshot():LibertyCpu::Snapshot{};}
@@ -846,6 +850,10 @@ private:
     std::array<MixerBusState,maxMixerBuses> mixerBuses{};
     std::atomic<bool> cpuProfiling{true},cpuTrackProfiling{false};
     LibertyCpu::Meter cpuTotal;
+#if defined(LIBERTY_MUSES_HOSTED_QA)
+    LibertyCpu::HostedBlock* hostedProbe=nullptr;
+    LibertyCpu::HostedTiming hostedTiming;
+#endif
     LibertyCpu::Activity cpuCapture,cpuPreview;
     struct CallbackScratch
     {

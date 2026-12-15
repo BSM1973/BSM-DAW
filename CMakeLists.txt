@@ -338,6 +338,7 @@ set_tests_properties(LibertyMusesDialogueSmoke PROPERTIES TIMEOUT 60)
 # Dedicated CI-only plugin. Not part of the retail editions or installer.
 option(LIBERTY_MUSES_HOSTED_QA "Build actual AU/VST3 PRE/POST fixture" OFF)
 if(LIBERTY_MUSES_HOSTED_QA)
+  target_compile_definitions(BSM_DAW PRIVATE LIBERTY_MUSES_HOSTED_QA=1)
   set(MUSES_QA_FORMATS VST3)
   if(APPLE)
     list(APPEND MUSES_QA_FORMATS AU)

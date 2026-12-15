@@ -676,6 +676,28 @@ inline bool runDialogueSmoke(){
                 return fail("one-sample automatic crossfade lost");
         }
         std::printf("MUSES JOINS: adjacent stereo PCM exact, real one-sample crossfades retained at four rates\n");
+        // Off-block start, two layers, a partial source tail and a whole
+        // block of exhausted PCM. Each sample must survive at native rate.
+        for(int hz:{44100,48000,96000,192000})for(int channels:{1,2}){
+            constexpr int first=17,length=1031,frames=1408;
+            auto data=std::make_shared<juce::AudioBuffer<float>>(channels,length);
+            for(int ch=0;ch<channels;++ch)for(int i=0;i<length;++i)
+                data->setSample(ch,i,(ch?-.25f:.125f)*(i%3==0?1.e-7f:float((i%31)+1)/31.f));
+            auto a=clips.front();
+            a.id="native-a";a.sourceBuffer=data;a.sourceSampleRate=hz;
+            a.startSeconds=double(first)/hz;a.lengthSeconds=double(frames-first)/hz;
+            a.clipGain=1.f;a.clipPan=0.f;
+            auto b=a;b.id="native-b";
+            baseline.setSize(2,frames);
+            if(!engine.replaceArrangementAudioClips(0,{a,b})||
+               !engine.renderOfflineForTesting(baseline,hz,128,false))return fail("native PCM layers");
+            for(int ch=0;ch<2;++ch)for(int i=0;i<frames;++i){
+                const float expected=i>=first&&i<first+length?
+                    2.f*data->getSample(channels==1?0:ch,i-first):0.f;
+                if(baseline.getSample(ch,i)!=expected)return fail("native PCM summing or source bounds");
+            }
+        }
+        std::printf("MUSES NATIVE PCM: layered mono/stereo exact at four rates, source tails silent\n");
         // Compare indexed playback against a full scan. Swapping two
         // isolated regions disables the index without changing the mix.
         baseline.setSize(2,8192);captured.setSize(2,8192);

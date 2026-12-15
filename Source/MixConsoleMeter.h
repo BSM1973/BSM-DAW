@@ -319,18 +319,26 @@ inline bool zeroBlock(const float* data,int samples) noexcept
     return data&&samples>0&&samples<=static_cast<int>(silence.size())&&
            std::memcmp(data,silence.data(),size_t(samples)*sizeof(float))==0;
 }
-inline bool publishSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
-                                std::atomic<std::uint64_t>& rmsRight,
-                                StereoCorrelationAccumulator& correlation,
-                                const float* left,const float* right,int samples) noexcept
+// Only for an already verified pair of unchanged, silent channels.
+inline void publishKnownSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
+                                     std::atomic<std::uint64_t>& rmsRight,
+                                     StereoCorrelationAccumulator& correlation,
+                                     int samples) noexcept
 {
-    if(!zeroBlock(left,samples)||!zeroBlock(right,samples))return false;
     // Keep silent samples in the weighted denominators and retain earlier peaks.
     publishRms(rmsLeft,0.f,samples);
     publishRms(rmsRight,0.f,samples);
     publishCorrelationMean(correlation.leftSquare,0.,samples);
     publishCorrelationMean(correlation.rightSquare,0.,samples);
     publishCorrelationMean(correlation.product,0.,samples);
+}
+inline bool publishSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
+                                std::atomic<std::uint64_t>& rmsRight,
+                                StereoCorrelationAccumulator& correlation,
+                                const float* left,const float* right,int samples) noexcept
+{
+    if(!zeroBlock(left,samples)||!zeroBlock(right,samples))return false;
+    publishKnownSilentStereo(rmsLeft,rmsRight,correlation,samples);
     return true;
 }
 // One pass for ordinary stereo blocks. Publish nothing on outliers so the

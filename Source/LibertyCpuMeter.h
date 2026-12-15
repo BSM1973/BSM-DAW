@@ -53,6 +53,50 @@ struct DeadlineBreakdown {
         else ++within;
     }
 };
+// One serial audio insert per block in the hosted test. Wall time inside
+// the call includes the host wrapper and any preemption, not just plugin DSP.
+struct HostedBlock {
+    std::uint64_t elapsedNs{},calls{},failed{};
+    void add(Clock::duration duration,bool ok) noexcept {
+        elapsedNs+=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count());
+        ++calls;
+        if(!ok)++failed;
+    }
+};
+struct HostedTiming {
+    struct Miss {
+        int frame{};
+        std::uint64_t wallNs{},innerNs{},insertNs{};
+    };
+    std::array<Miss,64> first{};
+    std::uint64_t blocks{},calls{},failed{},invalid{},innerMisses{},wallMisses{};
+    std::uint64_t insertOnly{},otherOnly{},both{},combined{},totalInsertNs{},maxInsertNs{};
+    void observe(int frame,const HostedBlock& block,const Snapshot& before,const Snapshot& after,
+                 std::uint64_t wall,std::uint64_t limit,bool late) noexcept {
+        ++blocks;
+        calls+=block.calls;
+        failed+=block.failed;
+        totalInsertNs+=block.elapsedNs;
+        if(block.elapsedNs>maxInsertNs)maxInsertNs=block.elapsedNs;
+        const auto inner=after.elapsedNs-before.elapsedNs;
+        const auto over=after.overruns-before.overruns;
+        innerMisses+=over;
+        if(after.blocks!=before.blocks+1||block.calls!=1||!limit||block.elapsedNs>inner||
+           inner>wall||over!=std::uint64_t(inner>limit)||(over&&!late)){
+            ++invalid;
+            return;
+        }
+        if(!late)return;
+        if(wallMisses<first.size())first[wallMisses]={frame,wall,inner,block.elapsedNs};
+        ++wallMisses;
+        const bool insertLate=block.elapsedNs>limit;
+        const bool otherLate=wall-block.elapsedNs>limit;
+        if(insertLate&&otherLate)++both;
+        else if(insertLate)++insertOnly;
+        else if(otherLate)++otherOnly;
+        else ++combined;
+    }
+};
 // Test driver only. A quick callback may still finish after its scheduled
 // end during a catch-up. Never add these counts to elapsed-time overruns.
 struct PacedRelease {
