@@ -1231,12 +1231,18 @@ private:
                 if (selector != nullptr && isShowing()){
                     translateAudioControls(*selector);
                     refreshMeasurement(false);
+                }else if(measuring){
+                    // Continue sampling the driver while the operator uses
+                    // the mixer. Do not rebuild a hidden report every second.
+                    auto* device=audioEngine.getDeviceManager().getCurrentAudioDevice();
+                    xrunTracker.observe(device?device->getXRunCount():-1);
                 }
                 refreshMidiInputs();
                 refreshMidiOutputs();
             }
 
             LibertyCpu::DevicePoint marker;
+            LibertyCpu::XRunTracker xrunTracker;
             juce::TextButton measureButton{"Nouvelle mesure"},copyButton{"Copier le bilan"};
             juce::String status=juce::String::fromUTF8("Temps réel  /  Mix Advisor");
             juce::String detail=juce::String::fromUTF8("Lancez une mesure avant la capture et l’écoute A/B.");
@@ -1261,7 +1267,8 @@ private:
                 now.pre=monitor.renderedFrames(false);
                 now.post=monitor.renderedFrames(true);
                 now.switches=monitor.renderedSwitches();
-                now.xruns=device?device->getXRunCount():-1;
+                now.comparedCapture=monitor.lastComparedCapture();
+                now.xruns=xrunTracker.observe(device?device->getXRunCount():-1,begin);
                 now.running=device && audioEngine.isAudioDeviceRunning() &&
                     now.starts==audioEngine.getDeviceStartCount() &&
                     now.stops==audioEngine.getDeviceStopCount();
@@ -1270,7 +1277,7 @@ private:
                 measuring=LibertyCpu::measureInterval(marker,now,d);
                 report.clear();
                 copyButton.setButtonText("Copier le bilan");
-                warning=!measuring||d.misses||d.oversized||d.xruns>0;
+                warning=!measuring||d.misses||d.oversized||d.xruns>0||xrunTracker.lostContinuity();
                 const auto tr=[](const char* t){return juce::String::fromUTF8(t);};
                 const auto num=[](std::uint64_t x){return juce::String((juce::int64)x);};
                 if(!measuring){
@@ -1280,7 +1287,8 @@ private:
                     status=tr("Mesure en cours");
                     detail=tr("En attente des premiers blocs audio…");
                 }else{
-                    const auto xr=d.xruns<0?tr("indisponible"):juce::String(d.xruns);
+                    const auto xr=xrunTracker.lostContinuity()?tr("indéterminés"):
+                        d.xruns<0?tr("indisponible"):juce::String(d.xruns);
                     status=num(d.blocks)+tr(" blocs   ·   Dépassements ")+num(d.misses)+tr("   ·   XRuns ")+xr;
                     detail=tr("Captures ")+num(d.captures)+tr("   ·   A ")+juce::String(d.pre/now.rate,2)
                         +tr(" s   ·   B ")+juce::String(d.post/now.rate,2)+tr(" s   ·   Bascules ")+num(d.switches);
@@ -1291,13 +1299,17 @@ private:
                           <<now.outputs<<" sorties\n"
                           <<tr("Latences déclarées en échantillons, entrée ")<<audioEngine.getInputLatencySamples()
                           <<tr(", sortie ")<<audioEngine.getOutputLatencySamples()<<"\n"
-                          <<status<<"\n"<<detail<<"\n"
+                          <<status<<"\n"<<detail<<"\n";
+                    if(xrunTracker.lostContinuity())
+                        report<<tr("XRuns observés avant interruption du compteur ")<<xrunTracker.observedBeforeGap()
+                              <<tr(". Total inconnu. Relancez une mesure.\n");
+                    report
                           <<tr("Pendant la capture PRE/POST, blocs hors délai ")<<num(d.capture.overruns)
                           <<" / "<<num(d.capture.blocks)<<"\n"
                           <<tr("Pendant la préécoute A/B, blocs hors délai ")<<num(d.preview.overruns)
                           <<" / "<<num(d.preview.blocks)<<"\n"
-                          <<(d.includesComparison()?tr("Capture et bascule A/B observées.")
-                                                   :tr("Essai incomplet. Effectuez une capture et une bascule A/B."))
+                          <<(d.includesComparison()?tr("Signal confirmé en A et en B hors transition sur la même capture.")
+                                                   :tr("Essai incomplet. Capturez puis écoutez A et B sur le même extrait, volume ouvert."))
                           <<"\n"
                           <<tr("Temps audio cumulé ")<<juce::String(double(d.budgetNs)*1.e-9,3)<<" s\n"
                           <<tr("Temps moyen du moteur en % du délai ")<<juce::String(d.averagePercent(),3)<<" %\n"

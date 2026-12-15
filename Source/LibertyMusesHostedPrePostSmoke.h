@@ -80,28 +80,67 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     if(!engine->loadAudioFileIntoTrack(0,wav,error))return fail("WAV load");
     engine->setTrackGain(0,1.f);engine->setTrackPan(0,0.f);engine->setChannelEq(0,false,0.f,0.f,0.f);engine->setChannelCompressor(0,false,-18.f,4.f);
     auto& tap=engine->musesPrePostTap();
-    struct Repeated{std::unique_ptr<PrePostSnapshot> pair=std::make_unique<PrePostSnapshot>();int captures=0;bool valid=true;};
-    Repeated repeated;
+    // Check every output frame, including the initial latency, the 256
+    // samples at each capture boundary and the last partial capture.
+    juce::AudioBuffer<float> block(2,128);
+    struct Repeated {
+        const juce::AudioBuffer<float>& input;
+        const juce::AudioBuffer<float>& output;
+        std::unique_ptr<PrePostSnapshot> pair=std::make_unique<PrePostSnapshot>();
+        int captures=0,checked=0,firstError=-1;
+        bool valid=true;
+        float expected(int ch,int frame) const {
+            return frame<256?0.f:.5f*input.getSample(ch,frame-256);
+        }
+        void check(int frame,float actual,float reference){
+            if(!std::isfinite(actual)||std::abs(actual-reference)>1.e-5f){
+                if(firstError<0)firstError=frame;
+                valid=false;
+            }
+        }
+        void inspect(int end){
+            const auto start=end-output.getNumSamples();
+            if(start!=checked||end>input.getNumSamples()){valid=false;return;}
+            for(int ch=0;ch<2;++ch){
+                const auto* rendered=output.getReadPointer(ch);
+                for(int i=0;i<output.getNumSamples();++i)
+                    check(start+i,rendered[i],expected(ch,start+i));
+            }
+            checked=end;
+        }
+    } repeated{pcm,block};
     if(!tap.arm(0))return fail("arm");
     engine->setCpuProfiling(true,false);engine->resetCpuPerformanceWhileStopped();
-    juce::AudioBuffer<float> block(2,128);
-    const bool ok=engine->renderOfflineForTesting(block,48000.,128,false,[](AudioEngine& e,int,void* context){
+    const bool ok=engine->renderOfflineForTesting(block,48000.,128,false,[](AudioEngine& e,int offset,void* context){
         auto& r=*static_cast<Repeated*>(context);auto& t=e.musesPrePostTap();
+        if(offset)r.inspect(offset);
         if(t.take(*r.pair)){
             ++r.captures;
             const auto& p=*r.pair;
+            const int start=offset-int(prePostFrames);
+            if(start<0||p.firstFrame!=start||p.frames!=prePostFrames||p.rate!=48000.||
+               p.lane!=0||p.captureId!=t.deliveredCount()||offset>r.input.getNumSamples()){
+                r.valid=false;return;
+            }
             double energy=0.;
-            for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<prePostFrames-256;++i){
-                const float a=p.pre[ch][i],b=p.post[ch][i+256];
-                if(!std::isfinite(a)||!std::isfinite(b)||std::abs(a*.5f-b)>1.e-5f)r.valid=false;
+            for(int ch=0;ch<2;++ch)for(int i=0;i<int(prePostFrames);++i){
+                const auto a=p.pre[size_t(ch)][size_t(i)],b=p.post[size_t(ch)][size_t(i)];
+                r.check(start+i,a,r.input.getSample(ch,start+i));
+                r.check(start+i,b,r.expected(ch,start+i));
+                if(i>=256)r.check(start+i,b,.5f*p.pre[size_t(ch)][size_t(i-256)]);
                 energy+=double(a)*a;
             }
-            if(energy<1.)r.valid=false;
-            if(!t.arm(0))r.valid=false;
+            if(energy<1.||!t.arm(0))r.valid=false;
         }
     },&repeated,30);
     tap.cancel();const auto meter=engine->getCpuPerformance();
-    if(!ok||!repeated.valid||repeated.captures<150||meter.blocks==0)return fail("hosted endurance/parity");
+    constexpr int frames=48000*30;
+    if(ok)repeated.inspect(frames);
+    std::printf("MUSES HOSTED PCM: format=%s stereo_frames=%d first_error=%d captures=%d\n",
+                wanted.toRawUTF8(),repeated.checked,repeated.firstError,repeated.captures);
+    if(!ok||!repeated.valid||repeated.captures!=frames/int(prePostFrames)||repeated.checked!=frames||
+       meter.blocks!=frames/128||engine->captureActivity().blocks!=meter.blocks||
+       engine->captureActivity().overruns!=meter.overruns)return fail("hosted endurance/parity");
     const auto aligned=analyzePrePostSnapshot(*repeated.pair,4096,256);
     if(!aligned.available||std::abs(aligned.rmsDeltaDb+6.0205999)>.01||std::abs(aligned.matchedPeakDeltaDb)>.01)return fail("hosted analytical alignment");
     std::printf("MUSES HOSTED PRE/POST: format=%s captures=%d seconds=30 latency=256 delta=%.4f budget_avg=%.4f budget_peak=%.4f deadlines=%llu\n",wanted.toRawUTF8(),repeated.captures,aligned.rmsDeltaDb,meter.averagePercent(),meter.peakPercent(),(unsigned long long)meter.overruns);

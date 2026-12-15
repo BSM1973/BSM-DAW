@@ -13,7 +13,9 @@ class CaptureMonitor final {
     float blend=0.f;
     int owner=0; // control thread only
     int lane=-1;
-    std::uint64_t insertRevision=0;
+    std::uint64_t insertRevision=0,captureId=0;
+    unsigned heardSides=0;
+    std::atomic<std::uint64_t> comparedCapture{0};
     // One audio writer. Count frames actually rendered by target side,
     // including the ramp to that side. UI requests alone do not count.
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
@@ -25,6 +27,7 @@ public:
         return rendered[post?1:0].load(std::memory_order_relaxed);
     }
     std::uint64_t renderedSwitches() const noexcept {return switches.load(std::memory_order_relaxed);}
+    std::uint64_t lastComparedCapture() const noexcept {return comparedCapture.load(std::memory_order_acquire);}
     bool active() const noexcept { return phase.load(std::memory_order_acquire)!=idle; }
     void cancel() noexcept {
         const int old=phase.exchange(stopping);
@@ -37,7 +40,7 @@ public:
         if(!phase.compare_exchange_strong(expected,preparing)){
             // The UI always stops before replacing a capture or changing matching.
             if(owner!=client||(expected!=ready&&expected!=rendering)||
-               lane!=s.lane||insertRevision!=s.insertRevision)return false;
+               lane!=s.lane||insertRevision!=s.insertRevision||captureId!=s.captureId)return false;
             side.store(post);
             return true;
         }
@@ -62,6 +65,7 @@ public:
             }
         }
         lane=s.lane;insertRevision=s.insertRevision;
+        captureId=s.captureId;heardSides=0;
         owner=client;rate=hz;cursor=0;remaining=frames*std::max(size_t(1),size_t(5.*hz)/frames);
         side.store(post);blend=post?1.f:0.f;lastPost=post;
         expected=preparing;
@@ -93,6 +97,7 @@ public:
             }
             if(++cursor==frames)cursor=0;
         }
+        const auto steadyStart=i;
         const auto& selected=samples[post?1:0];
         while(i<count){
             const auto run=std::min(count-i,frames-cursor);
@@ -113,6 +118,18 @@ public:
             if(lastPost!=post){
                 lastPost=post;
                 switches.fetch_add(1,std::memory_order_relaxed);
+            }
+            // Require nonzero digital output outside the crossfade for both
+            // sides of this exact audition. A rapid reversal alone cannot pass.
+            const unsigned bit=post?2u:1u;
+            if(captureId&&gain>0.f&&!(heardSides&bit)){
+                for(auto j=steadyStart;j<count;++j){
+                    if(out[0][j]==0.f&&out[1][j]==0.f)continue;
+                    heardSides|=bit;
+                    if(heardSides==3u&&captureId>comparedCapture.load(std::memory_order_relaxed))
+                        comparedCapture.store(captureId,std::memory_order_release);
+                    break;
+                }
             }
         }
         expected=rendering;

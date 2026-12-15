@@ -1,4 +1,5 @@
 #include "LibertyCpuMeter.h"
+#include "LibertyPacedWait.h"
 #include "AudioCrossfadeCurve.h"
 #include "LibertyDeviceInterval.h"
 #include "LibertyMusesMonitor.h"
@@ -122,7 +123,7 @@ static void checkInsertChanges(){
     b.begin(3,0);b.end(3,0);
     assert(!tap->take(*pair)&&tap->arm(3));
     capture();
-    assert(tap->take(*pair)&&pair->insertsCurrent());
+    assert(tap->take(*pair)&&pair->insertsCurrent()&&pair->captureId==1&&pair->captureId==tap->deliveredCount());
     float l[32]{},r[32]{};
     float* out[]={l,r};
     assert(monitor->listen(1,*pair,0,false,false,48000.));
@@ -140,8 +141,46 @@ static void checkInsertChanges(){
     tap->cancel();
 }
 
+static void checkComparisonCoverage(){
+    using namespace liberty::muses;
+    auto monitor=std::make_unique<CaptureMonitor>();
+    auto pair=std::make_unique<PrePostSnapshot>();
+    pair->captureId=1;pair->rate=48000.;pair->frames=prePostFrames;
+    for(auto& channel:pair->pre)channel.fill(.5f);
+    for(auto& channel:pair->post){
+        channel.fill(-.25f);
+        std::fill_n(channel.data()+224,32,0.f);
+    }
+    float l[32]{},r[32]{};
+    float* out[]={l,r};
+    auto play=[&](bool post,float gain=1.f){
+        assert(monitor->listen(1,*pair,0,false,post,pair->rate));
+        assert(monitor->render(out,2,32,pair->rate,gain));
+    };
+    play(false);play(true);play(false);
+    assert(monitor->renderedSwitches()==2&&!monitor->lastComparedCapture());
+    for(int i=0;i<4;++i)play(true);
+    assert(!monitor->lastComparedCapture()); // exactly 128 transition frames
+    play(true); // first settled block is silent
+    play(true,0.f); // muted master
+    assert(!monitor->lastComparedCapture());
+    play(true);
+    assert(monitor->lastComparedCapture()==1);
+    pair->captureId=2;
+    assert(!monitor->listen(1,*pair,0,false,false,pair->rate));
+    monitor->stop(1);
+    play(true);
+    monitor->stop(1);
+    play(false);
+    assert(monitor->lastComparedCapture()==1); // separate auditions
+    for(int i=0;i<5;++i)play(true);
+    assert(monitor->lastComparedCapture()==2);
+    monitor->stop(1);
+}
+
 int main(){
     checkRegionWindows();
+    checkComparisonCoverage();
     checkInsertChanges();
     for(int i=1;i<=60;++i){
         const double start=i*15360/48000.;
@@ -162,15 +201,32 @@ int main(){
         PacedSchedule schedule;
         auto at=[](int ms){return Clock::time_point{}+std::chrono::milliseconds(ms);};
         // One long block, two fast but late blocks, then recovery.
-        schedule.observe(0,at(0),at(31),at(10),true);
-        schedule.observe(10,at(31),at(32),at(20),false);
-        schedule.observe(20,at(32),at(33),at(30),false);
-        schedule.observe(30,at(33),at(40),at(40),false);
+        schedule.observe(0,at(0),at(31),at(10),true,{at(0),false});
+        schedule.observe(10,at(31),at(32),at(20),false,{at(31),false});
+        schedule.observe(20,at(32),at(33),at(30),false,{at(32),false});
+        schedule.observe(30,at(33),at(40),at(40),false,{at(33),false});
         assert(schedule.blocks==4&&schedule.lateFinishes==3&&schedule.lateAtEntry==2);
         assert(schedule.alsoOverBudget==1&&schedule.longestRun==3&&!schedule.consecutive);
         assert(schedule.worstDelay==std::chrono::milliseconds(21)&&schedule.worstFrame==0);
-        schedule.observe(40,at(49),at(51),at(50),false);
+        schedule.observe(40,at(49),at(51),at(50),false,{at(47),true});
         assert(schedule.lateAtEntry==2&&schedule.lateFinishes==4&&schedule.consecutive==1);
+        schedule.observe(50,at(61),at(62),at(60),false,{at(61),true});
+        schedule.observe(60,at(71),at(72),at(70),false,{at(69),true});
+        assert(schedule.lateAtEntry==4&&schedule.lateBacklog==2&&
+               schedule.lateAfterWait==1&&schedule.lateDuringSetup==1);
+        std::uint64_t target=0;
+        assert(machDeadline(17,100,1,1,target)&&target==117);
+        assert(machDeadline(17,125,125,3,target)&&target==20);
+        assert(machDeadline(17,126,125,3,target)&&target==21);
+        assert(!machDeadline(17,0,1,1,target)&&!machDeadline(17,125,0,1,target));
+        assert(!machDeadline(17,1,1,0,target)&&!machDeadline(17,UINT64_MAX,1,3,target));
+        assert(!machDeadline(UINT64_MAX,1,1,1,target));
+        PacedWait timer(true);
+        const auto due=Clock::now()+std::chrono::milliseconds(2);
+        assert(timer.until(due).at>=due);
+        const auto late=timer.until(due);
+        assert(!late.waited&&late.at>=due&&timer.waits+timer.skipped==2);
+
     }
     DeadlineBreakdown d;
     d.classify(7,1007,1000);d.classify(7,1008,1000);
@@ -184,6 +240,13 @@ int main(){
     for(int i=0;i<10;++i)trace.observe(i*32,before,after,15,950,1000);
     assert(trace.total()==10&&trace.within==10&&trace.first.back().frame==224);
     assert(trace.first[0].wallNs==1300&&trace.first[0].cpuNs==935&&trace.first[0].limitNs==1000);
+    XRunTracker driver;
+    assert(driver.observe(7,true)==7&&driver.observe(10)==10);
+    assert(driver.observe(1)==-1&&driver.observe(7)==-1&&driver.observe(20)==-1);
+    assert(driver.lostContinuity()&&driver.observedBeforeGap()==3);
+    assert(driver.observe(6,true)==6&&!driver.lostContinuity());
+    assert(driver.observe(-1)==-1&&driver.observe(8)==-1&&driver.lostContinuity());
+    assert(driver.observe(-1,true)==-1&&driver.observe(7)==-1&&!driver.lostContinuity());
     DevicePoint a;
     a.rate=192000.;a.frames=32;a.running=true;a.outputs=2;a.xruns=7;
     a.cpu={30,600,3000,0,2};a.pre=2048;a.post=512;a.captures=2;
@@ -199,6 +262,9 @@ int main(){
     a.capture={10,1};b.capture={14,2};
     assert(measureInterval(a,b,result)&&!result.includesComparison());
     a.preview={8,1};b.preview={13,1};
+    b.comparedCapture=a.captures;
+    assert(measureInterval(a,b,result)&&!result.includesComparison()); // older capture
+    b.comparedCapture=b.captures;
     assert(measureInterval(a,b,result)&&result.includesComparison());
     assert(result.capture.blocks==4&&result.capture.overruns==1);
     assert(result.preview.blocks==5&&!result.preview.overruns);

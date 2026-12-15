@@ -1,5 +1,6 @@
 #include <set>
 #include "AudioEngine.h"
+#include "LibertyPacedWait.h"
 #include <type_traits>
 #include "PolyphonicStepGridTransport.h"
 #include "AudioCrossfadeCurve.h"
@@ -2315,8 +2316,11 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; };
     std::array<DeadlineSample,64> deadlineSamples{};
     LibertyCpu::PacedSchedule schedule;
+    LibertyCpu::PacedWait pacer(pacedSeconds>0);
     std::uint64_t cpuOver=0,cpuUnavailable=0;
-    const auto soakStart=std::chrono::steady_clock::now();double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
+    const auto soakStart=LibertyCpu::Clock::now();
+    LibertyCpu::PacedRelease releaseTime{soakStart,false};
+    double callbackSeconds=0.,maxCallbackSeconds=0.;std::uint64_t overruns=0;
     for (int offset = 0; offset < totalFrames; offset += blockSamples)
     {
         if(beforeBlock)beforeBlock(*this,offset,hookContext);
@@ -2353,13 +2357,17 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         if(timing)timing->observe(offset,prior,getCpuPerformance(),threadStart,threadEnd,
                                   LibertyCpu::budgetFor(renderSampleRate,count));
         expectedPosition=before+count;
+        if(usedParallel&&offlineAdaptive){
+            const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(LibertyCpu::Clock::now()-started).count();
+            offlineCooldown.observe(static_cast<std::uint64_t>(elapsed),LibertyCpu::budgetFor(renderSampleRate,count));
+        }
         if(pacedSeconds>0){
             const double elapsed=std::chrono::duration<double>(callbackEnd-callbackStart).count();
             callbackSeconds+=elapsed;maxCallbackSeconds=std::max(maxCallbackSeconds,elapsed);
             const auto deadline=soakStart+std::chrono::duration_cast<LibertyCpu::Clock::duration>(
                 std::chrono::duration<double>((offset+count)/renderSampleRate));
             const bool overBudget=elapsed>count/renderSampleRate;
-            schedule.observe(offset,callbackStart,callbackEnd,deadline,overBudget);
+            schedule.observe(offset,callbackStart,callbackEnd,deadline,overBudget,releaseTime);
             if(overBudget){
                 ++overruns;
                 const double cpu=threadStart>=0&&threadEnd>=threadStart?double(threadEnd-threadStart)*1.e-9:-1.;
@@ -2371,15 +2379,11 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
             if(!dynamicOk)break;
-            std::this_thread::sleep_until(deadline);
             if(offset==0||((offset+count)/int(renderSampleRate*60)!=offset/int(renderSampleRate*60)))
                 std::fprintf(stderr,"group_soak_progress,%.3f,%.3f,%llu\n",(offset+count)/renderSampleRate,callbackSeconds,(unsigned long long)overruns);
+            releaseTime=pacer.until(deadline);
         }
         if(pdcPlanRejected){dynamicOk=false;break;}
-        if(usedParallel&&offlineAdaptive){
-            const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(LibertyCpu::Clock::now()-started).count();
-            offlineCooldown.observe(static_cast<std::uint64_t>(elapsed),LibertyCpu::budgetFor(renderSampleRate,count));
-        }
     }
     if(pacedSeconds>0){
         const double soakElapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count();
@@ -2390,7 +2394,11 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
         std::fprintf(stderr,"group_soak_budget,wall_misses=%llu,cpu_over=%llu,cpu_within=%llu,cpu_unknown=%llu,timing=%s\n",
             (unsigned long long)overruns,(unsigned long long)cpuOver,
             (unsigned long long)(overruns-cpuOver-cpuUnavailable),(unsigned long long)cpuUnavailable,
-            !dynamicOk?"INVALID":overruns?"OPEN":"NO_MISSES_OBSERVED");
+            !dynamicOk?"INVALID":(overruns||schedule.lateFinishes)?"OPEN":"NO_MISSES_OBSERVED");
+        std::fprintf(stderr,"group_soak_pacing,method=%s,waits=%llu,skipped_waits=%llu,fallbacks=%llu,late_after_wait=%llu,late_backlog=%llu,late_during_setup=%llu\n",
+            pacer.method(),(unsigned long long)pacer.waits,(unsigned long long)pacer.skipped,(unsigned long long)pacer.fallbacks,
+            (unsigned long long)schedule.lateAfterWait,(unsigned long long)schedule.lateBacklog,
+            (unsigned long long)schedule.lateDuringSetup);
         std::fprintf(stderr,"group_soak_schedule,blocks=%llu,late_finishes=%llu,late_at_entry=%llu,also_over_budget=%llu,longest_run=%llu,worst_delay_ms=%.6f,worst_frame=%d\n",
             (unsigned long long)schedule.blocks,(unsigned long long)schedule.lateFinishes,
             (unsigned long long)schedule.lateAtEntry,(unsigned long long)schedule.alsoOverBudget,

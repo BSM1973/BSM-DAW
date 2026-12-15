@@ -55,17 +55,29 @@ struct DeadlineBreakdown {
 };
 // Test driver only. A quick callback may still finish after its scheduled
 // end during a catch-up. Never add these counts to elapsed-time overruns.
+struct PacedRelease {
+    Clock::time_point at{};
+    bool waited=false;
+};
 struct PacedSchedule {
     std::uint64_t blocks=0,lateFinishes=0,lateAtEntry=0,alsoOverBudget=0;
     std::uint64_t consecutive=0,longestRun=0;
+    std::uint64_t lateAfterWait=0,lateBacklog=0,lateDuringSetup=0;
     Clock::duration worstDelay{};
     int worstFrame=-1;
     void observe(int frame,Clock::time_point start,Clock::time_point end,
-                 Clock::time_point deadline,bool overBudget) noexcept {
+                 Clock::time_point deadline,bool overBudget,PacedRelease release) noexcept {
         ++blocks;
         if(end<=deadline){consecutive=0;return;}
         ++lateFinishes;
-        if(start>deadline)++lateAtEntry;
+        if(start>deadline){
+            ++lateAtEntry;
+            // Partition by the first observed point past the block end.
+            // These are observations in the driver, not device XRuns.
+            if(release.at<=deadline)++lateDuringSetup;
+            else if(release.waited)++lateAfterWait;
+            else ++lateBacklog;
+        }
         if(overBudget)++alsoOverBudget;
         if(++consecutive>longestRun)longestRun=consecutive;
         if(end-deadline>worstDelay){worstDelay=end-deadline;worstFrame=frame;}

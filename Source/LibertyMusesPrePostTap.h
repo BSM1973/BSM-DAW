@@ -16,7 +16,7 @@ struct PrePostSnapshot{
     std::int64_t firstFrame=0;
     size_t frames=0;
     std::array<std::array<float,prePostFrames>,2> pre{},post{};
-    std::uint64_t insertRevision=0;
+    std::uint64_t insertRevision=0,captureId=0;
     bool insertsCurrent() const noexcept {
         return insertRevision==LibertyAudioInsertRevision::read(lane);
     }
@@ -132,7 +132,7 @@ public:
             phase.store(idle,std::memory_order_release);
             return false;
         }
-        delivered.fetch_add(1,std::memory_order_relaxed);
+        output.captureId=delivered.fetch_add(1,std::memory_order_relaxed)+1;
         phase.store(idle,std::memory_order_release);return true;
     }
 };

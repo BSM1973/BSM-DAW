@@ -51,6 +51,7 @@ struct MonitorCallbackProbe {
         constexpr int interval=1024, frames=64*interval;
         const auto preStart=m.renderedFrames(false),postStart=m.renderedFrames(true);
         const auto switchesStart=m.renderedSwitches();
+        if(!pair->captureId||m.lastComparedCapture()>=pair->captureId)return false;
         e.resetCpuPerformanceWhileStopped();
         for(int p=0;p<frames;p+=block){
             callback(&idleTime,p);
@@ -87,6 +88,7 @@ struct MonitorCallbackProbe {
         preview=e.getCpuPerformance();
         const auto marked=e.previewActivity();
         if(marked.blocks!=preview.blocks||marked.overruns!=preview.overruns||e.captureActivity().blocks)return false;
+        if(m.lastComparedCapture()!=pair->captureId)return false;
         if(m.renderedFrames(false)-preStart!=frames/2||m.renderedFrames(true)-postStart!=frames/2||
            m.renderedSwitches()-switchesStart!=63)return false;
         if(idle.blocks!=std::uint64_t(frames/block)||preview.blocks!=idle.blocks||switches!=63)return false;
