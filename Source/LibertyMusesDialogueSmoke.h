@@ -696,8 +696,21 @@ inline bool runDialogueSmoke(){
                     2.f*data->getSample(channels==1?0:ch,i-first):0.f;
                 if(baseline.getSample(ch,i)!=expected)return fail("native PCM summing or source bounds");
             }
+            for(float balance:{-1.f,-.5f,.5f,1.f}){
+                b.clipGain=.5f;b.clipPan=balance;
+                if(!engine.replaceArrangementAudioClips(0,{a,b})||
+                   !engine.renderOfflineForTesting(baseline,hz,128,false))return fail("native balance render");
+                for(int ch=0;ch<2;++ch){
+                    const float scale=.5f*(1.f-std::max(0.f,ch==0?balance:-balance));
+                    for(int i=0;i<frames;++i){
+                        const float x=i>=first&&i<first+length?
+                            data->getSample(channels==1?0:ch,i-first):0.f;
+                        if(baseline.getSample(ch,i)!=x+x*scale)return fail("native gain and balance");
+                    }
+                }
+            }
         }
-        std::printf("MUSES NATIVE PCM: layered mono/stereo exact at four rates, source tails silent\n");
+        std::printf("MUSES NATIVE PCM: layered mono/stereo gain and balance exact at four rates, source tails silent\n");
         // Compare indexed playback against a full scan. Swapping two
         // isolated regions disables the index without changing the mix.
         baseline.setSize(2,8192);captured.setSize(2,8192);

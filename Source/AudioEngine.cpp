@@ -2638,15 +2638,21 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             const bool fixedLevel=!auditionRamp&&!smooth&&!gainCurve&&!panCurve&&
                 fi<=0.&&fo<=0.&&crossInEnd<=crossInStart&&crossOutEnd<=crossOutStart;
             if(fixedLevel&&!warpActive&&!clipReversed&&pitch==0.&&sourceRate==rate&&
-               offsetSeconds==0.&&trimStart==0.&&trimEnd==audioBuffer->getNumSamples()&&
-               leftGain==1.f&&rightGain==1.f)
+               offsetSeconds==0.&&trimStart==0.&&trimEnd==audioBuffer->getNumSamples())
             {
                 // A region may extend beyond its PCM. Bound before narrowing.
                 if(sourceOffset<audioBuffer->getNumSamples()){
                     const int start=static_cast<int>(sourceOffset);
                     const int count=std::min(samplesToMix,audioBuffer->getNumSamples()-start);
-                    if(leftOut)juce::FloatVectorOperations::add(leftOut+outputOffset,leftSource+start,count);
-                    if(rightOut)juce::FloatVectorOperations::add(rightOut+outputOffset,rightSource+start,count);
+                    const auto mixChannel=[&](float* out,const float* source,float level){
+                        if(!out)return;
+                        if(level==1.f)
+                            juce::FloatVectorOperations::add(out+outputOffset,source+start,count);
+                        else
+                            juce::FloatVectorOperations::addWithMultiply(out+outputOffset,source+start,level,count);
+                    };
+                    mixChannel(leftOut,leftSource,leftGain);
+                    mixChannel(rightOut,rightSource,rightGain);
                 }
                 continue;
             }
