@@ -163,7 +163,7 @@ private:
         setStatus(juce::String::fromUTF8(post?"B — POST · extrait en boucle, 5 s max.":"A — PRE · extrait en boucle, 5 s max."));
     }
     void clearResult(){
-        stopMonitor();pcm.reset();boundFader={};
+        stopMonitor();pendingCapture.reset();pcm.reset();boundFader={};
         advisorWindow.reset();
         report={};capturedAdvice={};
         requestedTrackCount=-1;requestedTopology.reset();
@@ -205,7 +205,15 @@ private:
         const auto topology=controls.topologyRevision?controls.topologyRevision():std::optional<std::uint64_t>{};
         if(controls.bindFader&&topology&&selected>=0&&selected<count)
             boundFader=controls.bindFader(selected);
-        if(selected<0||selected>=count||(controls.topologyRevision&&!topology)||!controls.arm(selected)){setStatus(juce::String::fromUTF8("Capture indisponible : vérifiez la lecture et la piste."));refresh();return;}
+        if(selected<0||selected>=count||(controls.topologyRevision&&!topology)){
+            setStatus(juce::String::fromUTF8("Piste indisponible. Vérifiez le projet."));refresh();return;
+        }
+        // Reuse a single destination for all polls of this request.
+        auto destination=std::make_shared<PrePostSnapshot>();
+        if(!controls.arm(selected)){
+            boundFader={};setStatus(juce::String::fromUTF8("Capture indisponible. Vérifiez la lecture et la piste."));refresh();return;
+        }
+        pendingCapture=std::move(destination);
         requestedTrackCount=count;requestedTopology=topology;
         discard=false;waiting=true;requestedLane=selected;requestedDelay=size_t(delaySamples.getValue());deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         setStatus(juce::String::fromUTF8("Capture de 8 192 échantillons en cours…"));refresh();
@@ -213,8 +221,8 @@ private:
     void timerCallback()override{
         if(!captureTopologyCurrent()){invalidateTopology();return;}
         if(waiting){
-            auto snapshot=std::make_shared<PrePostSnapshot>();
-            if(controls.take(*snapshot)){
+            if(controls.take(*pendingCapture)){
+                auto snapshot=std::move(pendingCapture);
                 waiting=false;
                 if(snapshot->lane!=requestedLane){setStatus("Capture incompatible.");refresh();return;}
                 const size_t delay=requestedDelay;
@@ -276,6 +284,7 @@ private:
         if(advice.getText()!=message)advice.setText(message,false);repaint();
     }
     std::function<bool(double)> boundFader;
+    std::shared_ptr<PrePostSnapshot> pendingCapture;
     std::shared_ptr<const PrePostSnapshot> pcm;
     int undoLane=-1,redoLane=-1;
     juce::TextButton playA,playB,stopAudio,undoGain,redoGain;

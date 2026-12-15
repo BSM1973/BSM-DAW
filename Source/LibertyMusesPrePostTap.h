@@ -22,7 +22,7 @@ class PrePostTap final{
     static_assert(std::atomic<int>::is_always_lock_free,"tap state must be lock-free");
     std::atomic<int> phase{idle},lane{-1};
     PrePostSnapshot data;
-    size_t pending=0;
+    size_t pending=0,unchangedPrefix=0;
     std::uint64_t insertRevision=0;
     std::atomic<std::uint64_t> delivered{0};
     void publish(Phase next)noexcept{
@@ -41,6 +41,14 @@ public:
         data.frames=0;data.rate=0.;data.firstFrame=0;pending=0;
         insertRevision=LibertyAudioInsertRevision::read(selected);
         phase.store(armed,std::memory_order_release);return true;
+    }
+    // The device is about to resume callback processing. A partial
+    // excerpt cannot span two device runs, even at the same sample rate.
+    void restartPending()noexcept{
+        int expected=armed;
+        if(!phase.compare_exchange_strong(expected,writing,std::memory_order_acq_rel))return;
+        data.frames=0;pending=0;
+        publish(armed);
     }
     void cancel()noexcept{
         auto state=phase.load(std::memory_order_acquire);
@@ -67,7 +75,7 @@ public:
         }
         // Never join excerpts across seeks, loops, missing blocks or rate changes.
         if(data.frames&& (data.rate!=rate||position!=data.firstFrame+int64_t(data.frames)))data.frames=0;
-        if(!data.frames){data.firstFrame=position;data.rate=rate;}
+        if(!data.frames){data.firstFrame=position;data.rate=rate;unchangedPrefix=0;}
         pending=std::min(size_t(frames),prePostFrames-data.frames);
         for(size_t ch=0;ch<2;++ch)std::copy_n(pcm[channels==1?0:ch],pending,data.pre[ch].data()+data.frames);
         return pending;
@@ -79,25 +87,39 @@ public:
         data.frames=0;pending=0;
         publish(armed);
     }
-    void end(size_t count,const float* const* pcm,int channels,int frames)noexcept{
+    void end(size_t count,const float* const* pcm,int channels,int frames,bool unchanged=false)noexcept{
         if(!count)return;
         if(phase.load(std::memory_order_relaxed)==cancelling){pending=0;publish(idle);return;}
         if(count!=pending||!pcm||channels<1||channels>2||frames<=0||size_t(frames)<count||!pcm[0]||(channels==2&&!pcm[1])){
             pending=0;publish(idle);return;
         }
-        for(size_t ch=0;ch<2;++ch)std::copy_n(pcm[channels==1?0:ch],count,data.post[ch].data()+data.frames);
+        // The engine can guarantee untouched PCM only for a neutral strip
+        // without inserts. Once processing starts, retain every POST block
+        // through completion, including any subsequent neutral blocks.
+        if(unchanged&&unchangedPrefix==data.frames)unchangedPrefix+=count;
+        else for(size_t ch=0;ch<2;++ch)
+            std::copy_n(pcm[channels==1?0:ch],count,data.post[ch].data()+data.frames);
         data.frames+=count;pending=0;
         publish(data.frames==prePostFrames?ready:armed);
     }
     std::uint64_t deliveredCount()const noexcept{return delivered.load(std::memory_order_relaxed);}
     bool take(PrePostSnapshot& output)noexcept{
+        if(!isReady())return false;
         int expected=ready;
         if(!phase.compare_exchange_strong(expected,reading,std::memory_order_acq_rel))return false;
         if(insertRevision!=LibertyAudioInsertRevision::read(data.lane)){
             phase.store(idle,std::memory_order_release);
             return false;
         }
-        output=data;
+        // Materialise independent PRE and POST arrays off the audio thread.
+        output.lane=data.lane;output.rate=data.rate;output.firstFrame=data.firstFrame;
+        output.frames=data.frames;output.pre=data.pre;
+        for(size_t ch=0;ch<2;++ch){
+            auto* dst=output.post[ch].data();
+            if(unchangedPrefix)std::copy_n(data.pre[ch].data(),unchangedPrefix,dst);
+            if(unchangedPrefix<data.frames)
+                std::copy_n(data.post[ch].data()+unchangedPrefix,data.frames-unchangedPrefix,dst+unchangedPrefix);
+        }
         delivered.fetch_add(1,std::memory_order_relaxed);
         phase.store(idle,std::memory_order_release);return true;
     }

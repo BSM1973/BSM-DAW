@@ -434,6 +434,25 @@ inline bool runDialogueSmoke(){
             if(tap.take(*pair)||tap.isBusy()||tap.isReady())return fail("stale ready insert capture");
             std::printf("MUSES INSERT CAPTURE: restart, ready discard and transient fader invalidation passed\n");
         }
+        // Use the real strip on just the middle part of one capture.
+        // The neutral prefix and tail must be identical to the dry render.
+        if(!engine.renderOfflineForTesting(baseline,48000.,32,false)||
+           !tap.arm(0)||!engine.renderOfflineForTesting(captured,48000.,32,false,
+               [](AudioEngine& e,int offset,void*){
+                   if(offset==1024)e.setChannelInputGainDb(0,-6.f);
+                   if(offset==4096)e.setChannelInputGainDb(0,0.f);
+               },nullptr)||!tap.take(*pair)||pair->firstFrame!=0||pair->frames!=prePostFrames)
+            return fail("mid-capture strip transition");
+        const auto attenuation=juce::Decibels::decibelsToGain(-6.f);
+        if(baseline.getMagnitude(0,1024,3072)<.1f)return fail("silent strip reference");
+        for(int ch=0;ch<2;++ch)for(int i=0;i<int(prePostFrames);++i){
+            const auto dry=baseline.getSample(ch,i),wet=captured.getSample(ch,i);
+            const auto expected=dry*((i>=1024&&i<4096)?attenuation:1.f);
+            if(!std::isfinite(dry)||!std::isfinite(wet)||std::abs(wet-expected)>1.e-6f||
+               pair->pre[size_t(ch)][size_t(i)]!=dry||pair->post[size_t(ch)][size_t(i)]!=wet)
+                return fail("mid-capture PRE/POST PCM");
+        }
+        std::printf("MUSES CAPTURE: neutral, -6 dB, neutral verified against stereo render across 8192 frames\n");
         engine.setCpuProfiling(true,false);
         std::uint64_t playbackMiss=0,captureMiss=0,idleMiss=0,previewMiss=0;
         for(int rate:{48000,44100,96000,192000})for(int block:{32,64,128,256,512}){
@@ -444,7 +463,12 @@ inline bool runDialogueSmoke(){
             LibertyCpu::DeadlineBreakdown timing[4]{};
             if(!engine.renderOfflineForTesting(baseline,rate,block,false,nullptr,nullptr,0,&timing[0]))return fail("pre/post perf baseline");
             const auto off=engine.getCpuPerformance();
-            struct Repeated{PrePostSnapshot* pair;int count=0;bool valid=true;} repeated{pair.get()};
+            if(engine.captureActivity().blocks||engine.previewActivity().blocks)return fail("playback counted as analysis");
+            struct Repeated{
+                PrePostSnapshot* pair;
+                const juce::AudioBuffer<float>* reference;
+                int count=0;bool valid=true;
+            } repeated{pair.get(),&baseline};
             engine.resetCpuPerformanceWhileStopped();
             const auto deliveredBefore=tap.deliveredCount();
             if(!tap.arm(0)||!engine.renderOfflineForTesting(captured,rate,block,false,
@@ -454,12 +478,18 @@ inline bool runDialogueSmoke(){
                         ++r.count;
                         if(r.pair->frames!=prePostFrames||r.pair->lane!=0||
                            r.pair->firstFrame+int64_t(prePostFrames)!=offset||r.pair->rate!=e.getSampleRate())r.valid=false;
-                        for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<prePostFrames;++i)
-                            if(!std::isfinite(r.pair->pre[ch][i])||r.pair->pre[ch][i]!=r.pair->post[ch][i])r.valid=false;
+                        if(offset<int(prePostFrames)||offset>r.reference->getNumSamples()){r.valid=false;return;}
+                        for(size_t ch=0;ch<2;++ch)for(size_t i=0;i<prePostFrames;++i){
+                            const float ref=r.reference->getSample(int(ch),offset-int(prePostFrames)+int(i));
+                            if(!std::isfinite(ref)||ref!=r.pair->pre[ch][i]||ref!=r.pair->post[ch][i])r.valid=false;
+                        }
                         if(!t.arm(0))r.valid=false;
                     }
                 },&repeated,0,&timing[1]))return fail("pre/post perf repeated capture");
             const auto on=engine.getCpuPerformance();tap.cancel();
+            const auto marked=engine.captureActivity();
+            if(marked.blocks!=on.blocks||marked.overruns!=on.overruns||engine.previewActivity().blocks)
+                return fail("capture callback accounting");
             if(tap.deliveredCount()-deliveredBefore!=std::uint64_t(repeated.count))return fail("delivered capture accounting");
             if(!repeated.valid||repeated.count<5||off.blocks==0||off.blocks!=on.blocks)return fail("pre/post repeated count");
             // With a neutral strip, every captured PCM sample must remain unchanged.

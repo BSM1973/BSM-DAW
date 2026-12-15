@@ -5,6 +5,7 @@ namespace LibertyCpu {
 // UI snapshots only. No live meter reset and no device changes.
 struct DevicePoint {
     Snapshot cpu{};
+    Counts capture{},preview{};
     std::uint64_t starts{},stops{},oversized{},captures{},pre{},post{},switches{};
     double rate{};
     int frames{},outputs{},xruns=-1;
@@ -14,12 +15,16 @@ struct DevicePoint {
     }
 };
 struct DeviceInterval {
+    Counts capture{},preview{};
     std::uint64_t blocks{},elapsedNs{},budgetNs{},misses{},oversized{},captures{},pre{},post{},switches{};
     int xruns=-1;
     double averagePercent() const noexcept {
         return budgetNs?100.*double(elapsedNs)/double(budgetNs):0.;
     }
     bool hasData() const noexcept {return blocks>0 && budgetNs>0;}
+    bool includesComparison() const noexcept {
+        return captures&&capture.blocks&&pre&&post&&preview.blocks&&switches;
+    }
 };
 inline bool measureInterval(const DevicePoint& a,const DevicePoint& b,DeviceInterval& out) noexcept {
     out={};
@@ -28,7 +33,10 @@ inline bool measureInterval(const DevicePoint& a,const DevicePoint& b,DeviceInte
        b.cpu.blocks<a.cpu.blocks||b.cpu.elapsedNs<a.cpu.elapsedNs||
        b.cpu.budgetNs<a.cpu.budgetNs||b.cpu.overruns<a.cpu.overruns||
        b.oversized<a.oversized||b.captures<a.captures||b.pre<a.pre||b.post<a.post||
-       b.switches<a.switches)return false;
+       b.switches<a.switches||b.capture.blocks<a.capture.blocks||b.capture.overruns<a.capture.overruns||
+       b.preview.blocks<a.preview.blocks||b.preview.overruns<a.preview.overruns)return false;
+    out.capture={b.capture.blocks-a.capture.blocks,b.capture.overruns-a.capture.overruns};
+    out.preview={b.preview.blocks-a.preview.blocks,b.preview.overruns-a.preview.overruns};
     out.blocks=b.cpu.blocks-a.cpu.blocks;
     out.elapsedNs=b.cpu.elapsedNs-a.cpu.elapsedNs;
     out.budgetNs=b.cpu.budgetNs-a.cpu.budgetNs;

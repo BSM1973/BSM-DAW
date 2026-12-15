@@ -57,6 +57,7 @@ struct MonitorCallbackProbe {
             if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
         }
         idle=e.getCpuPerformance();
+        if(e.previewActivity().blocks||e.captureActivity().blocks)return false;
         e.resetCpuPerformanceWhileStopped();
         int switches=0;
         for(int p=0;p<frames;p+=block){
@@ -84,6 +85,8 @@ struct MonitorCallbackProbe {
             }
         }
         preview=e.getCpuPerformance();
+        const auto marked=e.previewActivity();
+        if(marked.blocks!=preview.blocks||marked.overruns!=preview.overruns||e.captureActivity().blocks)return false;
         if(m.renderedFrames(false)-preStart!=frames/2||m.renderedFrames(true)-postStart!=frames/2||
            m.renderedSwitches()-switchesStart!=63)return false;
         if(idle.blocks!=std::uint64_t(frames/block)||preview.blocks!=idle.blocks||switches!=63)return false;

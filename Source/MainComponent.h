@@ -1253,6 +1253,8 @@ private:
                 now.frames=audioEngine.getBufferSize();
                 now.outputs=audioEngine.getOutputChannels();
                 now.cpu=audioEngine.getCpuPerformance();
+                now.capture=audioEngine.captureActivity();
+                now.preview=audioEngine.previewActivity();
                 now.oversized=audioEngine.getOversizedCallbackCount();
                 now.captures=audioEngine.musesPrePostTap().deliveredCount();
                 auto& monitor=audioEngine.musesMonitor();
@@ -1290,10 +1292,17 @@ private:
                           <<tr("Latences déclarées en échantillons, entrée ")<<audioEngine.getInputLatencySamples()
                           <<tr(", sortie ")<<audioEngine.getOutputLatencySamples()<<"\n"
                           <<status<<"\n"<<detail<<"\n"
+                          <<tr("Pendant la capture PRE/POST, blocs hors délai ")<<num(d.capture.overruns)
+                          <<" / "<<num(d.capture.blocks)<<"\n"
+                          <<tr("Pendant la préécoute A/B, blocs hors délai ")<<num(d.preview.overruns)
+                          <<" / "<<num(d.preview.blocks)<<"\n"
+                          <<(d.includesComparison()?tr("Capture et bascule A/B observées.")
+                                                   :tr("Essai incomplet. Effectuez une capture et une bascule A/B."))
+                          <<"\n"
                           <<tr("Temps audio cumulé ")<<juce::String(double(d.budgetNs)*1.e-9,3)<<" s\n"
                           <<tr("Temps moyen du moteur en % du délai ")<<juce::String(d.averagePercent(),3)<<" %\n"
                           <<tr("Blocs au-delà de la capacité préparée ")<<num(d.oversized)<<"\n"
-                          <<tr("Mesures globales du moteur. XRuns fournis par le pilote.\n")
+                          <<tr("Les dépassements concernent le bloc audio entier. XRuns fournis par le pilote.\n")
                           <<tr("Durées A/B rendues, transitions incluses. Sortie physique non vérifiée.");
                 }
                 copyButton.setEnabled(measuring&&d.hasData());

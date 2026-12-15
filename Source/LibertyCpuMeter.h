@@ -73,12 +73,36 @@ public:
     }
     void reset() noexcept {blocks.store(0);elapsed.store(0);budget.store(0);peak.store(0);overruns.store(0);}
 };
+// Subsets of the global callback count. These record which audio work
+// took place, not the cause of an overrun. Same clock and deadline as Meter.
+struct Counts {
+    std::uint64_t blocks{},overruns{};
+};
+class Activity {
+    std::atomic<std::uint64_t> blocks{0},overruns{0};
+public:
+    void record(bool late) noexcept {
+        // Only the callback writes while running.
+        if(late)overruns.store(overruns.load(std::memory_order_relaxed)+1,std::memory_order_relaxed);
+        blocks.store(blocks.load(std::memory_order_relaxed)+1,std::memory_order_release);
+    }
+    Counts snapshot() const noexcept {
+        return {blocks.load(std::memory_order_acquire),overruns.load(std::memory_order_relaxed)};
+    }
+    void reset() noexcept {blocks.store(0);overruns.store(0);}
+};
 class Scope {
     Meter* meter;std::uint64_t budget;Clock::time_point start;
+    Activity* activity=nullptr;
 public:
     Scope(Meter* target,std::uint64_t limit) noexcept:meter(limit?target:nullptr),budget(limit),start(meter?Clock::now():Clock::time_point{}){}
+    void mark(Activity& tag) noexcept {activity=&tag;}
     ~Scope() noexcept {
-        if(meter){const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();meter->add(ns>0?static_cast<std::uint64_t>(ns):0,budget);}
+        if(!meter)return;
+        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
+        const auto elapsed=ns>0?static_cast<std::uint64_t>(ns):0;
+        meter->add(elapsed,budget);
+        if(activity)activity->record(elapsed>budget);
     }
     Scope(const Scope&)=delete;Scope& operator=(const Scope&)=delete;
 };

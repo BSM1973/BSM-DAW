@@ -2401,6 +2401,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
 void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
     if (device == nullptr) return;
+    prePostAnalysis.restartPending();
     offlinePdcActive=false; // No unvalidated PDC in hardware playback.
     const double newRate = device->getCurrentSampleRate();
     const double oldRate = sampleRate.exchange(newRate);
@@ -3291,8 +3292,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             if(outputChannelData[ch])
                 juce::FloatVectorOperations::multiply(
                     outputChannelData[ch],safeAuditionMaster,numSamples);
-        if(captureMonitor->active()&&isAudioDeviceRunning()&&!isPlaying()&&!isInputMonitoringEnabled()&&!isStepPreviewPlaying())
-            captureMonitor->render(outputChannelData,numOutputChannels,numSamples,getSampleRate(),safeAuditionMaster);
+        if(captureMonitor->active()&&isAudioDeviceRunning()&&!isPlaying()&&!isInputMonitoringEnabled()&&!isStepPreviewPlaying()&&
+           captureMonitor->render(outputChannelData,numOutputChannels,numSamples,getSampleRate(),safeAuditionMaster))
+            callbackCpu.mark(cpuPreview);
         masterAnalysis.capture(outputChannelData,numOutputChannels,numSamples);
         meterIdleOutput();
         return;
@@ -3353,6 +3355,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         }
         {
             const auto musesCapture=prePostAnalysis.begin(trackIndex,rate,position,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
+            if(musesCapture)callbackCpu.mark(cpuCapture);
             // Built-in channel strip: input -> high-pass -> three-band EQ -> gate -> compressor -> inserts.
             const float inputDb=track.inputGainDb.load();
             const float input=inputDb==0.f?1.f:juce::Decibels::decibelsToGain(inputDb);
@@ -3368,7 +3371,8 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             const float highAlpha=eqOn?std::exp(-6.2831853f*4000.f/(float)rate):0.f;
             // Neutral strip: do not rewrite unity PCM. Keep the same per-sample
             // envelope update so subsequent gate/compressor activation is unchanged.
-            if(input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn){
+            const bool neutralStrip=input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn;
+            if(neutralStrip){
                 const float* left=trackBus.getReadPointer(0);
                 const float* right=insertChannels>1?trackBus.getReadPointer(1):nullptr;
                 // A zero detector stays at zero. Never skip release of a prior
@@ -3403,12 +3407,14 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 }
             }
             bool insertsComplete=true;
-            LibertyInsertPresence::visit(pluginHost.realtimeInsertMask(trackIndex,false),
-                oneKnob.realtimeInsertMask(trackIndex,false),
+            const auto hostedMask=pluginHost.realtimeInsertMask(trackIndex,false);
+            const auto knobMask=oneKnob.realtimeInsertMask(trackIndex,false);
+            LibertyInsertPresence::visit(hostedMask,knobMask,
                 [&](int slot){if(!pluginHost.processAudioEffectSlot(trackIndex,slot,trackBus))insertsComplete=false;},
                 [&](int slot){if(!oneKnob.processInsertSlot(trackIndex,slot,trackBus))insertsComplete=false;});
             if(insertsComplete)
-                prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples);
+                prePostAnalysis.end(musesCapture,trackBus.getArrayOfReadPointers(),insertChannels,numSamples,
+                                    neutralStrip&&!(hostedMask|knobMask));
             else
                 prePostAnalysis.discardBlock(musesCapture);
             // Post channel processing and post-inserts; shared with the real

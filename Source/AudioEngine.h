@@ -107,9 +107,15 @@ public:
     static constexpr int cpuProfileTrackCapacity=128;
     void setCpuProfiling(bool enabled,bool perTrack=false) noexcept {cpuProfiling.store(enabled,std::memory_order_relaxed);cpuTrackProfiling.store(perTrack,std::memory_order_relaxed);}
     LibertyCpu::Snapshot getCpuPerformance() const noexcept {return cpuTotal.snapshot();}
+    LibertyCpu::Counts captureActivity() const noexcept {return cpuCapture.snapshot();}
+    LibertyCpu::Counts previewActivity() const noexcept {return cpuPreview.snapshot();}
     LibertyCpu::Snapshot getTrackCpuPerformance(int index,bool instrument) const noexcept {return index>=0&&index<cpuProfileTrackCapacity?(instrument?cpuInstrument:cpuAudio)[(size_t)index].snapshot():LibertyCpu::Snapshot{};}
     // Only on a quiescent engine (no hardware callback).
-    void resetCpuPerformanceWhileStopped() noexcept {cpuTotal.reset();for(auto& x:cpuAudio)x.reset();for(auto& x:cpuInstrument)x.reset();}
+    void resetCpuPerformanceWhileStopped() noexcept {
+        cpuTotal.reset();cpuCapture.reset();cpuPreview.reset();
+        for(auto& x:cpuAudio)x.reset();
+        for(auto& x:cpuInstrument)x.reset();
+    }
     bool isInitialised() const noexcept { return initialised.load(std::memory_order_relaxed); }
     // Select a physical MIDI input independently of the audio output device.
     void selectMidiInput(const juce::String& identifier);
@@ -840,6 +846,7 @@ private:
     std::array<MixerBusState,maxMixerBuses> mixerBuses{};
     std::atomic<bool> cpuProfiling{true},cpuTrackProfiling{false};
     LibertyCpu::Meter cpuTotal;
+    LibertyCpu::Activity cpuCapture,cpuPreview;
     struct CallbackScratch
     {
         std::array<juce::AudioBuffer<float>,maxMixerBuses> buses;

@@ -42,8 +42,60 @@ static void checkRegionWindows(){
     }
 }
 
+static void checkCaptureBlocks(){
+    using namespace liberty::muses;
+    auto tap=std::make_unique<PrePostTap>();
+    auto pair=std::make_unique<PrePostSnapshot>();
+    constexpr int n=97;
+    float l[n],r[n],pl[n],pr[n];
+    const float* dry[]={l,r};
+    const float* wet[]={pl,pr};
+    for(int i=0;i<n;++i){
+        l[i]=float(i+1);r[i]=-2*l[i];pl[i]=l[i]*.5f;pr[i]=r[i]*.25f;
+    }
+    for(int channels:{1,2})for(int start:{0,3,85}){
+        assert(tap->arm(0));
+        for(int p=0;p<int(prePostFrames);p+=n){
+            assert(!tap->take(*pair));
+            const auto used=tap->begin(0,48000.,p,dry,channels,n);
+            assert(used==std::min(size_t(n),prePostFrames-p));
+            const bool neutral=p/n<start||p/n>=start+20;
+            tap->end(used,neutral?dry:wet,channels,n,neutral);
+        }
+        tap->restartPending(); // a complete pair survives a device restart
+        assert(tap->take(*pair)&&pair->frames==prePostFrames&&pair->firstFrame==0);
+        for(int ch=0;ch<2;++ch)for(int i=0;i<int(prePostFrames);++i){
+            const int src=channels==1?0:ch;
+            const auto ref=(i/n>=start&&i/n<start+20)?wet:dry;
+            assert(pair->pre[ch][i]==dry[src][i%n]&&pair->post[ch][i]==ref[src][i%n]);
+        }
+        pair->pre[0][0]=42.f;
+        assert(pair->post[0][0]!=42.f);
+    }
+    for(int reset:{0,1,2}){
+        assert(tap->arm(0));
+        auto first=tap->begin(0,48000.,0,dry,2,32);
+        tap->end(first,dry,2,32,true);
+        int start=32;
+        if(reset==0)tap->restartPending();
+        if(reset==1){tap->discardBlock(tap->begin(0,48000.,32,dry,2,32));start=64;}
+        if(reset==2)start=1024;
+        for(int p=0;p<int(prePostFrames);p+=32){
+            auto count=tap->begin(0,48000.,start+p,dry,2,32);
+            assert(count==32);
+            tap->end(count,wet,2,32);
+        }
+        assert(tap->take(*pair)&&pair->firstFrame==start&&pair->post[0][0]==pl[0]);
+    }
+    assert(tap->arm(0));
+    const auto count=tap->begin(0,48000.,0,dry,2,n);
+    tap->cancel();tap->end(count,dry,2,n,true);
+    assert(!tap->isBusy()&&!tap->take(*pair)&&tap->deliveredCount()==9);
+}
+
 int main(){
     checkRegionWindows();
+    checkCaptureBlocks();
     using namespace LibertyCpu;
     assert(budgetFor(48000,480)==10000000);
     assert(budgetFor(0,128)==0&&budgetFor(48000,0)==0);
@@ -70,6 +122,15 @@ int main(){
     assert(measureInterval(a,b,result)&&result.hasData()&&result.blocks==10);
     assert(result.averagePercent()==20.&&result.misses==1&&result.xruns==2&&result.oversized==1);
     assert(result.pre==4096&&result.post==8192&&result.captures==1&&result.switches==3);
+    assert(!result.includesComparison());
+    a.capture={10,1};b.capture={14,2};
+    assert(measureInterval(a,b,result)&&!result.includesComparison());
+    a.preview={8,1};b.preview={13,1};
+    assert(measureInterval(a,b,result)&&result.includesComparison());
+    assert(result.capture.blocks==4&&result.capture.overruns==1);
+    assert(result.preview.blocks==5&&!result.preview.overruns);
+    auto stale=b;stale.capture.blocks=9;assert(!measureInterval(a,stale,result));
+    stale=b;stale.preview.overruns=0;assert(!measureInterval(a,stale,result));
     b.xruns=-1;assert(measureInterval(a,b,result)&&result.xruns==-1);
     b.xruns=1;assert(measureInterval(a,b,result)&&result.xruns==-1);
     b.starts++;assert(!measureInterval(a,b,result)&&!result.hasData());
@@ -77,6 +138,19 @@ int main(){
     b=a;b.rate=48000.;assert(!measureInterval(a,b,result));
     b=a;b.running=false;assert(!measureInterval(a,b,result));
     b=a;b.cpu.blocks=0;assert(!measureInterval(a,b,result));
+    {
+        Activity capture,preview;
+        Meter total;
+        {Scope disabled(nullptr,1);disabled.mark(capture);}
+        {Scope invalid(&total,0);invalid.mark(preview);}
+        assert(!capture.snapshot().blocks&&!preview.snapshot().blocks);
+        {Scope first(&total,1);first.mark(capture);}
+        assert(capture.snapshot().blocks==1&&capture.snapshot().overruns==total.snapshot().overruns);
+        {Scope second(&total,1000000000);second.mark(preview);}
+        {Scope other(&total,1000000000);}
+        assert(total.snapshot().blocks==3&&preview.snapshot().blocks==1);
+        capture.reset();assert(!capture.snapshot().blocks&&!capture.snapshot().overruns);
+    }
     // A non-aligned loop wraps mid-block. A rapid reversal must continue
     // from the current blend. Stop exactly at the last full loop.
     {
@@ -95,7 +169,7 @@ int main(){
             const bool post=p==97||p>=388;
             assert(monitor.listen(1,pair,delay,false,post,pair.rate));
             std::fill_n(l,97,2.f);std::fill_n(r,97,2.f);
-            monitor.render(outputs,2,97,pair.rate,.5f);
+            assert(monitor.render(outputs,2,97,pair.rate,.5f));
             for(int i=0;i<97;++i){
                 if(p+i>=length){assert(l[i]==2.f&&r[i]==2.f);continue;}
                 mix+=std::clamp(float(post)-mix,-1.f/128,1.f/128);
@@ -105,6 +179,7 @@ int main(){
             }
         }
         assert(!monitor.active()&&monitor.renderedSwitches()==3);
+        assert(!monitor.render(outputs,2,97,pair.rate,.5f));
         assert(monitor.renderedFrames(false)==291&&monitor.renderedFrames(true)==length-291);
     }
     Meter m;m.add(500,1000);m.add(1500,1000);m.add(1000,1000);m.add(5,0);

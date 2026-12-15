@@ -65,11 +65,11 @@ public:
         return true;
     }
     // Called after idle master processing, exclusively on hardware outputs.
-    void render(float* const* out,int channels,int n,double hz,float master) noexcept {
+    bool render(float* const* out,int channels,int n,double hz,float master) noexcept {
         int expected=ready;
-        if(!phase.compare_exchange_strong(expected,rendering))return;
+        if(!phase.compare_exchange_strong(expected,rendering))return false;
         if(rate!=hz||channels<2||!out||!out[0]||!out[1]||!std::isfinite(master)){
-            phase.store(idle);return;
+            phase.store(idle);return false;
         }
         const bool post=side.load()!=0;
         const float target=post?1.f:0.f;
@@ -110,6 +110,7 @@ public:
         }
         expected=rendering;
         if(!phase.compare_exchange_strong(expected,remaining?ready:idle))phase.store(idle);
+        return count!=0;
     }
 };
 }
