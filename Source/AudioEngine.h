@@ -850,6 +850,8 @@ private:
     std::array<MixerBusState,maxMixerBuses> mixerBuses{};
     std::atomic<bool> cpuProfiling{true},cpuTrackProfiling{false};
     LibertyCpu::Meter cpuTotal;
+    // Scoped to the stopped, single-threaded GROUP test driver.
+    LibertyCpu::GroupPhases* offlinePhaseProbe=nullptr;
 #if defined(LIBERTY_MUSES_HOSTED_QA)
     LibertyCpu::HostedBlock* hostedProbe=nullptr;
     LibertyCpu::HostedTiming hostedTiming;

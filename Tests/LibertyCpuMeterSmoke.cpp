@@ -178,7 +178,37 @@ static void checkComparisonCoverage(){
     monitor->stop(1);
 }
 
+static void checkGroupPhases(){
+    using namespace LibertyCpu;
+    GroupPhases trace;
+    const auto start=Clock::time_point{};
+    assert(!trace.finish(start,0).valid);
+    for(std::size_t k=0;k<GroupPhases::count;++k){
+        trace.mark(static_cast<GroupPhases::Stage>(k));
+        trace.at[k]=start+std::chrono::milliseconds((k+1)*(k+2)/2);
+        trace.thread[k]=100+std::int64_t(k+1)*20;
+    }
+    const auto sample=trace.finish(start,100);
+    assert(sample.valid&&sample.cpuValid);
+    std::int64_t wall=0,cpu=0;
+    for(std::size_t k=0;k<GroupPhases::count;++k){
+        assert(sample.wall[k]==std::int64_t(k+1)*1000000&&sample.cpu[k]==20);
+        wall+=sample.wall[k];cpu+=sample.cpu[k];
+    }
+    assert(wall==15000000&&cpu==100);
+    assert(!trace.finish(start,-1).cpuValid);
+    trace.thread[2]=-1;
+    const auto unavailable=trace.finish(start,100);
+    assert(unavailable.valid&&!unavailable.cpuValid&&unavailable.wall==sample.wall);
+    for(auto time:unavailable.cpu)assert(time==-1);
+    trace.at[2]=start;
+    assert(!trace.finish(start,100).valid);
+    trace.seen=0;
+    trace.mark(GroupPhases::master);
+    assert(!trace.finish(start,100).valid);
+}
 int main(){
+    checkGroupPhases();
     checkRegionWindows();
     checkComparisonCoverage();
     checkInsertChanges();

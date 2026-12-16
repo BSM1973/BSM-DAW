@@ -2313,7 +2313,13 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     const int totalFrames=pacedSeconds>0?(int)std::llround(renderSampleRate*pacedSeconds):destination.getNumSamples();
     // Headless QA only: keep a bounded record of missed deadlines and print it
     // after rendering. Thread CPU time helps separate scheduling stalls from DSP work.
-    struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; };
+    using Phases=LibertyCpu::GroupPhases;
+    Phases phases;
+    const bool traceGroup=pacedSeconds>0&&juce::SystemStats::getEnvironmentVariable("LIBERTY_GROUP_SOAK","")=="1";
+    juce::ScopedValueSetter<Phases*> phaseScope(offlinePhaseProbe,traceGroup?&phases:nullptr);
+    Phases::Times wallTotals{},cpuTotals{};
+    std::uint64_t traced=0,cpuTraced=0;
+    struct DeadlineSample { int frame=0; double wall=0.,budget=0.,cpu=-1.; Phases::Sample parts{}; };
     std::array<DeadlineSample,64> deadlineSamples{};
     LibertyCpu::PacedSchedule schedule;
     LibertyCpu::PacedWait pacer(pacedSeconds>0);
@@ -2360,6 +2366,7 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
 #endif
         const auto prior=readMeter?getCpuPerformance():LibertyCpu::Snapshot{};
         const bool timeThread=timing||pacedSeconds>0;
+        if(traceGroup)phases.seen=0;
         const auto threadStart=timeThread?LibertyCpu::DeadlineBreakdown::threadNs():-1;
         const auto callbackStart=std::chrono::steady_clock::now();
         audioDeviceIOCallbackWithContext(nullptr, 0, channels, n, count, context);
@@ -2385,13 +2392,29 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
                     static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(callbackEnd-callbackStart).count()),
                     LibertyCpu::budgetFor(renderSampleRate,count),overBudget);
 #endif
+            Phases::Sample parts;
+            if(traceGroup){
+                phases.at[Phases::master]=callbackEnd;
+                phases.thread[Phases::master]=threadEnd;
+                phases.seen|=std::size_t(1)<<Phases::master;
+                parts=phases.finish(callbackStart,threadStart);
+                if(!parts.valid)dynamicOk=false;
+                else{
+                    ++traced;
+                    if(parts.cpuValid)++cpuTraced;
+                    for(std::size_t k=0;k<Phases::count;++k){
+                        wallTotals[k]+=parts.wall[k];
+                        if(parts.cpuValid)cpuTotals[k]+=parts.cpu[k];
+                    }
+                }
+            }
             if(overBudget){
                 ++overruns;
                 const double cpu=threadStart>=0&&threadEnd>=threadStart?double(threadEnd-threadStart)*1.e-9:-1.;
                 if(cpu<0.)++cpuUnavailable;
                 else if(cpu>count/renderSampleRate)++cpuOver;
                 if(overruns<=deadlineSamples.size())
-                    deadlineSamples[size_t(overruns-1)]={offset,elapsed,count/renderSampleRate,cpu};
+                    deadlineSamples[size_t(overruns-1)]={offset,elapsed,count/renderSampleRate,cpu,parts};
             }
             if(transportSamples.load(std::memory_order_relaxed)!=expectedPosition||(!playing.load()&&offset+count<totalFrames)){dynamicOk=false;break;}
             for(int ch=0;ch<n;++ch)for(int i=0;i<count;++i)if(!std::isfinite(channels[ch][i]))dynamicOk=false;
@@ -2404,8 +2427,23 @@ bool AudioEngine::renderOfflineForTesting(juce::AudioBuffer<float>& destination,
     }
     if(pacedSeconds>0){
         const double soakElapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-soakStart).count();
+        auto printPhases=[](int frame,const char* clock,const Phases::Times& times){
+            std::fprintf(stderr,"group_phase_us,frame=%d,clock=%s,setup=%.3f,audio=%.3f,instruments=%.3f,buses=%.3f,master=%.3f\n",
+                frame,clock,times[0]*.001,times[1]*.001,times[2]*.001,times[3]*.001,times[4]*.001);
+        };
+        if(traceGroup){
+            std::fprintf(stderr,"group_phase_coverage,blocks=%llu,cpu_blocks=%llu,miss_details=%llu\n",
+                (unsigned long long)traced,(unsigned long long)cpuTraced,
+                (unsigned long long)std::min<std::uint64_t>(overruns,deadlineSamples.size()));
+            printPhases(-1,"wall_total",wallTotals);
+            if(cpuTraced)printPhases(-1,"cpu_total",cpuTotals);
+        }
         for(size_t i=0;i<deadlineSamples.size()&&i<overruns;++i){
             const auto& d=deadlineSamples[i];
+            if(d.parts.valid){
+                printPhases(d.frame,"wall",d.parts.wall);
+                if(d.parts.cpuValid)printPhases(d.frame,"cpu",d.parts.cpu);
+            }
             std::fprintf(stderr,"group_soak_deadline,frame=%d,seconds=%.6f,elapsed_ms=%.6f,budget_ms=%.6f,thread_cpu_ms=%.6f\n",d.frame,d.frame/renderSampleRate,d.wall*1000.,d.budget*1000.,d.cpu<0.?-1.:d.cpu*1000.);
         }
         std::fprintf(stderr,"group_soak_budget,wall_misses=%llu,cpu_over=%llu,cpu_within=%llu,cpu_unknown=%llu,timing=%s\n",
@@ -3362,6 +3400,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         return;
     }
 
+    if(offlinePhaseProbe)offlinePhaseProbe->mark(LibertyCpu::GroupPhases::setup);
     const auto position = transportSamples.load();
     const auto projectLength = getProjectLengthSamples();
     const bool hasBoundedAudioProject = projectLength > 0;
@@ -3508,6 +3547,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         }
     }
 
+    if(offlinePhaseProbe)offlinePhaseProbe->mark(LibertyCpu::GroupPhases::audio);
     const bool midiLaneMuted = midiTrackMuted.load(std::memory_order_relaxed);
     const bool midiLaneSolo = midiTrackSolo.load(std::memory_order_relaxed);
     if (rate > 0.0)
@@ -3655,6 +3695,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         }
     }
 
+    if(offlinePhaseProbe)offlinePhaseProbe->mark(LibertyCpu::GroupPhases::instruments);
     flushBuses();
     if(offlinePdcActive)++offlinePdcBlocks;
     if (metronomeEnabled.load(std::memory_order_relaxed) && rate > 0.0)
@@ -3682,6 +3723,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         }
     }
 
+    if(offlinePhaseProbe)offlinePhaseProbe->mark(LibertyCpu::GroupPhases::buses);
     const auto master = masterGain.load();
     const float safeMaster=std::isfinite(master)?juce::jlimit(0.f,4.f,master):0.f;
     bool unsafeOutput = !std::isfinite(master) || std::abs(master) > 4.0f;

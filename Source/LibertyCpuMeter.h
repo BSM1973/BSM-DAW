@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstddef>
 #include <limits>
 #if defined(__APPLE__)
 #include <time.h>
@@ -51,6 +52,36 @@ struct DeadlineBreakdown {
         if(begin<0||end<begin||budget==0)++unknown;
         else if(static_cast<std::uint64_t>(end-begin)>budget)++over;
         else ++within;
+    }
+};
+// Detached GROUP driver. Boundaries partition the existing outer clocks.
+// Wall intervals include scheduling delays. CPU intervals include probe cost.
+struct GroupPhases {
+    enum Stage : std::size_t { setup, audio, instruments, buses, master, count };
+    using Times=std::array<std::int64_t,count>;
+    struct Sample { Times wall{},cpu{}; bool valid=false,cpuValid=false; };
+    std::array<Clock::time_point,count> at{};
+    Times thread{};
+    std::size_t seen=0;
+    void mark(Stage stage) noexcept {
+        at[stage]=Clock::now();
+        thread[stage]=DeadlineBreakdown::threadNs();
+        seen|=std::size_t(1)<<stage;
+    }
+    Sample finish(Clock::time_point start,std::int64_t cpuStart) const noexcept {
+        Sample result;
+        if(seen!=(std::size_t(1)<<count)-1)return result;
+        result.cpuValid=cpuStart>=0;
+        for(std::size_t i=0;i<count;++i){
+            if(at[i]<start)return {};
+            result.wall[i]=std::chrono::duration_cast<std::chrono::nanoseconds>(at[i]-start).count();
+            if(thread[i]<cpuStart)result.cpuValid=false;
+            if(result.cpuValid)result.cpu[i]=thread[i]-cpuStart;
+            start=at[i];cpuStart=thread[i];
+        }
+        if(!result.cpuValid)result.cpu.fill(-1);
+        result.valid=true;
+        return result;
     }
 };
 // One serial audio insert per block in the hosted test. Wall time inside
