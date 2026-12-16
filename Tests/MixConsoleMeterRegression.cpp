@@ -50,6 +50,25 @@ int main()
         l[1]=std::numeric_limits<float>::quiet_NaN();compare(l.data(),r.data(),64);
         r[8]=std::numeric_limits<float>::infinity();compare(l.data(),r.data(),64);
     }
+    {
+        std::atomic<float> pl{0.f},pr{0.f};
+        std::atomic<std::uint64_t> left{0},right{0};
+        StereoCorrelationAccumulator phase{};
+        std::array<float,512> a{},b{};
+        a[17]=-.25f;b[511]=.75f;
+        assert(tryPublishStereo(left,right,phase,a.data(),b.data(),512,&pl,&pr));
+        a.fill(0.f);b.fill(0.f);
+        assert(tryPublishStereo(left,right,phase,a.data(),b.data(),512,&pl,&pr));
+        assert(consume(pl)==.25f&&consume(pr)==.75f);
+        const auto l=left.load(),r=right.load(),product=phase.product.load();
+        a[0]=1.f;
+        for(float invalid:{17.f,std::numeric_limits<float>::quiet_NaN()}){
+            b[511]=invalid;
+            assert(!tryPublishStereo(left,right,phase,a.data(),b.data(),512,&pl,&pr));
+            assert(pl.load()==0.f&&pr.load()==0.f);
+            assert(left.load()==l&&right.load()==r&&phase.product.load()==product);
+        }
+    }
     std::atomic<float> audioPeak{0.f};
     publish(audioPeak,0.2f);
     publish(audioPeak,0.7f);

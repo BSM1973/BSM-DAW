@@ -45,7 +45,7 @@ struct MonitorCallbackProbe {
         };
         struct Reset {
             AudioEngine& engine;
-            ~Reset(){engine.musesMonitor().cancel();engine.deviceRunning.store(false);}
+            ~Reset(){engine.musesMonitor().cancel();engine.setMasterGain(1.f);engine.deviceRunning.store(false);}
         } reset{e};
         e.deviceRunning.store(true);
         constexpr int interval=1024, frames=64*interval;
@@ -122,6 +122,30 @@ struct MonitorCallbackProbe {
         m.stop(2);
         callback();
         if(m.active()||!silent()||e.transportSamples.load()!=startPosition)return false;
+        // Check the actual output and both peak meters outside the timed run.
+        // Preview follows attenuation and never boosts above unity.
+        for(float level:{0.f,.5f,1.f,1.5f}){
+            e.setMasterGain(level);
+            e.consumeMasterStereoMeterPeaks();
+            if(!m.listen(2,*pair,0,false,false,rate))return false;
+            callback();
+            const auto peaks=e.consumeMasterStereoMeterPeaks();
+            for(int ch=0;ch<2;++ch){
+                float maximum=0.f;
+                for(int i=0;i<block;++i){
+                    const double expected=pair->pre[size_t(ch)][size_t(i)]*
+                        std::min(1.,i/(rate*.002))*std::min(1.f,level);
+                    const float actual=output.getSample(ch,i);
+                    if(!std::isfinite(actual)||std::abs(actual-expected)>2.e-6)return false;
+                    maximum=std::max(maximum,std::abs(actual));
+                }
+                if(peaks[size_t(ch)]!=maximum)return false;
+            }
+            m.stop(2);
+            callback();
+            if(!silent()||m.active()||e.transportSamples.load()!=startPosition)return false;
+        }
+        e.setMasterGain(1.f);
         // A notified edit must stop playback on the very next audio block
         // without polling the panel or incrementing activity counters.
         if(!m.listen(2,*pair,0,false,true,rate))return false;
@@ -132,7 +156,7 @@ struct MonitorCallbackProbe {
         if(m.active()||!silent()||e.transportSamples.load()!=startPosition||
            e.previewActivity().blocks!=activeBefore||m.renderedFrames(true)!=framesBefore||
            m.listen(2,*pair,0,false,false,rate))return false;
-        std::printf("MUSES RT GUARDS: rate=%d block=%d stereo_silence=PASS ownership=PASS invalid_start=PASS cancel_restart=PASS\n",rate,block);
+        std::printf("MUSES RT GUARDS: rate=%d block=%d stereo_silence=PASS ownership=PASS invalid_start=PASS cancel_restart=PASS master_peaks=PASS\n",rate,block);
         return true;
     }
 };

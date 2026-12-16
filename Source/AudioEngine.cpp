@@ -3092,6 +3092,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     const auto meterIdleOutput=[&]()
     {
         if(numSamples<=0)return;
+        // Meter both preview channels in the same pass as RMS and phase.
+        // Keep the original range checks for mono, missing outputs and outliers.
+        if(numOutputChannels>=2&&LibertyMixConsoleMeter::tryPublishStereo(
+               masterMeterRmsLeft,masterMeterRmsRight,masterMeterCorrelation,
+               outputChannelData[0],outputChannelData[1],numSamples,
+               &masterMeterPeak,&masterMeterPeakRight))return;
         for(int channel=0;channel<juce::jmin(2,numOutputChannels);++channel)
             if(outputChannelData[channel]!=nullptr)
             {
@@ -3343,10 +3349,11 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         const float auditionMaster=masterGain.load(std::memory_order_relaxed);
         const float safeAuditionMaster=std::isfinite(auditionMaster)
             ?juce::jlimit(0.f,4.f,auditionMaster):0.f;
-        for(int ch=0;ch<numOutputChannels;++ch)
-            if(outputChannelData[ch])
-                juce::FloatVectorOperations::multiply(
-                    outputChannelData[ch],safeAuditionMaster,numSamples);
+        if(safeAuditionMaster!=1.f)
+            for(int ch=0;ch<numOutputChannels;++ch)
+                if(outputChannelData[ch])
+                    juce::FloatVectorOperations::multiply(
+                        outputChannelData[ch],safeAuditionMaster,numSamples);
         if(captureMonitor->active()&&isAudioDeviceRunning()&&!isPlaying()&&!isInputMonitoringEnabled()&&!isStepPreviewPlaying()&&
            captureMonitor->render(outputChannelData,numOutputChannels,numSamples,getSampleRate(),safeAuditionMaster))
             callbackCpu.mark(cpuPreview);
@@ -3676,13 +3683,15 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     }
 
     const auto master = masterGain.load();
+    const float safeMaster=std::isfinite(master)?juce::jlimit(0.f,4.f,master):0.f;
     bool unsafeOutput = !std::isfinite(master) || std::abs(master) > 4.0f;
     float peak = 0.0f;
     float leftPeak=0.f,rightPeak=0.f;
     for (int channel = 0; channel < numOutputChannels; ++channel)
     {
         if (outputChannelData[channel] == nullptr) continue;
-        juce::FloatVectorOperations::multiply(outputChannelData[channel], std::isfinite(master) ? juce::jlimit(0.0f, 4.0f, master) : 0.0f, numSamples);
+        if(safeMaster!=1.f)
+            juce::FloatVectorOperations::multiply(outputChannelData[channel],safeMaster,numSamples);
         const auto magnitude = juce::FloatVectorOperations::findMinAndMax(outputChannelData[channel], numSamples);
         if (!std::isfinite(magnitude.getStart()) || !std::isfinite(magnitude.getEnd())) unsafeOutput = true;
         const float channelPeak=juce::jmax(std::abs(magnitude.getStart()),
