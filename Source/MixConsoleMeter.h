@@ -343,15 +343,33 @@ inline bool publishSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
 }
 // One pass for ordinary stereo blocks. Publish nothing on outliers so the
 // caller can retain its original RMS and peak rules, including JUCE's.
+template<bool updateEnvelope=false>
 inline bool tryPublishStereo(std::atomic<std::uint64_t>& rmsLeft,
                              std::atomic<std::uint64_t>& rmsRight,
                              StereoCorrelationAccumulator& correlation,
                              const float* left,const float* right,int samples,
                              std::atomic<float>* peakLeft=nullptr,
-                             std::atomic<float>* peakRight=nullptr) noexcept
+                             std::atomic<float>* peakRight=nullptr,
+                             float* dynamicsEnvelope=nullptr,float release=0.f) noexcept
 {
     if(!left||!right||samples<=0)return false;
-    if(publishSilentStereo(rmsLeft,rmsRight,correlation,left,right,samples))return true;
+    float envelope=0.f;
+    if constexpr(updateEnvelope){
+        if(!dynamicsEnvelope||!std::isfinite(*dynamicsEnvelope)||*dynamicsEnvelope<0.f||
+           !(release>=0.f&&release<=1.f))return false;
+        envelope=*dynamicsEnvelope;
+    }
+    if(zeroBlock(left,samples)&&zeroBlock(right,samples)){
+        // Preserve the original per-sample rounding of the detector release,
+        // even on a silent block after signal. No RMS multiplications needed.
+        if constexpr(updateEnvelope){
+            if(envelope!=0.f)
+                for(int i=0;i<samples;++i)envelope=std::max(0.f,envelope*release);
+            *dynamicsEnvelope=envelope;
+        }
+        publishKnownSilentStereo(rmsLeft,rmsRight,correlation,samples);
+        return true;
+    }
     double le=0.,re=0.,cross=0.;
     float pl=0.f,pr=0.f;
     for(int i=0;i<samples;++i)
@@ -359,9 +377,14 @@ inline bool tryPublishStereo(std::atomic<std::uint64_t>& rmsLeft,
         const double l=left[i],r=right[i];
         if(!(std::abs(l)<=16. && std::abs(r)<=16.))return false;
         le+=l*l;re+=r*r;cross+=l*r;
-        pl=std::max(pl,std::abs(left[i]));
-        pr=std::max(pr,std::abs(right[i]));
+        const float al=std::abs(left[i]),ar=std::abs(right[i]);
+        pl=std::max(pl,al);
+        pr=std::max(pr,ar);
+        if constexpr(updateEnvelope)
+            envelope=std::max(std::max(al,ar),envelope*release);
     }
+    // Outliers leave both the meter and detector untouched for the legacy path.
+    if constexpr(updateEnvelope)*dynamicsEnvelope=envelope;
     if(peakLeft)publish(*peakLeft,pl);
     if(peakRight)publish(*peakRight,pr);
     const double inverse=1./samples;

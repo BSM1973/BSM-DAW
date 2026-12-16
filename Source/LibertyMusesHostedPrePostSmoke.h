@@ -161,6 +161,19 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     if(!ok||!repeated.valid||repeated.captures!=frames/int(prePostFrames)||repeated.checked!=frames||
        meter.blocks!=frames/128||engine->captureActivity().blocks!=meter.blocks||
        engine->captureActivity().overruns!=meter.overruns)return fail("hosted endurance/parity");
+    // A hosted insert must still publish POST meters. The neutral strip's
+    // fused detector/meter path is forbidden while this insert is present.
+    const auto peaks=engine->consumeTrackStereoMeterPeaks(0);
+    const auto rms=engine->consumeTrackStereoMeterRms(0);
+    for(int ch=0;ch<2;++ch){
+        const float peak=.5f*pcm.getMagnitude(ch,0,frames-256);
+        const double level=.5*pcm.getRMSLevel(ch,0,frames-256)*std::sqrt(double(frames-256)/frames);
+        if(!std::isfinite(peaks[ch])||!std::isfinite(rms[ch])||
+           std::abs(peaks[ch]-peak)>1.e-5||std::abs(rms[ch]-level)>1.e-4)
+            return fail("hosted post-insert peak or RMS");
+    }
+    std::printf("MUSES HOSTED METERS: format=%s peak=%.6f rms=%.6f post_insert=PASS\n",
+                wanted.toRawUTF8(),peaks[0],rms[0]);
     const auto aligned=analyzePrePostSnapshot(*repeated.pair,4096,256);
     if(!aligned.available||std::abs(aligned.rmsDeltaDb+6.0205999)>.01||std::abs(aligned.matchedPeakDeltaDb)>.01)return fail("hosted analytical alignment");
     std::printf("MUSES HOSTED PRE/POST: format=%s captures=%d seconds=30 latency=256 delta=%.4f budget_avg=%.4f budget_peak=%.4f deadlines=%llu\n",wanted.toRawUTF8(),repeated.captures,aligned.rmsDeltaDb,meter.averagePercent(),meter.peakPercent(),(unsigned long long)meter.overruns);

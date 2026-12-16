@@ -69,6 +69,46 @@ int main()
             assert(left.load()==l&&right.load()==r&&phase.product.load()==product);
         }
     }
+    {
+        // The fused neutral strip must preserve detector history exactly
+        // through silence, rate changes and subsequent dynamics activation.
+        for(int rate:{44100,48000,96000,192000}){
+            const float release=std::exp(-1.f/(.080f*rate));
+            std::array<float,1025> l{},r{};
+            float reference=0.f,fused=0.f;
+            std::atomic<std::uint64_t> oldL{0},oldR{0},newL{0},newR{0};
+            std::atomic<float> oldPL{0},oldPR{0},newPL{0},newPR{0};
+            StereoCorrelationAccumulator oldPhase{},newPhase{};
+            for(int count:{1,32,64,127,128,256,512,513,1024,1025}){
+                for(int kind=0;kind<5;++kind){
+                    for(int i=0;i<count;++i){
+                        l[i]=kind==0?std::sin(.03f*i)*.8f:kind==2?1.e-9f:kind==4?-.5f:0.f;
+                        r[i]=kind==0?std::cos(.05f*i)*.6f:kind==3&&i==count-1?-.7f:0.f;
+                    }
+                    for(int i=0;i<count;++i)
+                        reference=std::max(std::max(std::abs(l[i]),std::abs(r[i])),reference*release);
+                    assert(tryPublishStereo(oldL,oldR,oldPhase,l.data(),r.data(),count,&oldPL,&oldPR));
+                    assert(tryPublishStereo<true>(newL,newR,newPhase,l.data(),r.data(),count,&newPL,&newPR,&fused,release));
+                    assert(reference==fused);
+                    assert(oldL.load()==newL.load()&&oldR.load()==newR.load());
+                    assert(oldPL.load()==newPL.load()&&oldPR.load()==newPR.load());
+                    assert(oldPhase.leftSquare.load()==newPhase.leftSquare.load());
+                    assert(oldPhase.rightSquare.load()==newPhase.rightSquare.load());
+                    assert(oldPhase.product.load()==newPhase.product.load());
+                }
+            }
+            const auto priorL=newL.load(),priorR=newR.load(),priorCross=newPhase.product.load();
+            const auto priorPL=newPL.load(),priorPR=newPR.load();
+            for(float invalid:{17.f,std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}){
+                r.back()=invalid;
+                assert(!tryPublishStereo<true>(newL,newR,newPhase,l.data(),r.data(),1025,&newPL,&newPR,&fused,release));
+                assert(fused==reference&&newL.load()==priorL&&newR.load()==priorR);
+                assert(newPL.load()==priorPL&&newPR.load()==priorPR&&newPhase.product.load()==priorCross);
+                assert(newPhase.leftSquare.load()==oldPhase.leftSquare.load()&&newPhase.rightSquare.load()==oldPhase.rightSquare.load());
+            }
+        }
+        std::cout<<"MIXER neutral detector: exact envelope and meter history at four rates, invalid-block fallback OK\n";
+    }
     std::atomic<float> audioPeak{0.f};
     publish(audioPeak,0.2f);
     publish(audioPeak,0.7f);

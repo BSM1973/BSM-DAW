@@ -3473,8 +3473,17 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             // Neutral strip: do not rewrite unity PCM. Keep the same per-sample
             // envelope update so subsequent gate/compressor activation is unchanged.
             const bool neutralStrip=input==1.f&&hp<=0.f&&!eqOn&&!gateOn&&!compOn;
+            // Snapshot insert occupancy once for this lane. Only a neutral
+            // strip with no inserts may combine the detector and post-FX meters.
+            const auto hostedMask=pluginHost.realtimeInsertMask(trackIndex,false);
+            const auto knobMask=oneKnob.realtimeInsertMask(trackIndex,false);
+            const bool metered=neutralStrip&&insertChannels==2&&!(hostedMask|knobMask)&&
+                LibertyMixConsoleMeter::tryPublishStereo<true>(
+                    track.meterRmsLeft,track.meterRmsRight,track.meterCorrelation,
+                    trackBus.getReadPointer(0),trackBus.getReadPointer(1),numSamples,
+                    &track.meterPeak,&track.meterPeakRight,&track.channelDynamicsEnvelope,release);
             bool silent=false;
-            if(neutralStrip){
+            if(!metered&&neutralStrip){
                 const float* left=trackBus.getReadPointer(0);
                 const float* right=insertChannels>1?trackBus.getReadPointer(1):nullptr;
                 // A zero detector stays at zero. Never skip release of a prior
@@ -3487,7 +3496,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                     if(right)peak=juce::jmax(peak,std::abs(right[n]));
                     track.channelDynamicsEnvelope=juce::jmax(peak,track.channelDynamicsEnvelope*release);
                 }
-            }else for(int n=0;n<numSamples;++n){
+            }else if(!metered)for(int n=0;n<numSamples;++n){
                 float peak=0.f;
                 for(int ch=0;ch<insertChannels;++ch){
                     float v=trackBus.getSample(ch,n)*input;
@@ -3509,8 +3518,6 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 }
             }
             bool insertsComplete=true;
-            const auto hostedMask=pluginHost.realtimeInsertMask(trackIndex,false);
-            const auto knobMask=oneKnob.realtimeInsertMask(trackIndex,false);
             LibertyInsertPresence::visit(hostedMask,knobMask,
                 [&](int slot){
 #if defined(LIBERTY_MUSES_HOSTED_QA)
@@ -3530,14 +3537,15 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
                 prePostAnalysis.discardBlock(musesCapture);
             // Post channel processing and post-inserts; shared with the real
             // mixer output before the summing bus. No DSP parameter changes.
-            // An insert may emit a tail even on zero input. Reuse the strip's
-            // silence check only when both channels are still untouched.
-            if(silent&&insertChannels==2&&!(hostedMask|knobMask))
-                LibertyMixConsoleMeter::publishKnownSilentStereo(track.meterRmsLeft,
-                    track.meterRmsRight,track.meterCorrelation,numSamples);
-            else
-                meterBus(track.meterPeak,track.meterPeakRight,
-                         track.meterRmsLeft,track.meterRmsRight,track.meterCorrelation,trackBus);
+            if(!metered){
+                // An insert may produce a tail on zero input.
+                if(silent&&insertChannels==2&&!(hostedMask|knobMask))
+                    LibertyMixConsoleMeter::publishKnownSilentStereo(track.meterRmsLeft,
+                        track.meterRmsRight,track.meterCorrelation,numSamples);
+                else
+                    meterBus(track.meterPeak,track.meterPeakRight,
+                             track.meterRmsLeft,track.meterRmsRight,track.meterCorrelation,trackBus);
+            }
             compensateOfflineLane(trackIndex,trackBus,numSamples);
             if(!routeToBus(track.mixerBusRoute.load(),trackBus)&&!anyBusSolo)
                 for (int ch = 0; ch < insertChannels; ++ch)
