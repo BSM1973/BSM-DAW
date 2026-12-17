@@ -109,6 +109,42 @@ int main()
         }
         std::cout<<"MIXER neutral detector: exact envelope and meter history at four rates, invalid-block fallback OK\n";
     }
+    {
+        // Strict stereo master guard: safe samples produce the same meters
+        // as the ordinary path, including the inclusive +/-8 boundary.
+        std::atomic<float> pl{0},pr{0},oldPL{0},oldPR{0};
+        std::atomic<std::uint64_t> left{0},right{0},oldL{0},oldR{0};
+        StereoCorrelationAccumulator phase{},oldPhase{};
+        std::array<float,1025> a{},b{};
+        for(int count:{1,32,64,127,128,256,512,513,1024,1025}){
+            for(int i=0;i<count;++i){
+                a[i]=std::sin(.03f*i)*.8f;b[i]=std::cos(.05f*i)*.5f;
+            }
+            a[count-1]=8.f;b[count-1]=-8.f;
+            assert(tryPublishStereo(oldL,oldR,oldPhase,a.data(),b.data(),count,&oldPL,&oldPR));
+            assert((tryPublishStereo<false,8>(left,right,phase,a.data(),b.data(),count,&pl,&pr)));
+            assert(left.load()==oldL.load()&&right.load()==oldR.load());
+            assert(pl.load()==oldPL.load()&&pr.load()==oldPR.load());
+            assert(phase.leftSquare.load()==oldPhase.leftSquare.load()&&phase.rightSquare.load()==oldPhase.rightSquare.load());
+            assert(phase.product.load()==oldPhase.product.load());
+            const auto priorL=left.load(),priorR=right.load(),priorCross=phase.product.load();
+            for(float invalid:{std::nextafter(8.f,9.f),std::nextafter(-8.f,-9.f),
+                              std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity(),
+                              -std::numeric_limits<float>::infinity()}){
+                for(int ch=0;ch<2;++ch){
+                    auto& channel=ch==0?a:b;
+                    const float prior=channel[count-1];
+                    channel[count-1]=invalid;
+                    assert((!tryPublishStereo<false,8>(left,right,phase,a.data(),b.data(),count,&pl,&pr)));
+                    assert(left.load()==priorL&&right.load()==priorR&&phase.product.load()==priorCross);
+                    assert(phase.leftSquare.load()==oldPhase.leftSquare.load()&&phase.rightSquare.load()==oldPhase.rightSquare.load());
+                    assert(pl.load()==oldPL.load()&&pr.load()==oldPR.load());
+                    channel[count-1]=prior;
+                }
+            }
+        }
+        std::cout<<"MIXER master guard: inclusive +/-8 and late nonfinite/out-of-range rejection; exact safe meters\n";
+    }
     std::atomic<float> audioPeak{0.f};
     publish(audioPeak,0.2f);
     publish(audioPeak,0.7f);

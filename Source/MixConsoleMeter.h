@@ -343,7 +343,7 @@ inline bool publishSilentStereo(std::atomic<std::uint64_t>& rmsLeft,
 }
 // One pass for ordinary stereo blocks. Publish nothing on outliers so the
 // caller can retain its original RMS and peak rules, including JUCE's.
-template<bool updateEnvelope=false>
+template<bool updateEnvelope=false,int magnitudeLimit=16>
 inline bool tryPublishStereo(std::atomic<std::uint64_t>& rmsLeft,
                              std::atomic<std::uint64_t>& rmsRight,
                              StereoCorrelationAccumulator& correlation,
@@ -352,6 +352,7 @@ inline bool tryPublishStereo(std::atomic<std::uint64_t>& rmsLeft,
                              std::atomic<float>* peakRight=nullptr,
                              float* dynamicsEnvelope=nullptr,float release=0.f) noexcept
 {
+    static_assert(magnitudeLimit>0&&magnitudeLimit<=16,"meter magnitude limit");
     if(!left||!right||samples<=0)return false;
     float envelope=0.f;
     if constexpr(updateEnvelope){
@@ -375,7 +376,9 @@ inline bool tryPublishStereo(std::atomic<std::uint64_t>& rmsLeft,
     for(int i=0;i<samples;++i)
     {
         const double l=left[i],r=right[i];
-        if(!(std::abs(l)<=16. && std::abs(r)<=16.))return false;
+        // A stricter master limit also rejects NaNs and infinities before
+        // committing any peak, RMS, phase or detector measurement.
+        if(!(std::abs(l)<=magnitudeLimit && std::abs(r)<=magnitudeLimit))return false;
         le+=l*l;re+=r*r;cross+=l*r;
         const float al=std::abs(left[i]),ar=std::abs(right[i]);
         pl=std::max(pl,al);

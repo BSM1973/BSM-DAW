@@ -3735,32 +3735,45 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
     const auto master = masterGain.load();
     const float safeMaster=std::isfinite(master)?juce::jlimit(0.f,4.f,master):0.f;
     bool unsafeOutput = !std::isfinite(master) || std::abs(master) > 4.0f;
-    float peak = 0.0f;
-    float leftPeak=0.f,rightPeak=0.f;
-    for (int channel = 0; channel < numOutputChannels; ++channel)
-    {
-        if (outputChannelData[channel] == nullptr) continue;
-        if(safeMaster!=1.f)
-            juce::FloatVectorOperations::multiply(outputChannelData[channel],safeMaster,numSamples);
-        const auto magnitude = juce::FloatVectorOperations::findMinAndMax(outputChannelData[channel], numSamples);
-        if (!std::isfinite(magnitude.getStart()) || !std::isfinite(magnitude.getEnd())) unsafeOutput = true;
-        const float channelPeak=juce::jmax(std::abs(magnitude.getStart()),
-                                            std::abs(magnitude.getEnd()));
-        peak=juce::jmax(peak,channelPeak);
-        if(channel==0)leftPeak=channelPeak;
-        if(channel==1)rightPeak=channelPeak;
+    const bool stereo=numOutputChannels==2&&numSamples>0&&
+        outputChannelData[0]&&outputChannelData[1];
+    if(stereo){
+        if(!unsafeOutput){
+            if(safeMaster!=1.f)
+                for(int channel=0;channel<2;++channel)
+                    juce::FloatVectorOperations::multiply(outputChannelData[channel],safeMaster,numSamples);
+            // Validate every sample against the existing master safety limit
+            // and publish all meters together only if the entire block is safe.
+            unsafeOutput=!LibertyMixConsoleMeter::tryPublishStereo<false,8>(
+                masterMeterRmsLeft,masterMeterRmsRight,masterMeterCorrelation,
+                outputChannelData[0],outputChannelData[1],numSamples,
+                &masterMeterPeak,&masterMeterPeakRight);
+        }
+    }else{
+        // Preserve the established mono, incomplete and multichannel path.
+        float peak=0.f,leftPeak=0.f,rightPeak=0.f;
+        for(int channel=0;channel<numOutputChannels;++channel){
+            if(outputChannelData[channel]==nullptr)continue;
+            if(safeMaster!=1.f)
+                juce::FloatVectorOperations::multiply(outputChannelData[channel],safeMaster,numSamples);
+            const auto magnitude=juce::FloatVectorOperations::findMinAndMax(outputChannelData[channel],numSamples);
+            if(!std::isfinite(magnitude.getStart())||!std::isfinite(magnitude.getEnd()))unsafeOutput=true;
+            const float channelPeak=juce::jmax(std::abs(magnitude.getStart()),std::abs(magnitude.getEnd()));
+            peak=juce::jmax(peak,channelPeak);
+            if(channel==0)leftPeak=channelPeak;
+            if(channel==1)rightPeak=channelPeak;
+        }
+        unsafeOutput=unsafeOutput||peak>8.f;
+        if(!unsafeOutput){
+            LibertyMixConsoleMeter::publish(masterMeterPeak,leftPeak);
+            LibertyMixConsoleMeter::publish(masterMeterPeakRight,rightPeak);
+            LibertyMixConsoleMeter::publishMasterLevels(masterMeterRmsLeft,masterMeterRmsRight,masterMeterCorrelation,
+                numOutputChannels>0?outputChannelData[0]:nullptr,
+                numOutputChannels>1?outputChannelData[1]:nullptr,numSamples);
+        }
     }
-    // Last-resort realtime protection: a DAW must never be allowed to emit
-    // runaway/non-finite output. Stop transport and mute the current block.
-    if (!unsafeOutput && peak<=8.f)
-    {
-        LibertyMixConsoleMeter::publish(masterMeterPeak,leftPeak);
-        LibertyMixConsoleMeter::publish(masterMeterPeakRight,rightPeak);
-        LibertyMixConsoleMeter::publishMasterLevels(masterMeterRmsLeft,masterMeterRmsRight,masterMeterCorrelation,
-            numOutputChannels>0?outputChannelData[0]:nullptr,
-            numOutputChannels>1?outputChannelData[1]:nullptr,numSamples);
-    }
-    if (unsafeOutput || peak > 8.0f)
+    // Last-resort realtime protection: stop transport and mute an unsafe block.
+    if(unsafeOutput)
     {
         for (int channel = 0; channel < numOutputChannels; ++channel)
             if (outputChannelData[channel] != nullptr) juce::FloatVectorOperations::clear(outputChannelData[channel], numSamples);

@@ -165,14 +165,20 @@ inline bool runHostedPrePostSmoke(const juce::StringArray& args){
     // fused detector/meter path is forbidden while this insert is present.
     const auto peaks=engine->consumeTrackStereoMeterPeaks(0);
     const auto rms=engine->consumeTrackStereoMeterRms(0);
+    const auto masterPeaks=engine->consumeMasterStereoMeterPeaks();
+    const auto masterRms=engine->consumeMasterStereoMeterRms();
+    const auto masterPhase=engine->consumeMasterStereoCorrelation();
+    if(!masterPhase.valid||std::abs(masterPhase.value+1.f)>1.e-5f)return fail("hosted master phase");
     for(int ch=0;ch<2;++ch){
         const float peak=.5f*pcm.getMagnitude(ch,0,frames-256);
         const double level=.5*pcm.getRMSLevel(ch,0,frames-256)*std::sqrt(double(frames-256)/frames);
         if(!std::isfinite(peaks[ch])||!std::isfinite(rms[ch])||
            std::abs(peaks[ch]-peak)>1.e-5||std::abs(rms[ch]-level)>1.e-4)
             return fail("hosted post-insert peak or RMS");
+        if(masterPeaks[ch]!=peaks[ch]||masterRms[ch]!=rms[ch])
+            return fail("hosted master and post-insert meters differ");
     }
-    std::printf("MUSES HOSTED METERS: format=%s peak=%.6f rms=%.6f post_insert=PASS\n",
+    std::printf("MUSES HOSTED METERS: format=%s peak=%.6f rms=%.6f post_insert=PASS master=PASS\n",
                 wanted.toRawUTF8(),peaks[0],rms[0]);
     const auto aligned=analyzePrePostSnapshot(*repeated.pair,4096,256);
     if(!aligned.available||std::abs(aligned.rmsDeltaDb+6.0205999)>.01||std::abs(aligned.matchedPeakDeltaDb)>.01)return fail("hosted analytical alignment");

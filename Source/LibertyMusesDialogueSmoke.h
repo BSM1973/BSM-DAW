@@ -736,6 +736,64 @@ inline bool runDialogueSmoke(){
                     return fail("indexed overlap, order or rounding");
             std::printf("MUSES REGION INDEX: rate=%d block=32 clips=61 stereo=exact\n",hz);
         }
+        // Exercise the real master path: gain, exact meters, phase and unsafe
+        // blocks. No new sample or meter publication may escape the guard.
+        {
+            constexpr int frames=128,rate=48000;
+            baseline.setSize(2,frames);
+            engine.setTrackGain(0,1.f);engine.setTrackPan(0,0.f);
+            auto clearMaster=[&]{
+                engine.consumeMasterStereoMeterPeaks();
+                engine.consumeMasterStereoMeterRms();
+                engine.consumeMasterStereoCorrelation();
+            };
+            auto a=clips.front();
+            a.id="master-guard";a.sourceSampleRate=rate;a.startSeconds=0.;
+            a.lengthSeconds=double(frames)/rate;a.clipGain=1.f;a.clipPan=0.f;
+            const auto makeSource=[=](float last){
+                auto buffer=std::make_shared<juce::AudioBuffer<float>>(2,frames);
+                for(int i=0;i<frames;++i){
+                    buffer->setSample(0,i,i==frames-1?last:.125f);
+                    buffer->setSample(1,i,i==frames-1?-last:-.125f);
+                }
+                return buffer;
+            };
+            a.sourceBuffer=makeSource(.125f);
+            if(!engine.replaceArrangementAudioClips(0,{a}))return fail("master source");
+            for(float gain:{0.f,.5f,1.f,1.5f,2.f}){
+                clearMaster();engine.setMasterGain(gain);
+                if(!engine.renderOfflineForTesting(baseline,rate,frames,false))return fail("master gain render");
+                const auto peaks=engine.consumeMasterStereoMeterPeaks();
+                const auto rms=engine.consumeMasterStereoMeterRms();
+                const auto phase=engine.consumeMasterStereoCorrelation();
+                for(int ch=0;ch<2;++ch){
+                    const float expected=.125f*gain*(ch?-1.f:1.f);
+                    for(int i=0;i<frames;++i)if(baseline.getSample(ch,i)!=expected)return fail("master PCM");
+                    if(peaks[ch]!=std::abs(expected)||rms[ch]!=std::abs(expected))return fail("master exact meters");
+                }
+                if(gain>0.f?(!phase.valid||std::abs(phase.value+1.f)>1.e-6f):phase.valid)
+                    return fail("master phase");
+            }
+            engine.setMasterGain(2.f);
+            for(float sample:{4.f,4.125f,-4.125f}){
+                clearMaster();a.sourceBuffer=makeSource(sample);
+                if(!engine.replaceArrangementAudioClips(0,{a})||
+                   !engine.renderOfflineForTesting(baseline,rate,frames,false))return fail("master safety render");
+                const auto peaks=engine.consumeMasterStereoMeterPeaks();
+                const auto rms=engine.consumeMasterStereoMeterRms();
+                const auto phase=engine.consumeMasterStereoCorrelation();
+                if(sample==4.f){
+                    if(baseline.getSample(0,frames-1)!=8.f||baseline.getSample(1,frames-1)!=-8.f||
+                       peaks[0]!=8.f||peaks[1]!=8.f||engine.getCurrentTimeSeconds()!=double(frames)/rate)
+                        return fail("master inclusive boundary");
+                }else if(baseline.getMagnitude(0,0,frames)!=0.f||baseline.getMagnitude(1,0,frames)!=0.f||
+                         peaks[0]!=0.f||peaks[1]!=0.f||rms[0]!=0.f||rms[1]!=0.f||phase.valid||
+                         engine.getCurrentTimeSeconds()!=0.)
+                    return fail("unsafe stereo block leaked");
+            }
+            engine.setMasterGain(1.f);
+            std::printf("MUSES MASTER: PCM, peak/RMS, phase, inclusive limit and unsafe block silence passed\n");
+        }
         std::printf("MUSES PRE/POST UI: native controls, RMS matching, asynchronous result, geometry and repeated headless capture parity passed\n");
     }
     DialogueHistory memory;
