@@ -2748,10 +2748,14 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
 
         const int mode = juce::jlimit(0, 6, warpSnapshot->mode);
         const int lastSample = juce::jmax(0, audioBuffer->getNumSamples() - 1);
+        // All Warp reads are mono or stereo. PCM is held by the snapshot
+        // above, so channel pointers remain valid for this voice block.
+        const float* const warpLeft = audioBuffer->getReadPointer(0);
+        const float* const warpRight = sourceChannels == 1 ? warpLeft : audioBuffer->getReadPointer(1);
 
         auto readWarpedSample = [&](int channel, double samplePosition) -> float
         {
-            const float* data = audioBuffer->getReadPointer(juce::jlimit(0, sourceChannels - 1, channel));
+            const float* data = channel == 0 ? warpLeft : warpRight;
             samplePosition = juce::jlimit(0.0, (double)lastSample, samplePosition);
             if (mode == 0)
                 return data[juce::jlimit(0, lastSample, (int)std::llround(samplePosition))];
@@ -2788,6 +2792,19 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
         track.richeContentRevision = currentRevision;
         const float transientAttackStep = (float) (1.0 - std::exp(-1.0 / (rate * 0.0015)));
         const float transientReleaseStep = (float) (1.0 - std::exp(-1.0 / (rate * 0.025)));
+        // Mode-dependent window geometry is constant for this callback.
+        const double grainSeconds = mode == 1 ? 0.024   // Drums: short attacks
+            : mode == 2 ? 0.045                         // Vocal: medium grains
+            : mode == 3 ? 0.085                         // Granulaire: long grains
+            : mode == 4 ? 0.050                         // Pitch
+            : mode == 5 ? 0.180                         // Texture: broad smearing
+            : 0.075;                                    // Ultra Best: balanced
+        const double grainLength = juce::jmax(64.0, grainSeconds * rate);
+        const double hop = grainLength * 0.5;
+        const float transientProtection = mode == 1 ? 1.0f
+            : mode == 2 ? 0.55f : mode == 5 ? 0.05f : 0.35f;
+        const bool hasWarpLeft = numOutputChannels > 0 && outputChannelData[0] != nullptr;
+        const bool hasWarpRight = numOutputChannels > 1 && outputChannelData[1] != nullptr;
         int currentSegment = 0;
         for (int s = 0; s < samplesToMix; ++s)
         {
@@ -2819,13 +2836,22 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                 // Keep cubic interpolation for slowing down; filter before
                 // decimation when the source advances by more than one sample.
                 auto repitch=[&](int ch){
-                    return speed>1.0?LibertyRepitch::filter().read(audioBuffer->getReadPointer(ch),
+                    return speed>1.0?LibertyRepitch::filter().read(ch==0?warpLeft:warpRight,
                         audioBuffer->getNumSamples(),sourceSamplePosition,speed):readWarpedSample(ch,sourceSamplePosition);
                 };
-                if(numOutputChannels>0&&outputChannelData[0])
-                    outputChannelData[0][outputOffset+s]+=repitch(0)*automated.first*envelope;
-                if(numOutputChannels>1&&outputChannelData[1])
-                    outputChannelData[1][outputOffset+s]+=repitch(sourceChannels==1?0:1)*automated.second*envelope;
+                if (sourceChannels == 1 && hasWarpLeft && hasWarpRight)
+                {
+                    const float sample = repitch(0);
+                    outputChannelData[0][outputOffset+s] += sample*automated.first*envelope;
+                    outputChannelData[1][outputOffset+s] += sample*automated.second*envelope;
+                }
+                else
+                {
+                    if (hasWarpLeft)
+                        outputChannelData[0][outputOffset+s] += repitch(0)*automated.first*envelope;
+                    if (hasWarpRight)
+                        outputChannelData[1][outputOffset+s] += repitch(sourceChannels==1?0:1)*automated.second*envelope;
+                }
                 continue;
             }
             // Riche: two 50%-overlapped Hann-windowed grains. Each grain
@@ -2853,23 +2879,13 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                 * (3.0f - 2.0f * ratioBlend);
             // Mode-dependent overlap-add windows. This is a low-latency
             // time-domain foundation, not yet a spectral/formant engine.
-            const double grainSeconds = mode == 1 ? 0.024   // Drums: short attacks
-                : mode == 2 ? 0.045                         // Vocal: medium grains
-                : mode == 3 ? 0.085                         // Granulaire: long grains
-                : mode == 4 ? 0.050                         // Pitch: separate future shifter
-                : mode == 5 ? 0.180                         // Texture: broad smearing
-                : 0.075;                                    // Ultra Best: balanced
-            const double grainLength = juce::jmax(64.0, grainSeconds * rate);
-            const double hop = grainLength * 0.5;
-            const double targetSample = (double) (mixStart - startSample + s);
-            const double grainIndex = std::floor(targetSample / hop);
-            const int windowSamples = juce::jmax(8,
-                (int) std::llround(sourceRate * 0.002));
             double grainPositions[2] = {};
             float grainWeights[2] = {};
             double grainWeightSum = 0.0;
             if (granular)
             {
+                const double targetSample = (double) (mixStart - startSample + s);
+                const double grainIndex = std::floor(targetSample / hop);
                 for (int overlap = 0; overlap < 2; ++overlap)
                 {
                     const double origin = (grainIndex - overlap) * hop;
@@ -2911,10 +2927,12 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                     (int) std::floor(sourceSamplePosition));
                 double recentEnergy = 0.0;
                 double previousEnergy = 0.0;
+                const int windowSamples = juce::jmax(8,
+                    (int) std::llround(sourceRate * 0.002));
                 const int channelsToScan = juce::jmin(2, sourceChannels);
                 for (int channel = 0; channel < channelsToScan; ++channel)
                 {
-                    const float* attackData = audioBuffer->getReadPointer(channel);
+                    const float* attackData = channel == 0 ? warpLeft : warpRight;
                     for (int k = 0; k < 8; ++k)
                     {
                         const int recentIndex = juce::jlimit(0, lastSample,
@@ -2963,6 +2981,18 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                 // A new granular region starts with its own envelope.
                 track.richeTransientPrimed = false;
             }
+            // Share the edge and transient crossfade coefficients between
+            // channels, without changing either channel's PCM arithmetic.
+            float edgeCoverage = 0.0f, gainGrain = 0.0f, gainDirect = 1.0f;
+            if (granular)
+            {
+                edgeCoverage = (float) juce::jlimit(0.0, 1.0, grainWeightSum / 0.5);
+                const float directBlend = 1.0f - smoothRatioBlend
+                    * (1.0f - transientBlend * transientProtection);
+                const float blend = juce::jlimit(0.0f, 1.0f, directBlend);
+                gainGrain = std::sqrt(1.0f - blend);
+                gainDirect = std::sqrt(blend);
+            }
             auto readGrain = [&](int channel) -> float
             {
                 if (!granular)
@@ -2983,23 +3013,9 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                 // If only part of the overlap survives at a file edge,
                 // blend toward the direct sample instead of fully
                 // normalising a nearly silent, isolated grain.
-                const float edgeCoverage = (float) juce::jlimit(0.0, 1.0,
-                    weightSum / 0.5);
                 const float edgeSafeSample = stretched * edgeCoverage
                     + directSample * (1.0f - edgeCoverage);
-                // Transient protection: detect steep local attacks in the
-                // original signal and favour the direct Warp sample for a
-                // short region. This reduces grain smearing on percussion.
-                const float transientProtection = mode == 1 ? 1.0f
-                    : mode == 2 ? 0.55f : mode == 5 ? 0.05f : 0.35f;
-                const float directBlend = 1.0f - smoothRatioBlend
-                    * (1.0f - transientBlend * transientProtection);
-                // Equal-power crossfade helps prevent perceived level
-                // dips while transitioning between unrelated grain phases
-                // and the direct transient signal.
-                const float blend = juce::jlimit(0.0f, 1.0f, directBlend);
-                const float gainGrain = std::sqrt(1.0f - blend);
-                const float gainDirect = std::sqrt(blend);
+                // Preserve the equal-power direct/grain crossfade.
                 return edgeSafeSample * gainGrain
                     + directSample * gainDirect;
             };
@@ -3018,10 +3034,22 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
                 return fallback * (1.0f - track.spectralBlend)
                     + processed * track.spectralBlend;
             };
-            if (numOutputChannels > 0 && outputChannelData[0] != nullptr && sourceChannels > 0)
-                outputChannelData[0][outputOffset + s] += readMixed(0) * automated.first * envelopeAt(targetSeconds);
-            if (numOutputChannels > 1 && outputChannelData[1] != nullptr && sourceChannels > 0)
-                outputChannelData[1][outputOffset + s] += readMixed(sourceChannels == 1 ? 0 : 1) * automated.second * envelopeAt(targetSeconds);
+            const float envelope = envelopeAt(targetSeconds);
+            if (sourceChannels == 1 && hasWarpLeft && hasWarpRight)
+            {
+                // A mono source uses the same rendered sample for each
+                // output; keep the two independent gain and pan values.
+                const float sample = readMixed(0);
+                outputChannelData[0][outputOffset + s] += sample * automated.first * envelope;
+                outputChannelData[1][outputOffset + s] += sample * automated.second * envelope;
+            }
+            else
+            {
+                if (hasWarpLeft)
+                    outputChannelData[0][outputOffset + s] += readMixed(0) * automated.first * envelope;
+                if (hasWarpRight)
+                    outputChannelData[1][outputOffset + s] += readMixed(sourceChannels == 1 ? 0 : 1) * automated.second * envelope;
+            }
         }
         track.richeNextSample = mixEnd;
 

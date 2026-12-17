@@ -1255,7 +1255,11 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             if(!engine.replaceArrangementAudioClips(0,{})||!engine.replaceAudioClips(0,{warped}))throw std::runtime_error("extra warp");
             if(!engine.renderOfflineForTesting(extra,48000,128,false))
                 throw std::runtime_error("extra deterministic warp render");
-            for(int i=0;i<60000;++i)near(primary.getSample(0,i),extra.getSample(0,i));
+            for(int i=0;i<60000;++i){
+                near(primary.getSample(0,i),extra.getSample(0,i));
+                near(primary.getSample(1,i),extra.getSample(1,i));
+                near(primary.getSample(0,i),primary.getSample(1,i));
+            }
         }
         // Mixed harmonic and impulsive fixture, deterministic fallback renderer.
         auto complex=std::make_shared<juce::AudioBuffer<float>>(2,48000);
@@ -1285,6 +1289,17 @@ inline bool runLibertyAudioClipPlaybackSmoke()
             const auto perf=engine.getCpuPerformance();
             std::fprintf(stderr,"warp_quality,%d,%.4f,%.4f,%llu,%.6f,%.6f\n",mode,perf.averagePercent(),perf.peakPercent(),
                 (unsigned long long)perf.overruns,std::sqrt(energy/72000),double(peak));
+            // The common Warp coefficients must not couple stereo channels
+            // or change PCM when the device callback size changes.
+            for(int frames:{32,64,512}){
+                if(!engine.replaceArrangementAudioClips(0,{restoredMode}))
+                    throw std::runtime_error("warp callback-size publication");
+                juce::AudioBuffer<float> partitioned(2,36000);
+                if(!engine.renderOfflineForTesting(partitioned,48000,frames,false))
+                    throw std::runtime_error("warp callback-size render");
+                for(int ch=0;ch<2;++ch)for(int i=0;i<36000;++i)
+                    near(partitioned.getSample(ch,i),out.getSample(ch,i));
+            }
         }
         // Multi-marker metadata roundtrip and deterministic audio comparison.
         // This exercises clip XML, not a complete saved project with media.
