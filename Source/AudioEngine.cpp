@@ -2531,10 +2531,13 @@ void AudioEngine::setGroupAudition(std::shared_ptr<const GroupAuditionMask> mask
         instrumentResumePending.store(true,std::memory_order_release);
     }
 }
-void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lanePan,double rate,
+bool AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lanePan,double rate,
     std::int64_t position,float* const* outputChannelData,int numOutputChannels,int numSamples,const GroupBlock* group)
 {
-    if(rate<=0)return;
+    if(rate<=0)return false;
+    // Conservative write proof: false guarantees the lane's cleared PCM was
+    // untouched. True includes sources that might ultimately render zeros.
+    bool mayHaveWritten=false;
     const bool applyAudition=group!=nullptr;
     do {
         if (!track.loaded.load(std::memory_order_acquire) || track.clipMuted.load()) continue;
@@ -2561,8 +2564,9 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
             track.groupAuditionNextSample=mixEnd;
             if(auditionTarget==0.f&&track.groupAuditionLevel==0.f)continue;
         }
+        mayHaveWritten=true;
         const bool auditionRamp=applyAudition&&track.groupAuditionLevel!=auditionTarget;
-        const float auditionStep=(float)(1./juce::jmax(1.,std::ceil(rate*.005)));
+        const float auditionStep=auditionRamp?(float)(1./juce::jmax(1.,std::ceil(rate*.005))):0.f;
         const auto outputOffset = static_cast<int>(mixStart - position);
         const auto sourceOffset = mixStart - startSample;
         const double offsetSeconds=track.clipOffset.load();
@@ -3055,6 +3059,7 @@ void AudioEngine::mixAudioVoice(AudioTrackState& track,float laneGain,float lane
 
 
     }while(false);
+    return mayHaveWritten;
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels, float* const* outputChannelData, int numOutputChannels, int numSamples, const juce::AudioIODeviceCallbackContext&)
@@ -3467,6 +3472,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         float* laneOutput[2]{};
         for(int ch=0;ch<insertChannels&&ch<numOutputChannels;++ch)
             if(outputChannelData[ch])laneOutput[ch]=trackBus.getWritePointer(ch);
+        // The separate offline worker path deliberately retains its existing
+        // sample-derived metering. The live/serial path can prove empty lanes.
+        bool mayHaveWritten=parallel;
         if(parallel)
         {
             const auto& rendered=offlineTrackBuffers[(size_t)trackIndex];
@@ -3476,10 +3484,12 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
         else
         {
             const float laneGain=track.gain.load(),lanePan=track.pan.load();
-            mixAudioVoice(track,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
+            mayHaveWritten=mixAudioVoice(track,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
             if(const auto voices=track.extraVoices())
                 voices->visit(rate,position,numSamples,[&](AudioTrackState& voice){
-                    mixAudioVoice(voice,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock);
+                    // Call every intersecting voice even after another writes.
+                    if(mixAudioVoice(voice,laneGain,lanePan,rate,position,laneOutput,insertChannels,numSamples,&groupBlock))
+                        mayHaveWritten=true;
                 });
         }
         {
@@ -3505,8 +3515,23 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             // strip with no inserts may combine the detector and post-FX meters.
             const auto hostedMask=pluginHost.realtimeInsertMask(trackIndex,false);
             const auto knobMask=oneKnob.realtimeInsertMask(trackIndex,false);
-            const bool metered=neutralStrip&&insertChannels==2&&!(hostedMask|knobMask)&&
-                LibertyMixConsoleMeter::tryPublishStereo<true>(
+            const bool stereoNeutral=neutralStrip&&insertChannels==2&&!(hostedMask|knobMask);
+            // No renderer reached PCM: avoid scanning the cleared buffer,
+            // including device blocks larger than the zeroBlock probe limit.
+            // Preserve the exact per-sample release, meter denominators, and
+            // all downstream capture, insert, compensation and bus processing.
+            bool metered=false;
+            if(stereoNeutral&&!mayHaveWritten&&numSamples>0&&
+                std::isfinite(track.channelDynamicsEnvelope)&&track.channelDynamicsEnvelope>=0.f&&
+                release>=0.f&&release<=1.f){
+                auto& envelope=track.channelDynamicsEnvelope;
+                if(envelope!=0.f)
+                    for(int n=0;n<numSamples;++n)envelope=std::max(0.f,envelope*release);
+                LibertyMixConsoleMeter::publishKnownSilentStereo(track.meterRmsLeft,
+                    track.meterRmsRight,track.meterCorrelation,numSamples);
+                metered=true;
+            }
+            if(!metered&&stereoNeutral)metered=LibertyMixConsoleMeter::tryPublishStereo<true>(
                     track.meterRmsLeft,track.meterRmsRight,track.meterCorrelation,
                     trackBus.getReadPointer(0),trackBus.getReadPointer(1),numSamples,
                     &track.meterPeak,&track.meterPeakRight,&track.channelDynamicsEnvelope,release);

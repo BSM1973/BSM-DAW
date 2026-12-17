@@ -170,6 +170,77 @@ inline bool runLibertyCpuPerformanceSmoke()
                 if(std::abs(reference.getSample(ch,i)-adaptive.getSample(ch,i))>0.00002f)
                     throw std::runtime_error("adaptive serial parity");
         }
+        // Sparse timeline: a real serial callback may prove silence without a
+        // PCM scan; the offline worker path still performs normal metering.
+        // Verify both paths, including silence before/between clips, blocks
+        // beyond the zero probe's 512-frame limit, and weighted meters.
+        {
+            auto sparse=std::make_unique<AudioEngine>();
+            while(sparse->getAudioTrackCount()<32)
+                if(sparse->addAudioTrack()<0)throw std::runtime_error("sparse track creation");
+            constexpr int samples=4096,clipFrames=512;
+            for(double rate:{44100.,48000.,96000.,192000.}){
+                auto wave=std::make_shared<juce::AudioBuffer<float>>(2,clipFrames);
+                for(int i=0;i<clipFrames;++i){
+                    wave->setSample(0,i,.125f);wave->setSample(1,i,-.125f);
+                }
+                AudioEngine::AudioClipMetadata a;
+                a.id="sparse-first";a.sourceBuffer=wave;a.sourceSampleRate=rate;
+                a.startSeconds=1024./rate;a.lengthSeconds=clipFrames/rate;
+                auto b=a;b.id="sparse-last";b.startSeconds=3584./rate;
+                if(!sparse->replaceAudioClips(0,{a,b}))throw std::runtime_error("sparse clips");
+                sparse->setTrackGain(0,1.f);sparse->setTrackPan(0,0.f);
+                for(int frames:{32,64,127,128,512,1024}){
+                    juce::AudioBuffer<float> serial(2,samples),parallel(2,samples);
+                    sparse->setCpuProfiling(true,false);
+                    const auto run=[&](unsigned workers,juce::AudioBuffer<float>& out){
+                        for(int lane=0;lane<sparse->getAudioTrackCount();++lane){
+                            sparse->consumeTrackStereoMeterPeaks(lane);
+                            sparse->consumeTrackStereoMeterRms(lane);
+                            sparse->consumeTrackStereoCorrelation(lane);
+                        }
+                        if(!sparse->configureOfflineMulticoreForTesting(workers))
+                            throw std::runtime_error("sparse configure");
+                        sparse->resetCpuPerformanceWhileStopped();
+                        if(!sparse->renderOfflineForTesting(out,rate,frames,false))
+                            throw std::runtime_error("sparse render");
+                        const auto peaks=sparse->consumeTrackStereoMeterPeaks(0);
+                        const auto rms=sparse->consumeTrackStereoMeterRms(0);
+                        const auto phase=sparse->consumeTrackStereoCorrelation(0);
+                        for(int ch=0;ch<2;++ch)
+                            if(peaks[ch]!=.125f||std::abs(rms[ch]-.0625f)>1.e-6f)
+                                throw std::runtime_error("sparse weighted meter");
+                        if(!phase.valid||std::abs(phase.value+1.f)>1.e-6f)
+                            throw std::runtime_error("sparse phase");
+                        for(int lane=1;lane<sparse->getAudioTrackCount();++lane){
+                            const auto p=sparse->consumeTrackStereoMeterPeaks(lane);
+                            const auto r=sparse->consumeTrackStereoMeterRms(lane);
+                            if(p[0]!=0.f||p[1]!=0.f||r[0]!=0.f||r[1]!=0.f||
+                               sparse->consumeTrackStereoCorrelation(lane).valid)
+                                throw std::runtime_error("sparse empty lane");
+                        }
+                        const auto perf=sparse->getCpuPerformance();
+                        const auto expected=static_cast<std::uint64_t>((samples+frames-1)/frames);
+                        if(perf.blocks!=expected||sparse->getOversizedCallbackCount()!=0||
+                           (workers&&sparse->getParallelBlocksForTesting()!=expected))
+                            throw std::runtime_error("sparse accounting");
+                        return perf;
+                    };
+                    const auto s=run(0,serial),p=run(workers,parallel);
+                    for(int i=0;i<samples;++i){
+                        const bool active=(i>=1024&&i<1536)||i>=3584;
+                        for(int ch=0;ch<2;++ch){
+                            const float expected=active?(ch?-.125f:.125f):0.f;
+                            if(serial.getSample(ch,i)!=expected||parallel.getSample(ch,i)!=expected)
+                                throw std::runtime_error("sparse PCM parity");
+                        }
+                    }
+                    trace << "sparse_audio,32," << rate << ',' << frames << ','
+                          << s.averagePercent() << ',' << s.peakPercent() << ',' << s.overruns << ','
+                          << p.averagePercent() << ',' << p.peakPercent() << ',' << p.overruns << ",exact" << std::endl;
+                }
+            }
+        }
         // 60 seconds of actual non-silent audio per render, not a wall-clock sleep.
         constexpr int stressRate=48000,stressFrames=128,stressSamples=60*stressRate;
         auto longSource=std::make_shared<juce::AudioBuffer<float>>(1,stressSamples);

@@ -712,7 +712,7 @@ private:
         std::shared_ptr<const GroupAuditionMask> audition;
         std::shared_ptr<const GroupMacroPreview> macros;
     };
-    void mixAudioVoice(AudioTrackState&,float,float,double,std::int64_t,float* const*,int,int,const GroupBlock*);
+    bool mixAudioVoice(AudioTrackState&,float,float,double,std::int64_t,float* const*,int,int,const GroupBlock*);
 
     static constexpr std::size_t maxMidiPlaybackNotes = 256;
     struct MidiPlaybackNote
