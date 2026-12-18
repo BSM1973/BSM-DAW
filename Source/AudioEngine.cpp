@@ -145,6 +145,49 @@ bool AudioEngine::initialise()
     return true;
 }
 
+bool AudioEngine::initialiseForPhysicalQualification(const juce::String& backend,const juce::String& output,double rate,int frames)
+{
+    if(isInitialised()||isAudioDeviceRunning()||isPlaying())return false;
+    const auto fail=[&](const juce::String& error){
+        deviceManager.closeAudioDevice();
+        const juce::ScopedLock lock(stateLock);lastError=error;return false;
+    };
+    if(backend.isEmpty()||output.isEmpty()||!std::isfinite(rate)||rate<=0.||frames<=0)
+        return fail("Invalid requested hardware configuration.");
+    bool available=false;
+    for(auto* type:deviceManager.getAvailableDeviceTypes()){
+        if(type->getTypeName()!=backend)continue;
+        type->scanForDevices();
+        available=type->getDeviceNames(false).contains(output);
+        break;
+    }
+    if(!available)return fail("Requested output device/backend not found.");
+    // JUCE 8 DEVICESETUP explicitly selects the requested type, with no
+    // automatic fallback. Zero input channels, and no MIDI device callbacks.
+    juce::XmlElement setup("DEVICESETUP");
+    setup.setAttribute("deviceType",backend);
+    setup.setAttribute("audioOutputDeviceName",output);
+    setup.setAttribute("audioInputDeviceName",juce::String{});
+    setup.setAttribute("audioDeviceRate",rate);
+    setup.setAttribute("audioDeviceBufferSize",frames);
+    setup.setAttribute("audioDeviceInChans","0");
+    setup.setAttribute("audioDeviceOutChans","11");
+    const auto error=deviceManager.initialise(0,2,&setup,false);
+    if(error.isNotEmpty())return fail(error);
+    auto* device=deviceManager.getCurrentAudioDevice();
+    if(!device||!device->isOpen()||device->getTypeName()!=backend||
+       deviceManager.getAudioDeviceSetup().outputDeviceName!=output||
+       std::abs(device->getCurrentSampleRate()-rate)>.01||
+       device->getCurrentBufferSizeSamples()!=frames||
+       device->getActiveOutputChannels().countNumberOfSetBits()!=2||
+       device->getActiveInputChannels().countNumberOfSetBits()!=0)
+        return fail("Driver did not accept the exact requested output-only configuration.");
+    deviceManager.addAudioCallback(this);
+    {const juce::ScopedLock lock(stateLock);deviceName=device->getName();lastError.clear();}
+    initialised.store(true);
+    return true;
+}
+
 void AudioEngine::beginMidiCapture(int instrumentTrack) noexcept
 {
     const juce::ScopedLock lock(midiCaptureLock);

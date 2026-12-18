@@ -47,6 +47,8 @@ public:
     void setDrumSamplerTrack(int track) noexcept { drumSamplerTrack.store(track, std::memory_order_release); }
     int getDrumSamplerTrack() const noexcept { return drumSamplerTrack.load(std::memory_order_acquire); }
     bool initialise();
+    // Dedicated, explicitly selected hardware QA; no default fallback or MIDI inputs.
+    bool initialiseForPhysicalQualification(const juce::String& backend,const juce::String& output,double rate,int frames);
     // Experimental hardware PDC: opt in before opening/restarting the device.
     // No UI or default behaviour change. Bounded dynamic plan; still experimental.
     bool requestExperimentalHardwarePdc(bool enabled) noexcept {
@@ -265,6 +267,8 @@ public:
     }
     void setCurrentTimeSeconds(double seconds) noexcept;
     double getCurrentTimeSeconds() const noexcept;
+    // Actual callback-driven cursor, without the UI wall-clock extrapolation.
+    std::int64_t getRenderedTransportSamplesForQualification() const noexcept {return transportSamples.load(std::memory_order_relaxed);}
 
     void setProjectExtraLengthSeconds(double seconds) noexcept { projectExtraLengthSeconds.store(juce::jmax(0.0, seconds), std::memory_order_relaxed); }
     double getProjectExtraLengthSeconds() const noexcept { return projectExtraLengthSeconds.load(std::memory_order_relaxed); }

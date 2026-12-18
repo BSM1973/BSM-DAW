@@ -21,3 +21,49 @@ Le test existant `LibertyCpuPerformanceSmoke` est exécuté par `Liberty Fast Di
 - Critères de passage proposés : aucune régression PCM sur les fixtures CI, aucun dépassement de budget ni perte de flux sur les configurations physiques retenues, aucune régression auditive, inserts et PDC fonctionnels. Une CI verte ne remplace jamais ce passage.
 
 Statut initial : qualification physique non réalisée. Aucun MASTER APPROVAL, aucune notarisation et aucune publication d'installateur dans ce bloc.
+
+## Outil de qualification matérielle intégré
+
+Le mode autonome ci-dessous ouvre un périphérique via le vrai gestionnaire audio de Liberty, sans ouvrir de projet utilisateur et sans entrées audio/MIDI. Il n'appelle pas le rendu hors ligne. Il laisse le message loop JUCE fonctionner avec un timer. Baisser le niveau d'écoute et fermer les autres DAW avant la mesure : la fixture émet une tonalité à 220 Hz, de crête numérique totale théorique au plus 0,05 (hors traitement hôte). Aucun réglage habituel ni pilote n'est choisi automatiquement.
+
+### 1 — Lister les périphériques (aucun flux ouvert)
+
+Dans le Terminal macOS, adapter le chemin au binaire réellement téléchargé (le nom du binaire est Liberty) :
+
+```sh
+APP="/Applications/Liberty.app/Contents/MacOS/Liberty"
+"$APP" --physical-audio-devices "$HOME/Desktop/liberty-devices.txt"
+```
+
+Sous Windows, depuis l'Invite de commandes, remplacer le chemin par celui de l'EXE réellement extrait :
+
+```bat
+start "" /wait "C:\Liberty\Liberty.exe" --physical-audio-devices "%USERPROFILE%\Desktop\liberty-devices.txt"
+```
+
+Le fichier doit être nouveau. Copier exactement les deux valeurs `backend` et `output` de la ligne qui correspond à l'interface physique (pour Studio 1824C, le nom exact varie selon le système/pilote). Ne pas utiliser une sortie virtuelle ou Bluetooth pour la qualification commerciale.
+
+### 2 — Lancer une mesure unique
+
+Ordre strict des arguments : **backend, output, rate, frames, lanes, seconds, mode, report, revision**. Chaque nom contenant des espaces est entre guillemets. La révision est une étiquette indiquée par l'opérateur, à confronter à la révision de l'artefact GitHub ; le programme ne l'atteste pas.
+
+Exemple macOS, à adapter aux noms effectivement listés et au commit de l'artefact :
+
+```sh
+"$APP" --physical-audio-qualification "CoreAudio" "<nom exact du périphérique>" 48000 32 32 3600 sparse "$HOME/Desktop/liberty-48k-32-sparse.txt" "<commit de l'artefact>"
+```
+
+Exemple Windows (Invite de commandes) :
+
+```bat
+start "" /wait "C:\Liberty\Liberty.exe" --physical-audio-qualification "ASIO" "<nom exact du périphérique>" 48000 64 32 3600 dense "%USERPROFILE%\Desktop\liberty-48k-64-dense.txt" "<commit de l'artefact>"
+```
+
+- Fréquences : 44100 / 48000 / 96000 / 192000. Buffers : 32 / 64 / 128 / 256 / 512 / 1024. Pistes : 32 / 64 / 128. Durée : 10–3600 secondes.
+- `sparse` : quatre pistes avec signal dont trois alternent 30 s de son et de silence ; les autres restent vides. `dense` : toutes les pistes jouent. `pdc` : scène dense avec insert de test JUCE à 37 échantillons de latence, bus et PDC matériel expérimental opt-in ; ce n'est pas une qualification AU/VST3 tiers ni une mesure de loopback.
+- Commencer par 10 secondes de vérification ; retenir la configuration uniquement si réellement négociée, puis relancer avec 3600 s et un **nouveau fichier rapport**.
+- Le compteur brut du pilote reste distinct des dépassements mesurés dans le callback. Le test exige à la fois la durée murale demandée et les trames réellement avancées par le moteur, sans extrapolation temporelle de l'UI. Un changement du périphérique, une perte de signal, un dépassement ou un XRUN connu arrête le test.
+- `CALLBACK_PASS` (code 0) : critères automatiques réussis pour ce test, sur ce périphérique et ces paramètres seulement. `INCOMPLETE_DRIVER_XRUN` (code 18) : le compteur natif de XRUN est absent ou discontinu ; ne pas assimiler à zéro XRUN. `FAIL` ou `ABORTED` (code 17) : corriger ou refaire le test. Un rapport sans status terminal est incomplet.
+- Le rapport contient les paramètres négociés, le temps de rendu, CPU callback moyen/max (ratio au budget, et non CPU OS), dépassements, XRUN natif, crêtes internes, latence PDC déclarée et replis. Il ne prouve ni le son réellement sorti des convertisseurs ni la latence aller-retour : écoute manuelle et vérification physique restent requises.
+
+Le mode de qualification ne délivre jamais MASTER APPROVAL. Garder les rapports bruts Mac et Windows sur le même commit. Le test portable de classification est ajouté à la CI existante ; l'ouverture matérielle est explicite et manuelle.

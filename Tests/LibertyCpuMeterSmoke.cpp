@@ -7,6 +7,32 @@
 #include <cassert>
 #include <cstdio>
 
+#include "LibertyPhysicalQualification.h"
+static void checkPhysicalEvidence(){
+    using namespace LibertyPhysical;
+    Evidence e;
+    e.rate=48000.;e.frames=32;e.requiredSeconds=3600;e.wallSeconds=3600.1;
+    e.renderedFrames=172800000;e.cpu={5400000,360000000000,3599996400000,1800,0};
+    e.stableDevice=e.signalObserved=e.continuousSignal=true;e.nativeXruns=0;
+    assert(classify(e)==Result::passedCallback);
+    auto missing=e;missing.nativeXruns=-1;
+    assert(classify(missing)==Result::incompleteDriverCounter);
+    auto x=missing;x.knownXruns=1;assert(classify(x)==Result::failed);
+    x=e;x.nativeXruns=1;assert(classify(x)==Result::failed);
+    x=e;x.cpu.overruns=1;assert(classify(x)==Result::failed);
+    x=e;x.oversized=1;assert(classify(x)==Result::failed);
+    x=e;x.stableDevice=false;assert(classify(x)==Result::failed);
+    x=e;x.continuousSignal=false;assert(classify(x)==Result::failed);
+    x=e;x.signalObserved=false;assert(classify(x)==Result::failed);
+    x=e;x.pdcOk=false;assert(classify(x)==Result::failed);
+    x=e;x.renderedFrames--;assert(classify(x)==Result::failed);
+    x=e;x.wallSeconds=3599.99;assert(classify(x)==Result::failed);
+    x=e;x.cpu.budgetNs/=2;assert(classify(x)==Result::failed);
+    x=e;x.cpu.blocks=0;assert(classify(x)==Result::failed);
+    x=e;x.rate=0.;assert(classify(x)==Result::failed);
+    x=e;x.wallSeconds=std::numeric_limits<double>::quiet_NaN();assert(classify(x)==Result::failed);
+}
+
 static void checkRegionWindows(){
     // Same 60 secondary clips as GROUP. The primary is rendered separately.
     LibertyRegionVoices<int> index(60);
@@ -208,6 +234,7 @@ static void checkGroupPhases(){
     assert(!trace.finish(start,100).valid);
 }
 int main(){
+    checkPhysicalEvidence();
     checkGroupPhases();
     checkRegionWindows();
     checkComparisonCoverage();
