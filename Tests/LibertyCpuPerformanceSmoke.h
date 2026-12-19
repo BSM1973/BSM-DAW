@@ -241,6 +241,58 @@ inline bool runLibertyCpuPerformanceSmoke()
                 }
             }
         }
+        // Verify actual stereo renderer parity against a three-voice full
+        // scan. The indexed version interleaves far-future regions around
+        // those same three voices in project order; none may affect PCM.
+        {
+            auto indexed=std::make_unique<AudioEngine>();
+            while(indexed->getAudioTrackCount()<8)
+                if(indexed->addAudioTrack()<0)throw std::runtime_error("region interval track creation");
+            constexpr int samples=2048;
+            for(double rate:{44100.,48000.,96000.,192000.}){
+                auto wave=std::make_shared<juce::AudioBuffer<float>>(2,1024);
+                for(int i=0;i<1024;++i){
+                    wave->setSample(0,i,.081f*float((i%31)-15)/15.f);
+                    wave->setSample(1,i,-.073f*float((i%19)-9)/9.f);
+                }
+                std::vector<AudioEngine::AudioClipMetadata> shortList,largeList;
+                for(int i=0;i<3;++i){
+                    AudioEngine::AudioClipMetadata a;
+                    a.id="index-active-"+juce::String(i);
+                    a.sourceBuffer=wave;a.sourceSampleRate=rate;
+                    a.startSeconds=double(i*257)/rate;a.lengthSeconds=1024./rate;
+                    a.clipGain=.61f+float(i)*.08f;
+                    a.fadeInSeconds=17./rate;a.fadeOutSeconds=31./rate;
+                    shortList.push_back(a);
+                    largeList.push_back(a);
+                    for(int j=0;j<40;++j){
+                        auto b=a;b.id="index-future-"+juce::String(i)+"-"+juce::String(j);
+                        b.startSeconds=60.+double(j)+double(i)*100.;
+                        largeList.push_back(std::move(b));
+                    }
+                }
+                indexed->setTrackGain(0,1.f);indexed->setTrackPan(0,0.f);
+                for(int frames:{32,64,127,512}){
+                    juce::AudioBuffer<float> reference(2,samples),serial(2,samples),parallel(2,samples);
+                    if(!indexed->replaceAudioClips(0,shortList)||
+                       !indexed->configureOfflineMulticoreForTesting(0)||
+                       !indexed->renderOfflineForTesting(reference,rate,frames,false)||
+                       !indexed->replaceAudioClips(0,largeList)||
+                       !indexed->renderOfflineForTesting(serial,rate,frames,false)||
+                       !indexed->configureOfflineMulticoreForTesting(workers)||
+                       !indexed->renderOfflineForTesting(parallel,rate,frames,false))
+                        throw std::runtime_error("region interval render");
+                    if(reference.getMagnitude(0,samples)<.01f||
+                       indexed->getParallelBlocksForTesting()!=static_cast<std::uint64_t>((samples+frames-1)/frames))
+                        throw std::runtime_error("region interval signal or worker accounting");
+                    for(int ch=0;ch<2;++ch)for(int i=0;i<samples;++i)
+                        if(reference.getSample(ch,i)!=serial.getSample(ch,i)||
+                           reference.getSample(ch,i)!=parallel.getSample(ch,i))
+                            throw std::runtime_error("region interval PCM parity");
+                    trace << "region_interval,123," << rate << ',' << frames << ",exact" << std::endl;
+                }
+            }
+        }
         // 60 seconds of actual non-silent audio per render, not a wall-clock sleep.
         constexpr int stressRate=48000,stressFrames=128,stressSamples=60*stressRate;
         auto longSource=std::make_shared<juce::AudioBuffer<float>>(1,stressSamples);

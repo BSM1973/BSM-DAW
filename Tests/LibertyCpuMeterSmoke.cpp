@@ -6,6 +6,7 @@
 #include "LibertyRegionVoices.h"
 #include <cassert>
 #include <cstdio>
+#include <random>
 
 #include "LibertyPhysicalQualification.h"
 static void checkPhysicalEvidence(){
@@ -37,6 +38,7 @@ static void checkRegionWindows(){
     // Same 60 secondary clips as GROUP. The primary is rendered separately.
     LibertyRegionVoices<int> index(60);
     for(int i=1;i<=60;++i)index.add(60.*i,60.,std::make_shared<int>(i));
+    index.seal();
     int calls=0;
     for(int p=0;p<48000*3600;p+=256){
         int selected=0;
@@ -67,6 +69,69 @@ static void checkRegionWindows(){
                 for(int i=0;i<int(list.size());++i)if(active(i))expected=10*expected+i+1;
                 assert(order==expected);
             }
+    }
+}
+
+static void checkRegionIntervalTree(){
+    struct Region {double start,duration;};
+    std::vector<Region> list;
+    // One long voice defeats the old ordered global-duration window.
+    list.push_back({0.,1200.});
+    for(int i=1;i<=2000;++i)list.push_back({double(i)*.5,.1});
+    auto exercise=[&](const std::vector<Region>& clips,bool nearEnd){
+        LibertyRegionVoices<int> index(clips.size());
+        for(int i=0;i<int(clips.size());++i)
+            index.add(clips[i].start,clips[i].duration,std::make_shared<int>(i));
+        index.seal();
+        std::size_t visits=0,expectedVisits=0;
+        for(int rate:{44100,48000,96000,192000})
+            for(int frames:{1,32,64,127,512,1024})
+                for(double seconds:{998.52,20.0,0.0,999.5,1201.0,500.0,1.0}){
+                    const auto p=std::llround(seconds*rate);
+                    std::vector<int> actual,expected;
+                    auto active=[&](int i){
+                        const auto a=std::llround(clips[i].start*rate);
+                        const auto b=a+std::llround(clips[i].duration*rate);
+                        return p+frames>a&&p<b;
+                    };
+                    index.visit(rate,p,frames,[&](int i){
+                        ++visits;if(active(i))actual.push_back(i);
+                    });
+                    for(int i=0;i<int(clips.size());++i)if(active(i))expected.push_back(i);
+                    expectedVisits+=expected.size();
+                    assert(actual==expected); // exact project-order parity
+                }
+        assert(visits<expectedVisits+168*16); // only a bounded small ordered window
+        if(nearEnd){
+            int candidates=0;
+            index.visit(48000.,std::llround(998.52*48000.),32,[&](int){++candidates;});
+            assert(candidates==2);
+            std::printf("Long-session index: %d candidate voices vs 1998+ global-duration candidates\n",candidates);
+        }
+    };
+    exercise(list,true);
+    // Deliberately unsorted: reverse the temporal order and add fractional
+    // ties and nested overlaps, preserving the original summation sequence.
+    std::reverse(list.begin(),list.end());
+    list.push_back({998.52,2.});
+    list.push_back({998.52,.00001});
+    list.push_back({998.52+0.51/48000.,9.51/48000.});
+    exercise(list,false);
+    std::mt19937 rng(61);
+    std::shuffle(list.begin(),list.end(),rng);
+    exercise(list,false);
+
+    // Re-seal after an editor append; both stale and rebuilt paths must
+    // remain safe, and the appended voice must never be dropped.
+    LibertyRegionVoices<int> index(16);
+    for(int i=0;i<16;++i)index.add(double(i),1.,std::make_shared<int>(i));
+    index.seal();
+    index.add(0.,2.,std::make_shared<int>(16));
+    for(bool sealed:{false,true}){
+        if(sealed)index.seal();
+        std::vector<int> active;
+        index.visit(48000.,0,32,[&](int i){if(i==0||i==16)active.push_back(i);});
+        assert((active==std::vector<int>{0,16}));
     }
 }
 
@@ -237,6 +302,7 @@ int main(){
     checkPhysicalEvidence();
     checkGroupPhases();
     checkRegionWindows();
+    checkRegionIntervalTree();
     checkComparisonCoverage();
     checkInsertChanges();
     for(int i=1;i<=60;++i){

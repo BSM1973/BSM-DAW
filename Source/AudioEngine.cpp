@@ -1954,6 +1954,7 @@ AudioEngine::prepareExtraVoices(const std::vector<AudioClipMetadata>& clips)
     auto voices=std::make_shared<AudioTrackState::Regions>(clips.size());
     for(const auto& clip:clips)
         voices->add(clip.startSeconds,clip.lengthSeconds,prepareAudioVoice(clip));
+    voices->seal();
     return voices;
 }
 

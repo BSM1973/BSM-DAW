@@ -67,3 +67,9 @@ start "" /wait "C:\Liberty\Liberty.exe" --physical-audio-qualification "ASIO" "<
 - Le rapport contient les paramètres négociés, le temps de rendu, CPU callback moyen/max (ratio au budget, et non CPU OS), dépassements, XRUN natif, crêtes internes, latence PDC déclarée et replis. Il ne prouve ni le son réellement sorti des convertisseurs ni la latence aller-retour : écoute manuelle et vérification physique restent requises.
 
 Le mode de qualification ne délivre jamais MASTER APPROVAL. Garder les rapports bruts Mac et Windows sur le même commit. Le test portable de classification est ajouté à la CI existante ; l'ouverture matérielle est explicite et manuelle.
+
+## Optimisation des sessions longues — index de régions
+
+Les listes de régions immuables sont désormais indexées à leur préparation, hors callback. Un arbre de bornes sur des sous-listes contiguës élimine les régions incompatibles avec la fenêtre audio courante. Il ne trie jamais les voix, ne change pas les deux arrondis indépendants (début, durée), et garde le chemin ordonné existant pour les fenêtres de 16 candidates ou moins. Les listes non ordonnées peuvent également utiliser l'arbre. En cas d'échec de construction ou de bornes non sûres, le chemin conservateur reste disponible.
+
+La fixture portable de 2 001 régions (un clip de 1 200 s et 2 000 clips courts) visite exactement deux candidates au point de mesure à 998,52 s, contre 1 998 dans l'ancienne fenêtre ordonnée. Les fixtures couvrent les sauts avant/arrière, les clips chevauchants, non ordonnés et sous-échantillon, quatre fréquences et six buffers. La CI audio compare en plus le PCM stéréo exact d'une liste de 123 clips à trois voix de référence, en rendu série et multicœur, sur quatre fréquences et quatre tailles. Ces observations comptent des candidates et vérifient la parité ; elles ne mesurent pas la latence ni la charge sur matériel réel. La qualification physique reste requise.
