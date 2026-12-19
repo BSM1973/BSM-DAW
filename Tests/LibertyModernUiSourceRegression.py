@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Liberty Obsidian 2.0: source and geometry regression for the three main pages."""
 from pathlib import Path
+import json
+import re
 root=Path(__file__).resolve().parents[1]
 read=lambda p:(root/p).read_text(encoding="utf-8")
 theme=read("Source/LibertyDesignSystem.h")
@@ -152,7 +154,6 @@ assert "drawRoundedRectangle(tile.reduced(.5f)" in menus
 assert "ticked,submenu,text,shortcut,icon,&colour" in menus
 assert "g.reduceClipRegion(area)" in menus
 for path in ("Source/AudioRecordingController.cpp","Source/MidiEditor.cpp","Source/LibertyDrumSampler.h"):
-    import re
     assert not re.search(r"juce::ComboBox::\w+ColourId,\s*juce::Colour\(0x",read(path)), path
 print("PASS: common Obsidian menu painter, preserved native menu content and shared selector colors")
 
@@ -247,7 +248,18 @@ assert "sampler.loadFactoryPattern(style,variation)" in drum
 assert "libraryPatternSelector.setTextWhenNothingSelected" in drum
 assert "factoryKit" in drum and "factoryPreset" in drum
 assert "juce_add_binary_data(LibertyFactoryDrumAssets" in cmake
-assert "bd71faf5035e8aa278ebfe3f4dc68804ae7bc5ca" in cmake
+# The exact CC0 commit is now in the shared dependency lock. Check both
+# the approved revision and the FetchContent wiring, rather than a stale
+# literal in CMakeLists.txt or merely the existence of the lock.
+dependency_lock=json.loads(read("cmake/LibertyDependencyLock.json"))
+assert dependency_lock["schema"]==1
+assert dependency_lock["dependencies"]["liberty_factory_drums"]["commit"]=="bd71faf5035e8aa278ebfe3f4dc68804ae7bc5ca"
+assert 'set(LIBERTY_DEPENDENCY_LOCK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibertyDependencyLock.json")' in cmake
+assert 'file(READ "${LIBERTY_DEPENDENCY_LOCK_PATH}" LIBERTY_DEPENDENCY_LOCK)' in cmake
+assert 'liberty_locked_revision(liberty_factory_drums LIBERTY_DRUMS_REVISION)' in cmake
+drum_declaration=re.search(r"FetchContent_Declare\(liberty_factory_drums\b([^)]*)\)",cmake)
+assert drum_declaration and re.search(r"GIT_TAG\s+\$\{LIBERTY_DRUMS_REVISION\}(?:\s|$)",drum_declaration.group(1))
+assert "GIT_REPOSITORY https://github.com/august-byrne/phazite-sounds.git" in drum_declaration.group(1)
 assert "LibertyDrumAssets::getNamedResource" in kit
 assert "namedResourceListSize" in kit
 assert "setResizable(false,false)" in main_drum
