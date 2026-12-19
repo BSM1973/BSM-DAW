@@ -246,7 +246,10 @@ inline bool runLibertyCpuPerformanceSmoke()
         // those same three voices in project order; none may affect PCM.
         {
             auto indexed=std::make_unique<AudioEngine>();
-            while(indexed->getAudioTrackCount()<8)
+            // Offline workers require >=16 lanes (the same eligibility rule
+            // as the existing multicore benchmark). Use 32 so this fixture
+            // genuinely exercises the parallel callback path.
+            while(indexed->getAudioTrackCount()<32)
                 if(indexed->addAudioTrack()<0)throw std::runtime_error("region interval track creation");
             constexpr int samples=2048;
             for(double rate:{44100.,48000.,96000.,192000.}){
@@ -282,9 +285,19 @@ inline bool runLibertyCpuPerformanceSmoke()
                        !indexed->configureOfflineMulticoreForTesting(workers)||
                        !indexed->renderOfflineForTesting(parallel,rate,frames,false))
                         throw std::runtime_error("region interval render");
-                    if(reference.getMagnitude(0,samples)<.01f||
-                       indexed->getParallelBlocksForTesting()!=static_cast<std::uint64_t>((samples+frames-1)/frames))
-                        throw std::runtime_error("region interval signal or worker accounting");
+                    const auto expectedBlocks=static_cast<std::uint64_t>((samples+frames-1)/frames);
+                    const auto selected=indexed->getSelectedWorkersForTesting();
+                    const auto observed=indexed->getParallelBlocksForTesting();
+                    const auto fallbacks=indexed->getParallelFallbacksForTesting();
+                    const auto referencePeak=reference.getMagnitude(0,samples);
+                    trace << "region_interval_accounting," << rate << ',' << frames << ','
+                          << indexed->getAudioTrackCount() << ',' << selected << ','
+                          << observed << ',' << expectedBlocks << ',' << fallbacks << ','
+                          << referencePeak << std::endl;
+                    if(referencePeak<.01f)
+                        throw std::runtime_error("region interval missing reference signal");
+                    if(!selected||observed!=expectedBlocks||fallbacks)
+                        throw std::runtime_error("region interval parallel worker accounting");
                     for(int ch=0;ch<2;++ch)for(int i=0;i<samples;++i)
                         if(reference.getSample(ch,i)!=serial.getSample(ch,i)||
                            reference.getSample(ch,i)!=parallel.getSample(ch,i))
