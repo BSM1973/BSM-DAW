@@ -4,6 +4,7 @@
 #include "LibertyDeviceInterval.h"
 #include "LibertyMusesMonitor.h"
 #include "LibertyRegionVoices.h"
+#include "LibertyMidiSchedule.h"
 #include <cassert>
 #include <cstdio>
 #include <random>
@@ -133,6 +134,71 @@ static void checkRegionIntervalTree(){
         index.visit(48000.,0,32,[&](int i){if(i==0||i==16)active.push_back(i);});
         assert((active==std::vector<int>{0,16}));
     }
+}
+
+// Independent frozen scheduling oracle: probability draw precedes the
+// time-window test as it did in the old callback.
+static std::uint64_t referenceMidiDraw(std::uint64_t key){
+    key ^= key >> 30;key *= UINT64_C(0xbf58476d1ce4e5b9);
+    key ^= key >> 27;key *= UINT64_C(0x94d049bb133111eb);
+    key ^= key >> 31;return key;
+}
+static void checkMidiScheduleWindows(){
+    using namespace LibertyMidiSchedule;
+    assert(events(1.,2.,1.,2.,false)==onset); // end of block exclusive
+    assert(events(1.,2.,2.,3.,true)==ending); // no phantom resume on end
+    assert(events(.5,2.,1.,3.,true)==(resumed|ending));
+    assert(events(.5,2.,1.,3.,false)==ending);
+    assert(events(2.,2.5,1.,2.,false)==0);
+
+    constexpr int notes=10000;
+    for(int rate:{44100,48000,96000,192000})
+        for(int frames:{32,64,127,512})
+            for(bool resume:{false,true})
+                for(double seconds:{0.,.005,5.,9.99,10.5}){
+                    const double blockStart=seconds,blockEnd=seconds+double(frames)/rate;
+                    int candidates=0;
+                    for(int i=0;i<notes;++i){
+                        const double start=double(i)*.001,end=start+.01;
+                        const int pitch=i%128,channel=i%16+1,probability=i%101;
+                        const auto key=static_cast<std::uint64_t>(std::llround(start*1000000.0))
+                            ^ (static_cast<std::uint64_t>(pitch)<<24)
+                            ^ (static_cast<std::uint64_t>(channel)<<40);
+                        const bool accepted=probability>0&&(probability>=100||
+                            referenceMidiDraw(key)%100<static_cast<std::uint64_t>(probability));
+                        unsigned expected=0;
+                        if(accepted){
+                            if(resume&&start<blockStart&&end>blockStart)expected|=resumed;
+                            else if(start>=blockStart&&start<blockEnd)expected|=onset;
+                            if(end>=blockStart&&end<blockEnd)expected|=ending;
+                        }
+                        auto actual=events(start,end,blockStart,blockEnd,resume);
+                        if(actual&&probability>0){
+                            ++candidates;
+                            if(!arrangementProbability(probability,start,pitch,channel))actual=0;
+                        }else actual=0;
+                        assert(actual==expected);
+                    }
+                    assert(candidates<64);
+                    if(!resume&&rate==48000&&seconds==5.&&(frames==32||frames==64))
+                        std::printf("MIDI window: %d samples, %d of %d candidate notes\n",frames,candidates,notes);
+                }
+
+    // Preview uses a distinct loop-iteration key. Check both events share
+    // the same probability at cycle edges, including negative iteration.
+    for(std::int64_t iteration:{-1,0,1,7,16384})
+        for(int probability:{0,1,17,50,99,100})
+            for(int i=0;i<128;++i){
+                const int pitch=i,channel=i%16+1;
+                const double start=double(i)*.003;
+                const auto key=static_cast<std::uint64_t>(iteration)
+                    ^ (static_cast<std::uint64_t>(std::llround(start*1000000.0))<<1)
+                    ^ (static_cast<std::uint64_t>(pitch)<<24)
+                    ^ (static_cast<std::uint64_t>(channel)<<40);
+                const bool expected=probability>0&&(probability>=100||
+                    referenceMidiDraw(key)%100<static_cast<std::uint64_t>(probability));
+                assert(previewProbability(probability,iteration,start,pitch,channel)==expected);
+            }
 }
 
 static void checkCaptureBlocks(){
@@ -303,6 +369,7 @@ int main(){
     checkGroupPhases();
     checkRegionWindows();
     checkRegionIntervalTree();
+    checkMidiScheduleWindows();
     checkComparisonCoverage();
     checkInsertChanges();
     for(int i=1;i<=60;++i){

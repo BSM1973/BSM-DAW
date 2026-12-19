@@ -3,6 +3,7 @@
 #include "LibertyPacedWait.h"
 #include <type_traits>
 #include "PolyphonicStepGridTransport.h"
+#include "LibertyMidiSchedule.h"
 #include "AudioCrossfadeCurve.h"
 #include "LibertyRepitchFilter.h"
 #include "MixConsoleMeter.h"
@@ -3302,35 +3303,27 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             {
                 const double blockStart = (double) position / rate;
                 const double blockEnd = (double) (position + numSamples) / rate;
+                const auto firstCycle = snapshot->notes.empty()?std::int64_t{0}:(std::int64_t) std::floor(blockStart / cycle);
+                const auto lastCycle = snapshot->notes.empty()?std::int64_t{0}:(std::int64_t) std::floor(blockEnd / cycle);
                 for (const auto& note : snapshot->notes)
                 {
-                    const int channel = juce::jlimit(1, 16, note.channel);
-                    const int pitch = juce::jlimit(0, 127, (int) std::llround(69.0 + 12.0 * std::log2(juce::jmax(0.0001, note.frequency / 440.0))));
-                    const float velocity = juce::jlimit(0.0f, 1.0f, note.amplitude / 0.045f);
-                    const auto firstCycle = (std::int64_t) std::floor(blockStart / cycle);
-                    const auto lastCycle = (std::int64_t) std::floor(blockEnd / cycle);
+                    if(note.probability<=0)continue;
                     for (auto iteration = firstCycle; iteration <= lastCycle; ++iteration)
                     {
                         const double offset = (double) iteration * cycle;
                         const double start = offset + note.startSeconds;
                         const double end = offset + note.endSeconds;
-                        // Each loop iteration receives a new stable draw. Both note
-                        // events use the same decision, including across audio blocks.
-                        std::uint64_t draw = static_cast<std::uint64_t>(iteration)
-                            ^ (static_cast<std::uint64_t>(std::llround(note.startSeconds * 1000000.0)) << 1)
-                            ^ (static_cast<std::uint64_t>(pitch) << 24)
-                            ^ (static_cast<std::uint64_t>(channel) << 40);
-                        draw ^= draw >> 30;
-                        draw *= UINT64_C(0xbf58476d1ce4e5b9);
-                        draw ^= draw >> 27;
-                        draw *= UINT64_C(0x94d049bb133111eb);
-                        draw ^= draw >> 31;
-                        if (note.probability <= 0 || (note.probability < 100
-                            && draw % 100 >= static_cast<std::uint64_t>(note.probability))) continue;
-                        if (start >= blockStart && start < blockEnd)
-                            midi.addEvent(juce::MidiMessage::noteOn(channel, pitch, velocity),
+                        const auto events=LibertyMidiSchedule::events(start,end,blockStart,blockEnd,false);
+                        if(!events)continue;
+                        // Expensive pitch and probability work only for an
+                        // actual event. Both events retain the same stable draw.
+                        const int channel = juce::jlimit(1, 16, note.channel);
+                        const int pitch = juce::jlimit(0, 127, (int) std::llround(69.0 + 12.0 * std::log2(juce::jmax(0.0001, note.frequency / 440.0))));
+                        if(!LibertyMidiSchedule::previewProbability(note.probability,iteration,note.startSeconds,pitch,channel))continue;
+                        if(events&LibertyMidiSchedule::onset)
+                            midi.addEvent(juce::MidiMessage::noteOn(channel, pitch, juce::jlimit(0.0f,1.0f,note.amplitude/0.045f)),
                                           juce::jlimit(0, numSamples - 1, (int) std::llround((start - blockStart) * rate)));
-                        if (end >= blockStart && end < blockEnd)
+                        if(events&LibertyMidiSchedule::ending)
                             midi.addEvent(juce::MidiMessage::noteOff(channel, pitch),
                                           juce::jlimit(0, numSamples - 1, (int) std::llround((end - blockStart) * rate)));
                     }
@@ -3708,33 +3701,24 @@ void AudioEngine::audioDeviceIOCallbackWithContext(const float* const* inputChan
             if (noteSnapshot != nullptr)
             for (const auto& note : noteSnapshot->notes)
             {
+                if(note.probability<=0)continue;
                 if(audition&&!audition->instrumentIds.count(note.arrangementClipId))continue;
-                const auto frequency=note.frequency;
-                const auto amplitude=note.amplitude;
-                const int channel=juce::jlimit(1,16,note.channel);
-                const int pitch=juce::jlimit(0,127,(int)std::llround(69.0+12.0*std::log2(juce::jmax(0.0001,frequency/440.0))));
-                const float velocity=juce::jlimit(0.0f,1.0f,amplitude/0.045f);
                 const auto emitScheduledNote = [&](double absoluteStart, double absoluteEnd)
                 {
-                // Deterministic per-note draw: identical for Note On and Note Off,
-                // independent of callback buffer size and audio-thread allocations.
-                const auto startKey = static_cast<std::uint64_t>(std::llround(absoluteStart * 1000000.0));
-                std::uint64_t randomKey = startKey ^ (static_cast<std::uint64_t>(pitch) << 24)
-                    ^ (static_cast<std::uint64_t>(channel) << 40);
-                randomKey ^= randomKey >> 30;
-                randomKey *= UINT64_C(0xbf58476d1ce4e5b9);
-                randomKey ^= randomKey >> 27;
-                randomKey *= UINT64_C(0x94d049bb133111eb);
-                randomKey ^= randomKey >> 31;
-                if (note.probability <= 0 || (note.probability < 100
-                    && (randomKey % 100) >= static_cast<std::uint64_t>(note.probability))) return;
-                const bool noteStartsInBlock = absoluteStart >= blockStart && absoluteStart < blockEnd;
-                const bool noteSpansResume = resumeInstruments && absoluteStart < blockStart && absoluteEnd > blockStart;
-                if (noteSpansResume)
-                    midi.addEvent(juce::MidiMessage::noteOn(channel, pitch, velocity), 0);
-                else if (noteStartsInBlock)
-                    midi.addEvent(juce::MidiMessage::noteOn(channel,pitch,velocity),juce::jlimit(0,numSamples-1,(int)std::llround((absoluteStart-blockStart)*rate)));
-                if(absoluteEnd>=blockStart&&absoluteEnd<blockEnd)midi.addEvent(juce::MidiMessage::noteOff(channel,pitch),juce::jlimit(0,numSamples-1,(int)std::llround((absoluteEnd-blockStart)*rate)));
+                    const auto events=LibertyMidiSchedule::events(absoluteStart,absoluteEnd,blockStart,blockEnd,resumeInstruments);
+                    if(!events)return;
+                    const int channel=juce::jlimit(1,16,note.channel);
+                    const int pitch=juce::jlimit(0,127,(int)std::llround(69.0+12.0*std::log2(juce::jmax(0.0001,note.frequency/440.0))));
+                    // Deterministic draw shared by note-on, resume and off.
+                    // No hashing for probability==100 or an inactive window.
+                    if(!LibertyMidiSchedule::arrangementProbability(note.probability,absoluteStart,pitch,channel))return;
+                    const float velocity=juce::jlimit(0.0f,1.0f,note.amplitude/0.045f);
+                    if(events&LibertyMidiSchedule::resumed)
+                        midi.addEvent(juce::MidiMessage::noteOn(channel,pitch,velocity),0);
+                    else if(events&LibertyMidiSchedule::onset)
+                        midi.addEvent(juce::MidiMessage::noteOn(channel,pitch,velocity),juce::jlimit(0,numSamples-1,(int)std::llround((absoluteStart-blockStart)*rate)));
+                    if(events&LibertyMidiSchedule::ending)
+                        midi.addEvent(juce::MidiMessage::noteOff(channel,pitch),juce::jlimit(0,numSamples-1,(int)std::llround((absoluteEnd-blockStart)*rate)));
                 };
                 if (repeatPreview && previewCycle > 0.0)
                     LibertyStepTransport::eachLoopOccurrence(blockStart, blockEnd,
