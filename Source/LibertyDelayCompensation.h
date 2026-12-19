@@ -108,6 +108,36 @@ class DynamicDelay {
     void begin(int delay,int frames) noexcept {
         from=to;to=delay;progress=0;fade=frames;
     }
+    void advance() noexcept {
+        if(++cursor==left.size())cursor=0;
+        if(valid<left.size()-1)++valid;
+    }
+    // A settled zero tap is true PCM bypass, but must keep the undelayed
+    // input history for a later retarget. Bulk writes replace per-sample
+    // tap reads and cursor branches. Only the latest ringful can survive.
+    void rememberUnity(const float* l,const float* r,int frames) noexcept {
+        const auto size=left.size(),capacity=size-1;
+        if(!capacity)return; // no nonzero tap can read this history
+        auto count=static_cast<std::size_t>(frames);
+        valid+=std::min(capacity-valid,count);
+        if(count>size){
+            const auto skip=count-size;
+            cursor=(cursor+skip%size)%size;
+            if(l)l+=skip;
+            if(r)r+=skip;
+            count=size;
+        }
+        while(count){
+            const auto n=std::min(count,size-cursor);
+            if(l){std::copy_n(l,n,left.data()+cursor);l+=n;}
+            else std::fill_n(left.data()+cursor,n,0.f);
+            if(r){std::copy_n(r,n,right.data()+cursor);r+=n;}
+            else std::fill_n(right.data()+cursor,n,0.f);
+            cursor+=n;
+            if(cursor==size)cursor=0;
+            count-=n;
+        }
+    }
 public:
     void prepare(int capacity,int delay) {
         left.assign(static_cast<std::size_t>(capacity)+1,0.f);
@@ -123,19 +153,35 @@ public:
     }
     void process(float* l,float* r,int frames,int transitionFrames) noexcept {
         if(left.empty()||frames<=0)return;
-        for(int i=0;i<frames;++i){
+        int i=0;
+        // The transition keeps exactly the original two-tap arithmetic and
+        // latest-request semantics, including transitions ending mid-block.
+        for(;i<frames&&fade>0;++i){
             const float x=l?l[i]:0.f,y=r?r[i]:0.f;
-            const float mix=fade>0?static_cast<float>(progress+1)/static_cast<float>(fade):1.f;
+            const float mix=static_cast<float>(progress+1)/static_cast<float>(fade);
             const float a=read(left,from,x),b=read(right,from,y);
-            if(l)l[i]=fade>0?a+(read(left,to,x)-a)*mix:read(left,to,x);
-            if(r)r[i]=fade>0?b+(read(right,to,y)-b)*mix:read(right,to,y);
+            if(l)l[i]=a+(read(left,to,x)-a)*mix;
+            if(r)r[i]=b+(read(right,to,y)-b)*mix;
             left[cursor]=x;right[cursor]=y;
-            if(++cursor==left.size())cursor=0;
-            if(valid<left.size()-1)++valid;
-            if(fade>0&&++progress>=fade){
+            advance();
+            if(++progress>=fade){
                 from=to;fade=progress=0;
                 if(requested!=to)begin(requested,transitionFrames);
             }
+        }
+        if(i==frames)return;
+        if(to==0){
+            rememberUnity(l?l+i:nullptr,r?r+i:nullptr,frames-i);
+            return;
+        }
+        // Settled nonzero tap: no interpolation or unused previous-tap
+        // reads. Keep the per-sample history validity and aliasing semantics.
+        for(;i<frames;++i){
+            const float x=l?l[i]:0.f,y=r?r[i]:0.f;
+            if(l)l[i]=read(left,to,x);
+            if(r)r[i]=read(right,to,y);
+            left[cursor]=x;right[cursor]=y;
+            advance();
         }
     }
 };

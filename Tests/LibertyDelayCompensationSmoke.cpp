@@ -1,9 +1,114 @@
 #include "LibertyDelayCompensation.h"
 #include <array>
 #include <cassert>
+#include <cstring>
 #include <thread>
 using namespace LibertyPdc;
+// Frozen scalar reference from before the fast path. Compare the complete
+// streams including signed zeros and history after bypass, not just peaks.
+class ScalarDynamicDelay {
+    std::vector<float> left,right;
+    std::size_t cursor=0,valid=0;
+    int from=0,to=0,requested=0,progress=0,fade=0;
+    float read(const std::vector<float>& ring,int delay,float input) const noexcept {
+        if(delay==0)return input;
+        if(static_cast<std::size_t>(delay)>valid)return 0.f;
+        const auto distance=static_cast<std::size_t>(delay);
+        return ring[cursor>=distance?cursor-distance:cursor+ring.size()-distance];
+    }
+    void begin(int delay,int frames) noexcept {
+        from=to;to=delay;progress=0;fade=frames;
+    }
+public:
+    void prepare(int capacity,int delay) {
+        left.assign(static_cast<std::size_t>(capacity)+1,0.f);
+        right.assign(left.size(),0.f);
+        from=to=requested=delay;cursor=valid=0;progress=fade=0;
+    }
+    void reset(int delay) noexcept {
+        from=to=requested=delay;cursor=valid=0;progress=fade=0;
+    }
+    void retarget(int delay,int frames) noexcept {
+        requested=delay;
+        if(fade==0&&to!=requested)begin(requested,frames);
+    }
+    void process(float* l,float* r,int frames,int transitionFrames) noexcept {
+        if(left.empty()||frames<=0)return;
+        for(int i=0;i<frames;++i){
+            const float x=l?l[i]:0.f,y=r?r[i]:0.f;
+            const float mix=fade>0?static_cast<float>(progress+1)/static_cast<float>(fade):1.f;
+            const float a=read(left,from,x),b=read(right,from,y);
+            if(l)l[i]=fade>0?a+(read(left,to,x)-a)*mix:read(left,to,x);
+            if(r)r[i]=fade>0?b+(read(right,to,y)-b)*mix:read(right,to,y);
+            left[cursor]=x;right[cursor]=y;
+            if(++cursor==left.size())cursor=0;
+            if(valid<left.size()-1)++valid;
+            if(fade>0&&++progress>=fade){
+                from=to;fade=progress=0;
+                if(requested!=to)begin(requested,transitionFrames);
+            }
+        }
+    }
+};
+
+static void checkDynamicDelayBitParity(){
+    for(int capacity:{0,1,7,31,128,513,8192})
+        for(int frames:{1,32,64,127,512,1024}){
+            DynamicDelay fast;
+            ScalarDynamicDelay scalar;
+            fast.prepare(capacity,0);scalar.prepare(capacity,0);
+            std::array<float,1024> l{},r{},refL{},refR{};
+            unsigned state=12345;
+            const auto next=[&](){
+                state=state*1664525u+1013904223u;
+                return float(int((state>>16)%2001)-1000)/1000.f;
+            };
+            for(int block=0;block<48;++block){
+                // Primed unity, rapid retarget during transition, return to
+                // zero mid-block, ring wrap, seek/reset and another retarget.
+                const int fade=1+(block*31)%257;
+                if(block==3||block==4||block==6||block==11||block==12||
+                   block==19||block==23||block==24||block==32||block==41){
+                    const int target=block==6||block==12||block==24||block==41?0:
+                        block==4||block==19?capacity/2:capacity;
+                    fast.retarget(target,fade);scalar.retarget(target,fade);
+                }
+                if(block==15||block==29||block==36){
+                    const int d=block==29?capacity:0;
+                    fast.reset(d);scalar.reset(d);
+                }
+                for(int i=0;i<frames;++i){
+                    l[i]=(i+block)%23==0?-0.f:next();
+                    r[i]=(i+block)%17==0?0.f:next();
+                }
+                refL=l;refR=r;
+                // Exercise stereo, each absent channel, both absent, and
+                // aliasing (the reference writes the right channel last).
+                const bool noL=block%7==1||block%7==3;
+                const bool noR=block%7==2||block%7==3;
+                const bool alias=block%7==4;
+                auto* lp=noL?nullptr:l.data();
+                auto* rp=noR?nullptr:alias?l.data():r.data();
+                auto* sl=noL?nullptr:refL.data();
+                auto* sr=noR?nullptr:alias?refL.data():refR.data();
+                fast.process(lp,rp,frames,fade);
+                scalar.process(sl,sr,frames,fade);
+                assert(std::memcmp(l.data(),refL.data(),sizeof(l))==0);
+                assert(std::memcmp(r.data(),refR.data(),sizeof(r))==0);
+            }
+            // Read back the newest retained input after the final zero
+            // stretch, including the first samples after the transition.
+            fast.retarget(capacity,1);scalar.retarget(capacity,1);
+            l.fill(.25f);r.fill(-.75f);refL=l;refR=r;
+            fast.process(l.data(),r.data(),1024,1);
+            scalar.process(refL.data(),refR.data(),1024,1);
+            assert(std::memcmp(l.data(),refL.data(),sizeof(l))==0);
+            assert(std::memcmp(r.data(),refR.data(),sizeof(r))==0);
+        }
+}
+
 int main(){
+    checkDynamicDelayBitParity();
     PlanMailbox mailbox;
     PlanMessage m;
     for(unsigned i=1;i<=3;++i){m.generation=i;assert(mailbox.publish(m));}
