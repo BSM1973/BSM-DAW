@@ -20,7 +20,7 @@ inline bool runVoiceEngineSmoke(){
     juce::Label label;label.setText(correct,juce::dontSendNotification);
     juce::ComboBox combo;combo.addItem(correct,1);combo.setSelectedId(1,juce::dontSendNotification);
     if(caption.getButtonText()!=correct||label.getText()!=correct||combo.getText()!=correct)return fail("French native widget text");
-    std::printf("MUSES UTF-8: native widget strings, accents, punctuation and legacy repairs passed\\n");
+    std::printf("MUSES UTF-8: native widget strings, accents, punctuation and legacy repairs passed\n");
     juce::AudioBuffer<float> signal(2,512);signal.clear();
     juce::AudioSourceChannelInfo info(&signal,0,512);
     if(outputEnvelope(info)!=0.f)return fail("silent meter");
@@ -42,9 +42,9 @@ inline bool runVoiceEngineSmoke(){
     }
     if(LocalPreferences::decode(juce::String::repeatedString("x",32769)).voices[0].isNotEmpty())return fail("bounded settings");
     LocalPreferences neural;neural.neuralEnabled=true;neural.piperExe=utf8("/local/Voix françaises/piper");
-    for(size_t i=0;i<5;++i)neural.neuralModels[i]=utf8("/local/Modèles/voix ")+juce::String(int(i))+".onnx";
+    for(size_t i=0;i<5;++i){neural.neuralModels[i]=utf8("/local/Modèles/voix ")+juce::String(int(i))+".onnx";neural.neuralSpeakers[i]=int(i)*25;}
     const auto roundtrip=LocalPreferences::decode(neural.encode());
-    if(!roundtrip.neuralEnabled||roundtrip.piperExe!=neural.piperExe||roundtrip.neuralModels!=neural.neuralModels||
+    if(!roundtrip.neuralEnabled||roundtrip.piperExe!=neural.piperExe||roundtrip.neuralModels!=neural.neuralModels||roundtrip.neuralSpeakers!=neural.neuralSpeakers||
        LocalPreferences::decode(prefs.encode()).neuralEnabled)return fail("neural preference migration/roundtrip");
     if(!frenchNeuralMetadata(R"json({"language":{"code":"fr_FR"},"espeak":{"voice":"fr-fr"}})json")||
        !frenchNeuralMetadata(R"json({"espeak":{"voice":"fr"}})json")||
@@ -60,9 +60,10 @@ inline bool runVoiceEngineSmoke(){
        !isNeuralModelReady(model.getFullPathName()))return fail("neural model companion validation");
     neural.neuralModels[2]=model.getFullPathName();
     const auto input=temp.getChildFile(utf8("Texte français.txt")),wav=temp.getChildFile("speech.wav");
+    neural.neuralSpeakers[2]=0;
     const auto args=neuralVoiceArguments(neural,2,100,input,wav);
-    if(args.size()!=9||args[0]!=neural.piperExe||args[2]!=model.getFullPathName()||args[4]!=wav.getFullPathName()||
-       args[6]!=input.getFullPathName()||std::abs(args[8].getDoubleValue()-1.)>1.e-4||
+    if(args.size()!=11||args[0]!=neural.piperExe||args[2]!=model.getFullPathName()||args[4]!=wav.getFullPathName()||
+       args[6]!=input.getFullPathName()||std::abs(args[8].getDoubleValue()-1.)>1.e-4||args[9]!="--speaker"||args[10]!="0"||
        neuralVoiceArguments(neural,5,100,input,wav).size()!=0)return fail("neural arguments and Unicode paths");
     if(!input.replaceWithText(correct,false,false)||input.loadFileAsString()!=correct)return fail("neural UTF-8 input file");
     neural.piperExe=temp.getChildFile("missing-piper").getFullPathName();
@@ -70,21 +71,66 @@ inline bool runVoiceEngineSmoke(){
     const auto unavailable=synthesizeMuse(Muse::Aria,100,noCancel,correct,{},neural);
     if(!unavailable.unavailable||unavailable.pcm||unavailable.neural)return fail("neural missing executable must not fall back");
     if(!synthesizeMuse(Muse::Aria,100,cancelled,correct,{},neural).cancelled)return fail("neural cancellation");
-    // Actual inference is opt-in. The CI report cannot confuse fixtures or
-    // system voices with a neural render. Set both variables on a runner.
+    if(!isNeuralVoiceReady(model.getFullPathName(),0)||isNeuralVoiceReady(model.getFullPathName(),1)||
+       isNeuralVoiceReady(model.getFullPathName(),-1)||neuralSpeakerCount(R"json({"espeak":{"voice":"fr"},"num_speakers":"125"})json")!=0)
+        return fail("speaker range");
+    const auto packModel=temp.getChildFile("fr_FR-mls-medium.onnx");
+    const juce::File packConfig(packModel.getFullPathName()+".json");
+    const auto manifest=temp.getChildFile("manifest.json");
+    if(!packModel.replaceWithText("metadata fixture only")||
+       !packConfig.replaceWithText(R"json({"espeak":{"voice":"fr"},"num_speakers":125})json")||
+       !manifest.replaceWithText(R"json({"schema":1,"pack":"liberty-muses-fr-mls-medium-v1","speakers":[0,25,50,75,100]})json"))
+        return fail("pack fixtures");
+    LocalPreferences imported=prefs;
+    if(!importNeuralPack(manifest,imported)||distinctNeuralVoices(imported)!=5||imported.neuralEnabled!=prefs.neuralEnabled||
+       imported.piperExe!=prefs.piperExe||imported.voices!=prefs.voices||imported.neuralSpeakers[4]!=100)return fail("five speaker import");
+    const auto before=imported.encode();
+    if(!manifest.replaceWithText(R"json({"schema":1,"pack":"liberty-muses-fr-mls-medium-v1","speakers":[0,0,50,75,100]})json")||
+       importNeuralPack(manifest,imported)||imported.encode()!=before)return fail("duplicate pack rejection without mutation");
+    if(!manifest.replaceWithText(R"json({"schema":1,"pack":"liberty-muses-fr-mls-medium-v1","speakers":[0,25,50,75,125]})json")||
+       importNeuralPack(manifest,imported)||imported.encode()!=before)return fail("speaker outside model");
+    // Real inference: native DAW decode, same French passage, five speaker IDs.
+    // CI WAVs are listening evidence, not a human intelligibility score.
     const auto qaExe=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_EXE",{});
-    const auto qaModel=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_MODEL",{});
-    if(qaExe.isNotEmpty()||qaModel.isNotEmpty()){
-        LocalPreferences real;real.neuralEnabled=true;real.piperExe=qaExe;real.neuralModels.fill(qaModel);
-        if(!neuralExecutableReady(qaExe)||!isNeuralModelReady(qaModel))return fail("configured neural qualification assets unavailable");
+    const auto qaManifest=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_MANIFEST",{});
+    const auto qaAudio=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_AUDIO",{});
+    if(qaExe.isNotEmpty()||qaManifest.isNotEmpty()||qaAudio.isNotEmpty()){
+        LocalPreferences real;real.neuralEnabled=true;real.piperExe=qaExe;
+        if(!neuralExecutableReady(qaExe)||qaManifest.isEmpty()||qaAudio.isEmpty()||
+           !importNeuralPack(juce::File(qaManifest),real)||distinctNeuralVoices(real)!=5)return fail("configured five-voice assets unavailable");
+        const auto output=juce::File(qaAudio);
+        if(output.createDirectory().failed())return fail("QA audio directory");
+        const auto passage=utf8("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.");
+        if(!output.getChildFile("reference.txt").replaceWithText(passage,false,false))return fail("listening reference");
+        std::vector<std::vector<float>> previous;
+        juce::StringArray speakers;
         for(auto id:identities){
-            const auto render=synthesizeMuse(id.id,100,noCancel,{}, {},real);
-            if(!render.neural||!render.pcm||render.sampleRate<8000.||render.pcm->getMagnitude(0,render.pcm->getNumSamples())<=1.e-6f){
-                std::fprintf(stderr,"MUSES PIPER: %s\\n",render.error.toRawUTF8());return fail("actual neural PCM");
+            const auto render=synthesizeMuse(id.id,100,noCancel,passage,{},real);
+            if(!render.neural||!render.pcm||render.sampleRate!=22050.||render.voiceCount!=5||render.pcm->getNumSamples()<22050||
+               render.pcm->getMagnitude(0,render.pcm->getNumSamples())<=1.e-6f){
+                std::fprintf(stderr,"MUSES PIPER: %s\n",render.error.toRawUTF8());return fail("actual neural PCM");
             }
+            const auto frames=render.pcm->getNumSamples();
+            const auto* samples=render.pcm->getReadPointer(0);
+            std::vector<float> wave(samples,samples+frames);
+            if(std::find(previous.begin(),previous.end(),wave)!=previous.end())return fail("identical speaker PCM");
+            previous.push_back(std::move(wave));speakers.addIfNotAlreadyThere(render.voice);
+            const auto name=juce::String::fromUTF8(id.name.data(),int(id.name.size()));
+            const auto file=output.getChildFile(name+".wav");
+            if(file.existsAsFile()&&!file.deleteFile())return fail("replace QA WAV");
+            auto stream=file.createOutputStream();
+            if(!stream)return fail("QA WAV stream");
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(stream.get(),render.sampleRate,2,16,{},0));
+            if(!writer)return fail("QA WAV writer");stream.release();
+            if(!writer->writeFromAudioSampleBuffer(*render.pcm,0,frames))return fail("QA WAV export");
+            const int speakerId=real.neuralSpeakers[static_cast<size_t>(id.id)];
+            std::printf("MUSES PIPER: %s speaker=%d rate=%.0f frames=%d peak=%.4f rms=%.4f\n",name.toRawUTF8(),speakerId,render.sampleRate,frames,
+                        render.pcm->getMagnitude(0,frames),render.pcm->getRMSLevel(0,0,frames));
         }
-        std::printf("MUSES PIPER: five actual neural utterances rendered using configured test model; listening quality not tested\\n");
-    }else std::printf("MUSES PIPER: actual neural inference NOT RUN (external executable/model not configured)\\n");
+        if(speakers.size()!=5)return fail("five distinct speaker identities");
+        std::printf("MUSES PIPER: five actual neural speaker renders; five WAV files exported; human listening NOT RUN\n");
+    }else std::printf("MUSES PIPER: external neural assets unavailable; listening qualification NOT RUN\n");
     std::printf("MUSES SETTINGS: UTF-8 JSON, 5 independent voice preferences, Whisper paths and malformed settings passed\n");
     // Native controls: mock transport for callback wiring only, separate from
     // the real system synthesizer test below. No fictitious production playback.

@@ -77,7 +77,7 @@ public:
                     else if(!ready()||!attach(std::move(result.pcm),result.sampleRate)){status.message=utf8("Lecture vocale impossible.");}
                     else{
                         status.message=result.voice;
-                        if(result.voiceCount<5)status.message+=" ("+juce::String(result.voiceCount)+(result.neural?utf8("/5 modèles distincts)"):utf8("/5 voix installées)"));
+                        if(result.voiceCount<5)status.message+=" ("+juce::String(result.voiceCount)+(result.neural?utf8("/5 voix neuronales configurées)"):utf8("/5 voix installées)"));
                     }
                 }
             }

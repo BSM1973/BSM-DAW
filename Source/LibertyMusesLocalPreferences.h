@@ -8,6 +8,7 @@ struct LocalPreferences{
     bool neuralEnabled=false;
     juce::String piperExe;
     std::array<juce::String,5> neuralModels{};
+    std::array<int,5> neuralSpeakers{};
     static juce::File location(){return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Liberty Music Software").getChildFile("MusesLocal.json");}
     static LocalPreferences decode(const juce::String& text){
         LocalPreferences p;
@@ -26,6 +27,9 @@ struct LocalPreferences{
         const auto models=root.getProperty("neuralModels",juce::var());
         if(const auto* arr=models.getArray())for(int i=0;i<juce::jmin(5,arr->size());++i)
             if((*arr)[i].isString())p.neuralModels[size_t(i)]=(*arr)[i].toString().trim().substring(0,4096);
+        const auto speakers=root.getProperty("neuralSpeakers",juce::var());
+        if(const auto* arr=speakers.getArray())for(int i=0;i<juce::jmin(5,arr->size());++i)
+            if((*arr)[i].isInt()&&int((*arr)[i])>=0&&int((*arr)[i])<4096)p.neuralSpeakers[size_t(i)]=int((*arr)[i]);
         return p;
     }
     juce::String encode()const{
@@ -35,6 +39,8 @@ struct LocalPreferences{
         obj->setProperty("neuralEnabled",neuralEnabled);obj->setProperty("piperExe",piperExe);
         juce::Array<juce::var> models;for(const auto& model:neuralModels)models.add(juce::var(model));
         obj->setProperty("neuralModels",juce::var(models));
+        juce::Array<juce::var> speakers;for(const auto id:neuralSpeakers)speakers.add(juce::var(id));
+        obj->setProperty("neuralSpeakers",juce::var(speakers));
         return juce::JSON::toString(juce::var(obj));
     }
     static LocalPreferences load(){const auto f=location();return f.existsAsFile()&&f.getSize()<=32768?decode(f.loadFileAsString()):LocalPreferences{};}

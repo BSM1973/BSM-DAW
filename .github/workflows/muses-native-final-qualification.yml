@@ -35,6 +35,18 @@ jobs:
         run: python Tests/PrepareMusesPiperQA.py
       - name: Native MUSES editor and arrangement tests
         run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke'
+      - name: Upload importable five-voice model pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-FR-5-VOICE-PACK
+          path: ${{ runner.temp }}/liberty-piper-qa/Voix françaises/
+          if-no-files-found: error
+      - name: Upload native macOS listening WAVs
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-FR-ECOUTE-macOS-ARM64
+          path: ${{ runner.temp }}/liberty-piper-qa/Ecoute/
+          if-no-files-found: error
   windows:
     name: MUSES native Windows x64
     runs-on: windows-2022
@@ -51,3 +63,9 @@ jobs:
         run: python Tests/PrepareMusesPiperQA.py
       - name: Native MUSES editor and arrangement tests
         run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke"
+      - name: Upload native Windows listening WAVs
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-FR-ECOUTE-Windows-x64
+          path: ${{ runner.temp }}/liberty-piper-qa/Ecoute/
+          if-no-files-found: error
