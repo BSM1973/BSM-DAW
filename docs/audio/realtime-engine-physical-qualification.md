@@ -85,3 +85,43 @@ Le test portable compare bit à bit l'ancien traitement scalaire et le nouveau s
 Les chemins arrangement et Step preview (Step Sequencer) ne calculent la conversion fréquence/hauteur et les clés de probabilité que si une note-on, note-off ou reprise est effectivement candidate dans la fenêtre du bloc. Les probabilités 0 et 100 évitent le mélange de clé. Le tirage des probabilités intermédiaires conserve bit à bit les mêmes clés et opérations, y compris le numéro de cycle propre à la préécoute. Les limites de bloc semi-ouvertes, l'ordre de parcours des notes, l'offset des événements, les reprises de transport et les queues des instruments restent inchangés. Le parcours des notes subsiste ; il ne s'agit pas d'une indexation MIDI ni d'un nouveau scheduler multicœur.
 
 La régression portable compare les résultats à l'oracle des anciens calculs sur 10 000 notes, quatre fréquences, quatre buffers, les limites de bloc et reprises ainsi que les clés de boucles de préécoute. Dans une fenêtre à 5 s à 48 kHz, seulement 2 et 4 notes candidates déclenchent les calculs de hauteur/probabilité à respectivement 32 et 64 échantillons, au lieu de les calculer sur toutes les 10 000 notes. Il s'agit d'un comptage de candidates de la fixture, pas d'une mesure globale de CPU, de timing matériel ou de qualification physique. Les tests de non-régression du moteur et les essais physiques restent requis.
+
+
+## Contrôle des preuves — FINAL PHYSICAL ENDURANCE & MASTER LOCK
+
+Le contrôleur en lecture seule `Scripts/physical_qualification_gate.py` accepte les ZIP
+créés par les kits Mac ARM64 et Windows x64 du commit moteur `2b9b3da2541bfbc8d1b6bf441bebd71335836546`
+(artefacts GitHub 17306315956 et 17306257583). Ce commit reste la référence de mesure :
+le nouveau bloc ajoute seulement un contrôleur, ses tests et la documentation ; aucun changement DSP.
+Les empreintes attendues des artefacts et des exécutables sont épinglées au contrôleur.
+Une nouvelle version du moteur nécessite de revoir ces références à partir de la CI.
+
+```sh
+python3 Scripts/physical_qualification_gate.py rapport1.zip rapport2.zip
+```
+
+Sans argument, le contrôleur indique les cases encore manquantes. Il ne lance aucun
+périphérique et ne produit aucun rapport physique. Il lit les archives sans les extraire,
+rejette les chemins inattendus et vérifie le contexte, les deux mesures (10 s et 3600 s),
+la configuration négociée, l'identité de la révision indiquée, l'absence de dépassement
+et de XRUN connus, la cohérence du budget, la progression, les crêtes internes ainsi
+que la PDC de la fixture à 37 échantillons. Le compteur XRUN indisponible, une observation
+d'écoute incertaine, un rapport tronqué ou contradictoire ne permettent pas de passer.
+Les tests synthétiques du contrôleur ne constituent pas une mesure physique.
+
+Matrice minimale **proposée** de revue callback : CoreAudio sur Mac puis ASIO sur Windows,
+48 kHz, 32 et 64 échantillons, 32 pistes, modes sparse/dense/pdc (12 cases).
+Les résultats de densité plus élevée et des autres fréquences sont acceptés comme
+preuves complémentaires mais ne remplacent pas automatiquement ces cases.
+Les cases de chaque plateforme doivent avoir le même périphérique, système et CPU déclarés ; une incohérence entre machines bloque la revue.\nUne configuration indisponible est une limite documentée, pas un succès ;
+toute adaptation de cette matrice relève de la décision humaine.
+La première priorité est une mesure Mac 48 kHz / 32 échantillons / sparse,
+puis 64 échantillons ; il n'est pas nécessaire de terminer toutes les cases pour soumettre un rapport.
+
+Codes : 17 = au moins un rapport rejeté, 18 = matrice incomplète,
+0 = `REVIEW_READY` (matrice proposée complète et cohérente, **non** MASTER APPROVAL).
+Aucun rapport ne peut produire MASTER APPROVAL. Une empreinte renseignée dans un rapport
+est un élément de provenance déclaré par l'opérateur, pas une preuve cryptographique
+de l'exécution matérielle. Les essais de projets réels, la mesure de latence physique,
+les plugins tiers, les sessions haute densité, les fréquences alternatives, la comparaison
+avec la référence et la revue matérielle/manuelle restent requis avant décision finale.

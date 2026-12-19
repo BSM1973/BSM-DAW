@@ -63,6 +63,9 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I Source Tests/LibertyCpuMeterSmoke.cpp -o /tmp/liberty-cpu-meter
           /tmp/liberty-cpu-meter
 
+      - name: Verify physical audio report gate (synthetic evidence only)
+        run: python3 Tests/PhysicalQualificationGateSmoke.py
+
       - name: Sample Lab analysis regression
         run: |
           c++ -O2 -std=c++17 -Wall -Wextra -Werror -I Source Tests/LibertySampleAnalysisSmoke.cpp -o /tmp/liberty-sample-lab
