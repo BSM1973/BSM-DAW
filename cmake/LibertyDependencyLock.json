@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "source": {
+    "candidate_commit": "375455c8c4dd571b9fb2f45571f4dde4a44c65f8",
+    "artifact_id": 17309739169,
+    "artifact_sha256": "2ec69ddaf598b6cd6146c0d1f1a9e15b5c32be8ed1016def266d82fbe2e2e70d"
+  },
+  "dependencies": {
+    "juce": {
+      "commit": "3af3ce009f6a02f6fa651008fffb5b41743a9fab",
+      "submodules": {}
+    },
+    "liberty_factory_drums": {
+      "commit": "bd71faf5035e8aa278ebfe3f4dc68804ae7bc5ca",
+      "submodules": {}
+    },
+    "signalsmith-linear": {
+      "commit": "7bb1c8f36794d6980080ce817c91f8da8fe56a66",
+      "submodules": {}
+    },
+    "signalsmith-stretch": {
+      "commit": "88061fd4eda56a2353c5d65c74aa3f4ccf76f9da",
+      "submodules": {
+        "cmd/util": "aeb4e31077a453566b58fff1c7e7e998ac824157"
+      }
+    }
+  }
+}

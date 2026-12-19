@@ -25,8 +25,27 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(FetchContent)
-FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
-FetchContent_Declare(signalsmith-stretch GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git GIT_TAG main GIT_SHALLOW TRUE)
+# Lock the actual BASE candidate revisions; never resolve a mutable branch/tag.
+set(LIBERTY_DEPENDENCY_LOCK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibertyDependencyLock.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${LIBERTY_DEPENDENCY_LOCK_PATH}")
+file(READ "${LIBERTY_DEPENDENCY_LOCK_PATH}" LIBERTY_DEPENDENCY_LOCK)
+function(liberty_locked_revision dependency output)
+  string(JSON revision GET "${LIBERTY_DEPENDENCY_LOCK}" dependencies "${dependency}" commit)
+  string(LENGTH "${revision}" revision_length)
+  if(NOT revision_length EQUAL 40 OR NOT revision MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "Invalid locked dependency revision: ${dependency}")
+  endif()
+  set(${output} "${revision}" PARENT_SCOPE)
+endfunction()
+liberty_locked_revision(juce LIBERTY_JUCE_REVISION)
+liberty_locked_revision(signalsmith-stretch LIBERTY_STRETCH_REVISION)
+liberty_locked_revision(signalsmith-linear LIBERTY_LINEAR_REVISION)
+liberty_locked_revision(liberty_factory_drums LIBERTY_DRUMS_REVISION)
+# FetchContent's first declaration wins, including the transitive linear repo
+# declared by Signalsmith Stretch. A full checkout is required for commit SHAs.
+FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG ${LIBERTY_JUCE_REVISION} GIT_SHALLOW FALSE)
+FetchContent_Declare(signalsmith-linear GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git GIT_TAG ${LIBERTY_LINEAR_REVISION} GIT_SHALLOW FALSE)
+FetchContent_Declare(signalsmith-stretch GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git GIT_TAG ${LIBERTY_STRETCH_REVISION} GIT_SHALLOW FALSE)
 FetchContent_MakeAvailable(JUCE signalsmith-stretch)
 # Pinned public-domain (CC0 1.0) recorded and designed drum one-shots.
 # Sources, creators and exact source checksums are documented in the pack.
@@ -34,7 +53,7 @@ FetchContent_MakeAvailable(JUCE signalsmith-stretch)
 # and no redistribution of incompatible commercial sample-pack licenses.
 FetchContent_Declare(liberty_factory_drums
  GIT_REPOSITORY https://github.com/august-byrne/phazite-sounds.git
- GIT_TAG bd71faf5035e8aa278ebfe3f4dc68804ae7bc5ca
+ GIT_TAG ${LIBERTY_DRUMS_REVISION}
  GIT_SHALLOW FALSE)
 FetchContent_MakeAvailable(liberty_factory_drums)
 file(GLOB_RECURSE LIBERTY_DRUM_RECORDINGS CONFIGURE_DEPENDS

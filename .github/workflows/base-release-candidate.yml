@@ -10,6 +10,7 @@ on:
       - 'Scripts/base_candidate_provenance.py'
       - 'Tests/BaseCandidateProvenanceSmoke.py'
       - 'CMakeLists.txt'
+      - 'cmake/LibertyDependencyLock.json'
       - 'Source/**'
   workflow_dispatch:
 

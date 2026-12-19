@@ -123,6 +123,30 @@ def collect(source, build, binary, platform, expected_sha):
     }
 
 
+def verify_dependency_lock(evidence, lock):
+    require(isinstance(lock, dict) and lock.get("schema") == 1, "Unsupported dependency lock schema")
+    expected = lock.get("dependencies")
+    actual = evidence.get("dependencies")
+    require(isinstance(expected, dict) and isinstance(actual, dict)
+            and expected.keys() == actual.keys(), "Dependency set differs from lock")
+    for name, reference in expected.items():
+        resolved = actual[name]
+        require(isinstance(reference, dict) and isinstance(reference.get("commit"), str)
+                and isinstance(reference.get("submodules"), dict), f"Invalid lock entry: {name}")
+        require(re.fullmatch(r"[a-f0-9]{40}", reference.get("commit", "")) is not None
+                and resolved["commit"] == reference["commit"],
+                f"Dependency revision differs from lock: {name}")
+        submodules = {}
+        for line in resolved["submodules"]:
+            match = re.fullmatch(r" ([a-f0-9]{40}) (.+?)(?: \(.*\))?", line)
+            require(match is not None and match[2] not in submodules,
+                    f"Malformed submodule status: {name}")
+            submodules[match[2]] = match[1]
+        require(submodules == reference.get("submodules"),
+                f"Submodule revision differs from lock: {name}")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path("."))
@@ -131,13 +155,17 @@ def main():
     parser.add_argument("--platform", choices=("macOS-arm64", "Windows-x64"), required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--lock", type=Path, default=Path("cmake/LibertyDependencyLock.json"))
     args = parser.parse_args()
     try:
         evidence = collect(args.source, args.build, args.binary, args.platform, args.revision)
+        lock = json.loads(args.lock.read_text(encoding="utf-8"))
+        verify_dependency_lock(evidence, lock)
+        evidence["dependency_lock"] = {"status": "MATCHED", "sha256": sha256(args.lock)}
         with args.output.open("x", encoding="utf-8") as f:
             json.dump(evidence, f, indent=2)
             f.write("\n")
-    except (OSError, AuditError, subprocess.CalledProcessError) as err:
+    except (OSError, AuditError, json.JSONDecodeError, subprocess.CalledProcessError) as err:
         print(f"BASE candidate rejected: {err}", file=sys.stderr)
         return 17
     print("BASE provenance recorded; MASTER APPROVAL not granted.")

@@ -3955,7 +3955,8 @@ void dragAudio(juce::Point<int> p, bool fineFadeAdjustment=false){
 }
 
 bool runArrangementTests(){
-    const auto directory=juce::File("/private/tmp").getChildFile("Liberty-arrangement-test-"+juce::Uuid().toString());
+    const auto directory=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("Liberty-arrangement-test-"+juce::Uuid().toString());
     struct Cleanup {juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{directory};
     auto require=[](bool ok,const char* label){if(!ok)throw std::runtime_error(label);};
     try {
@@ -4878,10 +4879,14 @@ bool runArrangementTests(){
                     ?(int)std::lround(barCoordinate):owner.trackHeaderWidth;
                 const int pictureWidth=juce::jmax(800,barX+70);
                 juce::Image gridCheck(juce::Image::ARGB,pictureWidth,120,true);
-                juce::Graphics gridGraphics(gridCheck);
-                gridGraphics.fillAll(juce::Colour(0xff244d72));
-                const int x=juce::jmax(owner.trackHeaderWidth,barX-40);
-                drawMidiClipTimeGrid(gridGraphics,{x,10,80,80},true);
+                {
+                    // JUCE's native Direct2D image cannot be read while its
+                    // Graphics context is alive. End the frame before readback.
+                    juce::Graphics gridGraphics(gridCheck);
+                    gridGraphics.fillAll(juce::Colour(0xff244d72));
+                    const int x=juce::jmax(owner.trackHeaderWidth,barX-40);
+                    drawMidiClipTimeGrid(gridGraphics,{x,10,80,80},true);
+                }
                 const auto on=gridCheck.getPixelAt(barX,47);
                 const auto off=gridCheck.getPixelAt(barX+4,47);
                 require(on!=off,"MIDI clip grid visible over clip fill");
@@ -4972,20 +4977,26 @@ bool runArrangementTests(){
                 "legacy MIDI overlay retired, timer stopped after modern controller takeover");
         {
             juce::Image legacy(juce::Image::ARGB, 1000, 180, true);
-            juce::Graphics graphics(legacy);
-            owner.midiClipOverlay.paint(graphics);
+            {
+                juce::Graphics graphics(legacy);
+                owner.midiClipOverlay.paint(graphics);
+            }
+            // One readback after the frame, not one GPU map per pixel.
+            const juce::Image::BitmapData pixels(legacy,juce::Image::BitmapData::readOnly);
             for(int y=0;y<legacy.getHeight();++y)
                 for(int x=0;x<legacy.getWidth();++x)
-                    require(legacy.getPixelAt(x,y).getAlpha()==0,
+                    require(pixels.getPixelColour(x,y).getAlpha()==0,
                             "retired MIDI overlay must paint no pixels");
         }
         const auto beforePreview=stateSignature();
         {
             juce::Image image(juce::Image::ARGB,juce::jmax(1,mini.getRight()+2),
                 juce::jmax(1,mini.getBottom()+2),true);
-            juce::Graphics graphics(image);
-            graphics.fillAll(juce::Colour(0xff091b30));
-            drawInlineMidiNotes(graphics,false,previewClip);
+            {
+                juce::Graphics graphics(image);
+                graphics.fillAll(juce::Colour(0xff091b30));
+                drawInlineMidiNotes(graphics,false,previewClip);
+            }
             require(image.getPixelAt(miniNote.getCentreX(),miniNote.getCentreY())
                     !=juce::Colour(0xff091b30),
                     "MIDI preview paints notes in normal mode");

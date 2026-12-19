@@ -60,3 +60,35 @@ Aucune version de dépendance n'a été choisie arbitrairement dans ce bloc.
   une étape ultérieure autorisée, procédure Release Center.
 
 `MASTER_APPROVAL=NOT_GRANTED` reste la seule valeur émise par ce workflow.
+
+
+## FINAL REGRESSION & DEPENDENCY LOCK
+
+Premier candidat BASE, commit `375455c8c4dd571b9fb2f45571f4dde4a44c65f8` :
+Mac ARM64 vert, Windows x64 26/27 tests réussis, échec de
+`ArrangementToolsSmoke` sur la lecture de pixels de la grille MIDI.
+Le CPU callback est vert sur Windows. Le code JUCE 8.0.10 de Direct2D
+(`juce_Direct2DImage_windows.cpp`) interdit l'accès `BitmapData` pendant
+la vie d'un contexte `Graphics`. Trois tests de peinture de l'Arrangement
+sont corrigés : fin explicite du contexte avant lecture, lecture groupée
+de l'overlay transparent, répertoire temporaire portable. Les assertions,
+les gestes et les fonctions de rendu restent inchangés.
+
+Le ZIP de provenance Mac (artefact 17309739169) a été récupéré et vérifié
+contre son SHA-256 GitHub, le SHA-256 du ZIP interne et celui du binaire.
+`cmake/LibertyDependencyLock.json` reprend exactement les quatre révisions
+résolues dans ce candidat Mac ainsi que le gitlink `cmd/util` de Stretch.
+CMake lit ce fichier et utilise les commits complets, y compris pour
+la dépendance transitive Linear, déclarée avant Stretch. Les dépôts sont
+récupérés sans shallow clone pour permettre l'utilisation de SHA complets.
+Le contrôleur BASE exige que le jeu complet de dépendances, les SHA et les
+sous-modules correspondent au verrou, puis enregistre le SHA-256 du verrou.
+Un écart empêche l'emballage du candidat.
+
+Le manifeste Windows précédent est absent, puisque son test de grille a
+échoué. Les valeurs sont donc tirées du candidat Mac vérifié, et le nouveau
+build Windows doit démontrer qu'il résout exactement les mêmes révisions.
+Cette étape ne déclare ni la régression Windows corrigée en CI ni la
+qualification physique BASE réussie avant l'obtention des résultats.
+Les tests locaux de provenance et du verrou sont reproductibles sans
+matériel ; ils ne sont pas un build natif.

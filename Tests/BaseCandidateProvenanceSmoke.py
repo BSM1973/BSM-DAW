@@ -115,6 +115,56 @@ CMAKE_GENERATOR_PLATFORM:INTERNAL=x64
         with self.assertRaises(p.AuditError):
             self.collect()
 
+    def lock_for(self, evidence):
+        return {"schema": 1, "dependencies": {
+            name: {"commit": dep["commit"], "submodules": {}}
+            for name, dep in evidence["dependencies"].items()}}
+
+    def test_dependency_lock_accepts_matching_revisions(self):
+        evidence = self.collect()
+        self.assertTrue(p.verify_dependency_lock(evidence, self.lock_for(evidence)))
+
+    def test_dependency_lock_rejects_mismatched_sha(self):
+        evidence = self.collect()
+        lock = self.lock_for(evidence)
+        lock["dependencies"]["signalsmith-stretch"]["commit"] = "0"*40
+        with self.assertRaises(p.AuditError):
+            p.verify_dependency_lock(evidence, lock)
+
+    def test_dependency_lock_rejects_unexpected_or_missing_dependency(self):
+        evidence = self.collect()
+        lock = self.lock_for(evidence)
+        del lock["dependencies"]["juce"]
+        with self.assertRaises(p.AuditError):
+            p.verify_dependency_lock(evidence, lock)
+        lock = self.lock_for(evidence)
+        lock["dependencies"]["unexpected"] = {"commit": "1"*40, "submodules": {}}
+        with self.assertRaises(p.AuditError):
+            p.verify_dependency_lock(evidence, lock)
+
+    def test_dependency_lock_checks_submodule_commits_not_descriptions(self):
+        evidence = self.collect()
+        lock = self.lock_for(evidence)
+        submodule = "2"*40
+        evidence["dependencies"]["signalsmith-stretch"]["submodules"] = [
+            " " + submodule + " cmd/util (platform-specific-tag)"]
+        lock["dependencies"]["signalsmith-stretch"]["submodules"] = {"cmd/util": submodule}
+        self.assertTrue(p.verify_dependency_lock(evidence, lock))
+        lock["dependencies"]["signalsmith-stretch"]["submodules"]["cmd/util"] = "3"*40
+        with self.assertRaises(p.AuditError):
+            p.verify_dependency_lock(evidence, lock)
+
+    def test_dependency_lock_rejects_invalid_schema_and_mutable_ref(self):
+        evidence = self.collect()
+        lock = self.lock_for(evidence)
+        lock["schema"] = 2
+        with self.assertRaises(p.AuditError):
+            p.verify_dependency_lock(evidence, lock)
+        lock = self.lock_for(evidence)
+        lock["dependencies"]["juce"]["commit"] = "main"
+        with self.assertRaises(p.AuditError):
+            p.verify_dependency_lock(evidence, lock)
+
     def test_wrong_binary_path(self):
         with self.assertRaises(p.AuditError):
             self.collect(self.win, "macOS-arm64")
