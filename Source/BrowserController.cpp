@@ -847,7 +847,7 @@ public:
         spliceTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeffcfd));
         spliceTitle.setFont(juce::Font(14.0f, juce::Font::bold));
         addAndMakeVisible(spliceTitle);
-        spliceInfo.setText("Splice Sounds - charge le plugin officiel AU/VST3 dans Liberty pour l'interface complète.", juce::dontSendNotification);
+        spliceInfo.setText(juce::String::fromUTF8("Splice Sounds - charge le plugin officiel AU/VST3 dans Liberty pour l'interface complète."), juce::dontSendNotification);
         // Match Splice help text to Obsidian secondary typography.
         spliceInfo.setColour(juce::Label::textColourId, juce::Colour(0xffb9ccd6));
         spliceInfo.setFont(juce::Font(10.0f));
@@ -1086,7 +1086,7 @@ public:
         previewAuto.setButtonText("AUTO");
         previewAuto.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffeffcfd));
         addAndMakeVisible(previewAuto);
-        previewInfo.setText("Aucun sample sélectionné", juce::dontSendNotification);
+        previewInfo.setText(juce::String::fromUTF8("Aucun sample sélectionné"), juce::dontSendNotification);
         previewInfo.setColour(juce::Label::textColourId, juce::Colour(0xffeffcfd));
         previewInfo.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(previewInfo);
@@ -2144,10 +2144,10 @@ private:
 
             const auto warning = juce::String::fromUTF8("FORMAT : ")
                 + (formatMatches ? juce::String("IDENTIQUE")
-                                 : juce::String("DIFFÉRENT OU INCONNU"))
+                                 : juce::String::fromUTF8("DIFFÉRENT OU INCONNU"))
                 + juce::String::fromUTF8("   |   FABRICANT : ")
                 + (makerMatches ? juce::String("IDENTIQUE")
-                                : juce::String("DIFFÉRENT OU INCONNU"));
+                                : juce::String::fromUTF8("DIFFÉRENT OU INCONNU"));
             g.setColour((formatMatches && makerMatches)
                 ? juce::Colour(0xff77dacf) : juce::Colour(0xfff0c879));
             g.setFont(juce::Font(12.0f, juce::Font::bold));
@@ -2221,7 +2221,7 @@ private:
         dialog->setColour(juce::AlertWindow::backgroundColourId, juce::Colour(0xff101e30));
         dialog->setColour(juce::AlertWindow::textColourId, juce::Colours::white);
         dialog->addCustomComponent(comparison.get());
-        dialog->addButton("RÉASSOCIER", 1);
+        dialog->addButton(juce::String::fromUTF8("RÉASSOCIER"), 1);
         dialog->addButton("ANNULER", 0);
         dialog->centreAroundComponent(&pluginFiltersButton,
             juce::jmin(available.getWidth() - 40, comparisonWidth + 60),
@@ -2629,7 +2629,7 @@ private:
         dialog->setColour(juce::AlertWindow::backgroundColourId, juce::Colour(0xff101e30));
         dialog->setColour(juce::AlertWindow::textColourId, juce::Colours::white);
         dialog->addCustomComponent(table.get());
-        dialog->addButton("VÉRIFIER LA SÉLECTION", 1);
+        dialog->addButton(juce::String::fromUTF8("VÉRIFIER LA SÉLECTION"), 1);
         dialog->addButton("ANNULER", 0);
         dialog->centreAroundComponent(&pluginFiltersButton, 780, 565);
         juce::Component::SafePointer<BrowserPanel> safe(this);
@@ -2910,7 +2910,7 @@ private:
                                      : juce::Colour(0xffa1afc1)));
             const auto status = item.matches == 1 ? juce::String("PROBABLE")
                 : (item.matches > 1 ? juce::String("AMBIGU")
-                                    : juce::String("SANS RÉSULTAT"));
+                                    : juce::String::fromUTF8("SANS RÉSULTAT"));
             g.drawFittedText(status, width - 190, 4, 180, 20,
                 juce::Justification::centredRight, 1);
             g.setColour(juce::Colour(0xffc8d6e5));
@@ -4922,7 +4922,7 @@ private:
         {
             if (safe != nullptr && !safe->stopped.load()) safe->rebuildPluginTree();
         });
-        pluginStatus.setText(index >= 0 ? "Retiré des favoris" : "Ajouté aux favoris", juce::dontSendNotification);
+        pluginStatus.setText(juce::String::fromUTF8(index >= 0 ? "Retiré des favoris" : "Ajouté aux favoris"), juce::dontSendNotification);
     }
 
     void toggleSelectedFavourite() { if (const auto* d = selectedPluginDescription()) toggleFavourite(*d); }
@@ -5084,7 +5084,7 @@ private:
         previewReader.reset();
         labPreview.reset();
         previewThumbnail.clear();
-        previewInfo.setText("Aucun sample sélectionné", juce::dontSendNotification);
+        previewInfo.setText(juce::String::fromUTF8("Aucun sample sélectionné"), juce::dontSendNotification);
         auto reader = std::unique_ptr<juce::AudioFormatReader>(previewFormats.createReaderFor(file));
         if (reader == nullptr) return;
         const double rate = reader->sampleRate;
@@ -5421,7 +5421,7 @@ private:
         }
         if (packFolders.isEmpty())
         {
-            menu.addItem(1, "Aucun pack trouvé dans la bibliothèque", false);
+            menu.addItem(1, juce::String::fromUTF8("Aucun pack trouvé dans la bibliothèque"), false);
         }
         juce::Component::SafePointer<BrowserPanel> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&browsePacksButton),
@@ -6014,7 +6014,7 @@ private:
         if (libertySavePluginArtwork(file, identifier, error))
         {
             rebuildPluginTree();
-            pluginStatus.setText("Miniature enregistrée pour " + name + ".", juce::dontSendNotification);
+            pluginStatus.setText(juce::String::fromUTF8("Miniature enregistrée pour ") + name + ".", juce::dontSendNotification);
         }
         else pluginStatus.setText(error, juce::dontSendNotification);
     }
@@ -6024,7 +6024,7 @@ private:
         const auto* selected = selectedPluginDescription();
         if (selected == nullptr)
         {
-            pluginStatus.setText("Sélectionnez d'abord un plugin.", juce::dontSendNotification);
+            pluginStatus.setText(juce::String::fromUTF8("Sélectionnez d'abord un plugin."), juce::dontSendNotification);
             return;
         }
         const auto identifier = selected->createIdentifierString();
@@ -6039,7 +6039,7 @@ private:
                 if (libertySavePluginArtwork(source, identifier, error))
                 {
                     safe->rebuildPluginTree();
-                    safe->pluginStatus.setText("Miniature importée et enregistrée.", juce::dontSendNotification);
+                    safe->pluginStatus.setText(juce::String::fromUTF8("Miniature importée et enregistrée."), juce::dontSendNotification);
                 }
                 else safe->pluginStatus.setText(error, juce::dontSendNotification);
             });

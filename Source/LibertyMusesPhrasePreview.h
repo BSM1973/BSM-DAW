@@ -1,5 +1,6 @@
 #pragma once
 #include "LibertyMusesPhraseRender.h"
+#include "LibertyMusesSpecialists.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
 #include <chrono>
@@ -21,6 +22,19 @@ public:
             flag=std::make_shared<std::atomic<bool>>(false);
             jobRate=44100;
             job=std::async(std::launch::async,[parts=std::move(parts),mask,bpm,levels,c=flag]{return renderPhraseEnsemble(parts,mask,bpm,*c,levels);});
+            pending=true;return true;
+        }catch(...){stop();return false;}
+    }
+    bool playPatch(int profile,int brightness){
+        stop();
+        if(!ready()||profile<0||profile>=int(nexusPatches.size())||brightness<0||brightness>100)return false;
+        if(job.valid()){
+            if(job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            try{(void)job.get();}catch(...){}
+        }
+        try {
+            flag=std::make_shared<std::atomic<bool>>(false);jobRate=44100;
+            job=std::async(std::launch::async,[profile,brightness,c=flag]{return renderNexusPatch(profile,brightness,*c);});
             pending=true;return true;
         }catch(...){stop();return false;}
     }

@@ -282,10 +282,10 @@ private:
                 juce::AlertWindow::WarningIcon,
                 oneKnob.has_value() ? "Liberty - One Knob" : (plugin->isInstrument ? "Liberty - Instrument" : "Liberty - Effet"),
                 oneKnob.has_value()
-                    ? "Dépose le One Knob directement sur un slot FX 1 à FX 8."
+                    ? juce::String::fromUTF8("Dépose le One Knob directement sur un slot FX 1 à FX 8.")
                     : (plugin->isInstrument
-                        ? "Dépose l'instrument sur une piste Instrument."
-                        : "Dépose l'effet directement sur un slot FX 1 à FX 8."),
+                        ? juce::String::fromUTF8("Dépose l'instrument sur une piste Instrument.")
+                        : juce::String::fromUTF8("Dépose l'effet directement sur un slot FX 1 à FX 8.")),
                 "OK");
             return;
         }
@@ -332,7 +332,7 @@ private:
         }
         else
         {
-            if (target < 1000000) { error = "Dépose l'effet directement sur un slot FX 1 à FX 8."; }
+            if (target < 1000000) { error = juce::String::fromUTF8("Dépose l'effet directement sur un slot FX 1 à FX 8."); }
             else
             {
                 const int packed = target - 1000000;
@@ -367,7 +367,7 @@ private:
         if (!loaded)
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
                                                    "Liberty - Plugin",
-                                                   error.isNotEmpty() ? error : "Le plugin n'a pas pu être chargé.",
+                                                   error.isNotEmpty() ? error : juce::String::fromUTF8("Le plugin n'a pas pu être chargé."),
                                                    "OK");
 
         main->repaint();

@@ -277,7 +277,7 @@ public:
                     ? juce::String::fromUTF8("RETIRER DES FAVORIS : ")
                     : juce::String::fromUTF8("AJOUTER AUX FAVORIS : "))
                 +saved[i].name);
-        menu.addSubMenu("GÉRER LES FAVORIS",favoriteMenu,loaded && !saved.empty());
+        menu.addSubMenu(juce::String::fromUTF8("GÉRER LES FAVORIS"),favoriteMenu,loaded && !saved.empty());
         menu.addSeparator();
         menu.addSectionHeader("VARIANTES A/B");
         menu.addItem(5300,juce::String::fromUTF8("COMPARER A ET B : VUE GLOBALE"));
@@ -3133,7 +3133,7 @@ knob->setTooltip(juce::String("EQ : ")+juce::String::fromUTF8(band==0?"graves":b
       g.setColour(juce::Colour(0xffbda1e2));
       g.setFont(juce::Font(8.5f,juce::Font::bold));
       g.drawFittedText(juce::String((int)members.size())+
-          ((int)members.size()==1?" PISTE AFFECTÉE":" PISTES AFFECTÉES"),
+          juce::String::fromUTF8((int)members.size()==1?" PISTE AFFECTÉE":" PISTES AFFECTÉES"),
           x+7,y+92,w-14,17,juce::Justification::centred,1);
       const int available=getStripGeometry(s).splitterY-115;
       const int lines=available>=33?2:available>=17?1:0;

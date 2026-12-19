@@ -9,11 +9,11 @@ namespace liberty::muses {
 // Initial utterances are deliberately fixed, not a fictional conversation.
 struct VoiceProfile{const char* text;int wpm,rate;};
 inline constexpr std::array<VoiceProfile,5> voiceProfiles{{
- {"Bonjour, je suis Luma. Je peux vous accompagner dans votre apprentissage musical.",155,0},
- {"Salut, je suis Pulse. Prêt à explorer un nouveau rythme ?",185,2},
- {"Bonjour, je suis Aria. Explorons ensemble de nouvelles mélodies.",145,-2},
- {"Je suis Atlas. Construisons un arrangement musical clair et cohérent.",150,-1},
- {"Je suis Nexus. Explorons les possibilités de la synthèse sonore.",170,1}
+ {"Bonjour, je suis Luma. Je peux vous accompagner dans votre apprentissage musical.",145,0},
+ {"Salut, je suis Pulse. Prêt à explorer un nouveau rythme ?",150,0},
+ {"Bonjour, je suis Aria. Explorons ensemble de nouvelles mélodies.",140,-1},
+ {"Je suis Atlas. Construisons un arrangement musical clair et cohérent.",145,-1},
+ {"Je suis Nexus. Explorons les possibilités de la synthèse sonore.",145,0}
 }};
 struct SpeechRender {
     std::unique_ptr<juce::AudioBuffer<float>> pcm;
@@ -23,6 +23,25 @@ struct SpeechRender {
     bool unavailable=false,cancelled=false;
 };
 inline juce::String utf8(const char* s){return juce::String::fromUTF8(s);}
+// Prefer installed high-quality voices over alphabetic selection. A manual
+// choice remains authoritative, and no model or network service is downloaded.
+inline int frenchVoiceQuality(const juce::String& name) {
+    if(name.containsIgnoreCase("premium")||name.containsIgnoreCase("natural")||name.containsIgnoreCase("naturelle")||name.containsIgnoreCase("neural")||name.containsIgnoreCase("siri"))return 3;
+    if(name.containsIgnoreCase("enhanced")||name.containsIgnoreCase(utf8("améliorée"))||name.containsIgnoreCase(utf8("supérieure")))return 2;
+    if(name.containsIgnoreCase("compact"))return 0;
+    return 1;
+}
+inline juce::String chooseFrenchVoice(juce::StringArray voices,unsigned identity,const juce::String& preferred={}) {
+    if(preferred.isNotEmpty())return voices.contains(preferred)?preferred:juce::String();
+    voices.sort(true);
+    int best=-1;juce::StringArray candidates;
+    for(const auto& name:voices) {
+        const int quality=frenchVoiceQuality(name);
+        if(quality>best){best=quality;candidates.clear();}
+        if(quality==best)candidates.addIfNotAlreadyThere(name);
+    }
+    return candidates.isEmpty()?juce::String():candidates[int(identity%unsigned(candidates.size()))];
+}
 inline bool waitSpeechProcess(juce::ChildProcess& child,const std::atomic<bool>& cancel,int timeoutMs){
     const auto deadline=juce::Time::getMillisecondCounterHiRes()+timeoutMs;
     while(!cancel.load(std::memory_order_relaxed)&&juce::Time::getMillisecondCounterHiRes()<deadline){
@@ -72,7 +91,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     french.sort(true);out.voiceCount=french.size();
     if(french.isEmpty()){out.unavailable=true;out.error=utf8("Installez une voix française dans les réglages macOS.");return out;}
     if(preferredVoice.isNotEmpty()&&!french.contains(preferredVoice)){out.error=utf8("Voix française choisie indisponible.");return out;}
-    out.voice=preferredVoice.isEmpty()?french[int(i)%french.size()]:preferredVoice;
+    out.voice=chooseFrenchVoice(french,i,preferredVoice);
     const auto audio=dir.getChildFile("speech.aiff");
     const auto text=dir.getChildFile("speech.txt");
     if(!text.replaceWithText(spokenText)){out.error=utf8("Texte vocal indisponible.");return out;}
@@ -89,7 +108,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     const auto script=juce::String("$ErrorActionPreference='Stop';try { Add-Type -AssemblyName System.Speech; ")
        +"$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { "
        +"$v=@($s.GetInstalledVoices() | Where-Object {$_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'fr'} | Sort-Object {$_.VoiceInfo.Name}); if($v.Count -eq 0){exit 3}; "
-       +"$wanted=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(preferredVoice)+"')); $n=$v["+juce::String(int(i))+" % $v.Count].VoiceInfo.Name; if($wanted.Length -gt 0){if(-not ($v | Where-Object {$_.VoiceInfo.Name -ceq $wanted})){exit 5}; $n=$wanted}; $s.SelectVoice($n); $s.Rate="+juce::String(std::clamp(profile.rate+(speed-100)/10,-10,10))+"; "
+       +"$wanted=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(preferredVoice)+"')); $best=@($v | Where-Object {$_.VoiceInfo.Name -match 'premium|natural|neural'}); if($best.Count -eq 0){$best=@($v | Where-Object {$_.VoiceInfo.Name -match 'enhanced'})}; if($best.Count -eq 0){$best=$v}; $n=$best["+juce::String(int(i))+" % $best.Count].VoiceInfo.Name; if($wanted.Length -gt 0){if(-not ($v | Where-Object {$_.VoiceInfo.Name -ceq $wanted})){exit 5}; $n=$wanted}; $s.SelectVoice($n); $s.Rate="+juce::String(std::clamp(profile.rate+(speed-100)/10,-10,10))+"; "
        +"$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(audio.getFullPathName())+"')); "
        +"$m=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(meta.getFullPathName())+"')); "
        +"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+speechBase64(spokenText)+"')); "
@@ -102,7 +121,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     out.unavailable=true;out.error=utf8("Synthèse vocale non prise en charge sur ce système.");return out;
     const auto audio=dir.getChildFile("speech.wav");
 #endif
-    if(!waitSpeechProcess(child,cancel,15000)){failure("Synthèse vocale interrompue ou trop longue.");return out;}
+    if(!waitSpeechProcess(child,cancel,45000)){failure("Synthèse vocale interrompue ou trop longue.");return out;}
 #if JUCE_WINDOWS
     if(child.getExitCode()==5){out.error=utf8("Voix française choisie indisponible.");return out;}
     if(child.getExitCode()==3){out.unavailable=true;out.error=utf8("Installez une voix française compatible System.Speech dans Windows.");return out;}
@@ -117,7 +136,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     juce::AudioFormatManager formats;formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(audio));
     if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000.||reader->sampleRate>192000.||
-       reader->lengthInSamples<1||reader->lengthInSamples>reader->sampleRate*20.||reader->numChannels<1||reader->numChannels>2){
+       reader->lengthInSamples<1||reader->lengthInSamples>reader->sampleRate*45.||reader->numChannels<1||reader->numChannels>2){
         out.error=utf8("Fichier vocal PCM invalide.");return out;
     }
     out.sampleRate=reader->sampleRate;
@@ -132,7 +151,8 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
         peak=std::max(peak,std::abs(x));
     }
     if(peak<1.e-6f){out.error=utf8("Le moteur a produit un signal silencieux.");return out;}
-    if(peak>.8f)pcm->applyGain(.8f/peak);
+    // Bounded gain adjustment, with headroom; do not time-stretch or pitch-shift speech.
+    pcm->applyGain(std::min(2.f,.75f/peak));
     const auto fade=std::min(count,64);
     for(int ch=0;ch<2;++ch){pcm->applyGainRamp(ch,0,fade,0.f,1.f);pcm->applyGainRamp(ch,count-fade,fade,1.f,0.f);pcm->setSample(ch,count-1,0.f);}
     out.pcm=std::move(pcm);return out;

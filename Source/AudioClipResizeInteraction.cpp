@@ -139,7 +139,7 @@ public:
         const double secondsPerMeasure = secondsPerBeat * (double)juce::jmax(1, owner.timeSignatureNumerator);
         const double measures = previewLength / juce::jmax(0.000001, secondsPerMeasure);
         const juce::String label = stretchMode
-            ? "CMD TIME STRETCH  " + juce::String(measures, 2) + " mesures  •  hauteur conservée"
+            ? "CMD TIME STRETCH  " + juce::String(measures, 2) + juce::String::fromUTF8(" mesures  •  hauteur conservée")
             : "RESIZE  " + juce::String(measures, 2) + " mesures";
 
         auto labelBounds = juce::Rectangle<int>(juce::jmax(headerWidth, r.getX()), juce::jmax(76, r.getY() - 22),

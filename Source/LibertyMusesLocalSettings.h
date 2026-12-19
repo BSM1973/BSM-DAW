@@ -32,7 +32,7 @@ public:
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff53cddd));g.setFont(18.f);
         g.drawText(utf8("MUSES — RÉGLAGES LOCAUX"),12,8,getWidth()-24,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("Nom exact d’une voix française installée, ou champ vide pour le choix automatique. macOS : say -v ?"),12,40,getWidth()-24,42,juce::Justification::centredLeft,3);
+        g.drawFittedText(utf8("Voix française installée (nom exact), ou vide : priorité aux voix Premium / Améliorées. macOS : Réglages système > Accessibilité > Contenu énoncé."),12,40,getWidth()-24,42,juce::Justification::centredLeft,3);
         g.drawFittedText(utf8("Reconnaissance : chemins locaux Whisper. Conversation : llama-server sur 127.0.0.1:8080, modèle GGUF à installer séparément."),12,260,getWidth()-24,50,juce::Justification::centredLeft,3);
     }
     void resized()override{

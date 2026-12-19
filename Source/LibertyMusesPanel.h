@@ -6,6 +6,7 @@
 #include "LibertyMusesVoiceControls.h"
 #include "LibertyMusesRecognition.h"
 #include "LibertyMusesDialogue.h"
+#include "LibertyMusesSpecialists.h"
 #include <array>
 #include <functional>
 #include <limits>
@@ -50,6 +51,8 @@ public:
             insertRequest(*session.proposal(),insertButton);
         };
         addChildComponent(insertButton);
+        addChildComponent(specialist);
+        specialist.onClick=[this]{if(transportProvider)transport=transportProvider();if(!specialistRequest||transport.playing||session.selected()==Muse::Pulse)return;stopVoice();stopAudition();specialistRequest(session.selected());};
         addChildComponent(voiceControls);
         voiceControls.speak.onClick=[this]{
             if(transportProvider)transport=transportProvider();
@@ -76,6 +79,7 @@ public:
     using InsertRequest=std::function<void(Groove,juce::Component&)>;
     void setInsertRequest(InsertRequest callback){insertRequest=std::move(callback);refresh();}
     void setPreviewStatusCallbacks(std::function<bool()> preparing,std::function<juce::String()> takeError){previewPreparing=std::move(preparing);previewError=std::move(takeError);}
+    void setSpecialistRequest(std::function<void(Muse)> request){specialistRequest=std::move(request);refresh();}
     void setDialogueRequest(std::function<void()> request){dialogueRequest=std::move(request);voiceControls.dialogue.setVisible(bool(dialogueRequest));refresh();}
     DialogueContext dialogueContext(bool kit)const{
         auto snapshot=transportProvider?transportProvider():transport;
@@ -139,7 +143,7 @@ public:
         g.setColour(accent);g.setFont(22.f);g.drawText(from(id.name),12,192,getWidth()-24,26,juce::Justification::centred);
         g.setColour(juce::Colour(0xffcad9e2));g.setFont(13.f);g.drawText(from(id.role),12,219,getWidth()-24,18,juce::Justification::centred);
         g.setFont(12.f);g.setColour(accent);g.drawText(activityText(activity),12,239,getWidth()-24,18,juce::Justification::centred);
-        if(id.id!=Muse::Pulse){g.setFont(13.f);g.setColour(juce::Colour(0xffa4b7c3));g.drawFittedText(juce::String::fromUTF8("Identité interactive disponible. Le moteur musical de cet assistant n'est pas encore intégré."),getLocalBounds().withTrimmedTop(272+voiceOffset()).withTrimmedBottom(44).reduced(16),juce::Justification::centred,4);return;}
+        if(id.id!=Muse::Pulse){g.setFont(13.f);g.setColour(juce::Colour(0xffa4b7c3));const auto message=specialistRequest?juce::String::fromUTF8("Outils natifs disponibles sans modèle conversationnel externe."):juce::String::fromUTF8("Outil spécialisé indisponible dans cet hôte.");g.drawFittedText(message,getLocalBounds().withTrimmedTop(318+voiceOffset()).withTrimmedBottom(44).reduced(16),juce::Justification::centred,4);return;}
         if(!error.isEmpty()){g.setColour(juce::Colours::salmon);g.drawFittedText(error,juce::Rectangle<int>(12,(insertRequest?514:kitPlay?482:previewPlay?452:419)+voiceOffset(),getWidth()-24,32),juce::Justification::centred,2);return;}
         const int top=(insertRequest?514:kitPlay?482:previewPlay?452:420)+voiceOffset();
         drawGroove(g,juce::Rectangle<int>(12,top,getWidth()-24,getHeight()-top-40));
@@ -158,6 +162,9 @@ public:
         generate.setBounds(12,388+dy,w,28);reduced.setBounds(12,std::max(0,getHeight()-34),w,26);reduced.setVisible(fits);
         const bool pulse=fits&&session.selected()==Muse::Pulse;
         setPulseVisibility(pulse);
+        specialist.setBounds(12,268+dy,w,36);
+        specialist.setButtonText(specialistAction(session.selected()));
+        specialist.setVisible(fits&&!pulse&&bool(specialistRequest));specialist.setEnabled(!transport.playing);
         const int half=std::max(0,(w-6)/2);
         audition.setBounds(12,420+dy,half,26);stopButton.setBounds(18+half,420+dy,std::max(0,w-half-6),26);
         audition.setVisible(pulse&&bool(previewPlay));stopButton.setVisible(pulse&&bool(previewPlay));
@@ -217,7 +224,7 @@ private:
     juce::String activityText(Activity activity) const {switch(activity){case Activity::Idle:return "Disponible";case Activity::Listening:return juce::String::fromUTF8("Écoute");case Activity::Thinking:return juce::String::fromUTF8("Réflexion");case Activity::Speaking:return "Conversation";case Activity::Producing:return "Production";case Activity::Satisfied:return juce::String::fromUTF8("Proposition prête");}return {};}
     void drawGroove(juce::Graphics& g,juce::Rectangle<int> r){
         g.setColour(juce::Colour(0xff0b121a));g.fillRoundedRectangle(r.toFloat(),5);auto inner=r.reduced(7);g.setColour(juce::Colour(0xffb7cad6));g.setFont(11.f);
-        g.drawText((kitPlay?juce::String(kitMode.getToggleState()?"KIT · PADS 1/2/4/14":"SYNTHÈSE LOCALE"):juce::String::fromUTF8("APERÇU MIDI · 4 MESURES · 4/4")),inner.removeFromTop(16),juce::Justification::centredLeft);
+        g.drawText((kitPlay?juce::String::fromUTF8(kitMode.getToggleState()?"KIT · PADS 1/2/4/14":"SYNTHÈSE LOCALE"):juce::String::fromUTF8("APERÇU MIDI · 4 MESURES · 4/4")),inner.removeFromTop(16),juce::Justification::centredLeft);
         const auto* p=session.proposal();if(!p){g.drawFittedText(juce::String::fromUTF8("Générez une proposition pour afficher ses notes."),inner,juce::Justification::centred,2);return;}
         if(inner.getHeight()<20)return;
         const float width=float(inner.getWidth());const float height=float(inner.getHeight())/5.f;
@@ -228,7 +235,7 @@ private:
     Muse previousMuse=Muse::Luma,faceMuse=Muse::Luma;Activity lastActivity=Activity::Idle;
     FacePose lastFace=facePose(Muse::Luma,Activity::Idle,{},true),faceFrom=lastFace;
     SpeechFrame speechFrame;double speechUpdatedAt=0.,identityChangedAt=0.,faceChangedAt=0.;
-    VoiceControls voiceControls;VoiceStatus voiceStatus;std::function<void()> recognitionRequest,dialogueRequest;
+    VoiceControls voiceControls;VoiceStatus voiceStatus;juce::TextButton specialist;std::function<void(Muse)> specialistRequest;std::function<void()> recognitionRequest,dialogueRequest;
     std::function<void(Muse,int)> voiceStart;std::function<void()> voiceStop;std::function<VoiceStatus()> voicePoll;std::function<void(float)> voiceGain;
     Session session;std::function<bool(const Groove&,double)> previewPlay;std::function<void()> previewStop;std::function<bool()> previewRunning,previewPreparing;std::function<juce::String()> previewError;bool auditionActive=false;TransportSnapshot transport;std::function<TransportSnapshot()> transportProvider;std::function<bool()> animationPreference;bool lastAnimationEnabled=true,lastSpeechActive=false;std::array<juce::TextButton,5> tabs;juce::ComboBox style,variant;juce::Slider energy,human;juce::Label energyLabel,humanLabel;juce::TextButton generate,audition,stopButton,insertButton;InsertRequest insertRequest;juce::ToggleButton reduced,kitMode;juce::Slider level;std::function<juce::String(const Groove&,double)> kitPlay;std::function<void(float)> previewGain;std::function<double()> previewPosition;juce::String error;std::uint32_t seed=0;double startTime=juce::Time::getMillisecondCounterHiRes();
 };

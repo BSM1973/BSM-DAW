@@ -262,6 +262,30 @@ inline bool runNativePanelSmoke()
     auto invalid=wait();
     if(!invalid||invalid->audio||invalid->error.isEmpty())return fail("background error propagation");
     std::printf("MUSES LIVE: retained A/B/C, newest request only, cancellation, kit PCM and error propagation; kit_render_ms=%.3f output_bytes=%lld\n",renderMs,renderBytes);
+    // Each non-PULSE tab routes to its own native tool, not a decorative avatar.
+    int specialistCalls=0;Muse lastSpecialist=Muse::Pulse;
+    panel.setSpecialistRequest([&](Muse m){++specialistCalls;lastSpecialist=m;});
+    panel.setTransportSnapshot({120.,0.,false});panel.setSize(440,760);
+    for(auto id:identities){
+        if(!click(juce::String::fromUTF8(id.name.data(),int(id.name.size()))))return fail("specialist select");
+        if(id.id==Muse::Pulse)continue;
+        if(!checkLayout(7)||!click(specialistAction(id.id))||lastSpecialist!=id.id)return fail("native specialist action routing");
+    }
+    if(specialistCalls!=4)return fail("four specialist actions");
+    panel.setSpecialistRequest({});
+    ProjectFacts facts;facts.clip.available=true;facts.clip.notes=12;facts.clip.offGrid=3;
+    if(!lumaLesson(facts,1).contains("12")||!lumaLesson(facts,1).contains("3")||
+       lumaLesson(facts,1)==lumaLesson({},1))return fail("LUMA context lesson");
+    std::atomic<bool> cancelPatch{false};std::array<double,4> energy{};
+    for(int k=0;k<4;++k){
+        auto pcm=renderNexusPatch(k,70,cancelPatch);
+        if(!pcm||pcm->getNumSamples()!=88200||pcm->getNumChannels()!=2)return fail("NEXUS patch render");
+        for(int n=0;n<pcm->getNumSamples();++n){const auto x=pcm->getSample(0,n);if(!std::isfinite(x)||std::abs(x)>.551f||x!=pcm->getSample(1,n))return fail("NEXUS PCM bounds");energy[size_t(k)]+=x*x;}
+        if(energy[size_t(k)]<1.||pcm->getSample(0,0)!=0.f||pcm->getSample(0,88199)!=0.f)return fail("NEXUS silent or envelope");
+    }
+    for(size_t i=0;i<energy.size();++i)for(size_t j=0;j<i;++j)if(std::abs(energy[i]-energy[j])<.001)return fail("NEXUS distinct patch output");
+    cancelPatch.store(true);if(renderNexusPatch(0,60,cancelPatch)||renderNexusPatch(-1,60,cancelPatch))return fail("NEXUS cancellation");
+    std::printf("MUSES SPECIALISTS: four native actions, contextual LUMA and four NEXUS PCM patches passed\n");
     return layouts==16&&frames==45&&proposals==9&&renderedPreviews==9&&stoppedPreviews==10&&kitRenders==3;
 }
 }

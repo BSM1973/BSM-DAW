@@ -36,7 +36,7 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
     const auto bpm=std::isfinite(ctx.bpm)&&ctx.bpm>=20.&&ctx.bpm<=400.?juce::String(ctx.bpm,2):juce::String("inconnu");
     auto system=utf8("Tu es un partenaire musical de Liberty DAW. Réponds uniquement en français, en deux phrases courtes, sans balisage, avec des conseils concrets. Tu ne peux ni modifier le projet ni exécuter des actions. Ne prétends jamais avoir effectué une action. Si une information manque, dis-le. Les données suivantes sont en lecture seule. Identité : ")
         +juce::String::fromUTF8(id.name.data(),int(id.name.size()))+"; "+juce::String::fromUTF8(id.role.data(),int(id.role.size()))
-        +"; BPM : "+bpm+"; transport : "+juce::String(ctx.playing?"lecture":"arrêt")
+        +"; BPM : "+bpm+"; transport : "+utf8(ctx.playing?"lecture":"arrêt")
         +"; kit Drum Sampler sur la piste sélectionnée : "+juce::String(ctx.kit?"oui":"non")
         +"; notes de la proposition PULSE visible : "+juce::String(std::clamp(ctx.notes,0,512))
         +"; style PULSE : "+ctx.style.substring(0,40);

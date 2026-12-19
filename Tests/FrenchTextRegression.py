@@ -46,6 +46,18 @@ for path in FILES:
                     f"{path.relative_to(ROOT)}:{line_no} : libellé français direct sans fromUTF8"
                 )
 
+# The complete UI translation dictionary must decode accented entries, not
+# rely on the narrow JUCE String constructor or post-display repairs.
+language = (SOURCE / "LanguageController.cpp").read_text(encoding="utf-8")
+for raw in re.finditer(r'\{\s*"[^"]+"\s*,\s*"([^"]+)"\s*\}', language):
+    if any(ord(ch) > 127 for ch in raw.group(1)):
+        ISSUES.append("LanguageController: traduction directe sans fromUTF8: " + raw.group(1))
+for expected in ("RÉGLAGES AUDIO", "GÉNÉRER", "SÉLECTION", "VÉLOCITÉ", "ARRIÈRE", "RÉTABLIR", "Français"):
+    if f'juce::String::fromUTF8("{expected}")' not in language:
+        ISSUES.append("LanguageController: conversion française absente: " + expected)
+if 'f.loadFileAsString().trim():juce::String::fromUTF8("Français")' not in language:
+    ISSUES.append("LanguageController: première ouverture non française")
+
 # All JUCE custom-drawn Step Sequencer UI files are .inc, not .cpp.
 # Reject raw source-label conversion and guarantee a Unicode system font.
 poly_ui = (SOURCE / "PolyphonicStepGridUI.inc").read_text(encoding="utf-8")

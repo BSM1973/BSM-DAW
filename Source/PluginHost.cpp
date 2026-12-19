@@ -720,7 +720,7 @@ bool LibertyPluginHost::loadIntoSlot(Slot& slot,
 #endif
         if (!instance)
         {
-            error = "Appareil Liberty natif indisponible dans cette édition.";
+            error = juce::String::fromUTF8("Appareil Liberty natif indisponible dans cette édition.");
             return false;
         }
     }

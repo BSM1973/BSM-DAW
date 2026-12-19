@@ -173,7 +173,7 @@ public:
            #endif
         };
 
-        searchBox.setTextToShowWhenEmpty("Rechercher dans les samples Splice téléchargés", juce::Colour(0xff69727c));
+        searchBox.setTextToShowWhenEmpty(juce::String::fromUTF8("Rechercher dans les samples Splice téléchargés"), juce::Colour(0xff69727c));
         searchBox.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff171c22));
         searchBox.setColour(juce::TextEditor::textColourId, juce::Colours::white);
         searchBox.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff303842));
@@ -403,7 +403,7 @@ private:
 
         if (!spliceRoot.isDirectory())
         {
-            statusLabel.setText("Dossier Splice introuvable. Utilise DOSSIER pour le sélectionner.", juce::dontSendNotification);
+            statusLabel.setText(juce::String::fromUTF8("Dossier Splice introuvable. Utilise DOSSIER pour le sélectionner."), juce::dontSendNotification);
             return;
         }
 

@@ -1637,7 +1637,7 @@ void MainComponent::drawMidiStepSequencer(juce::Graphics& g, juce::Rectangle<int
     g.setColour(juce::Colour(0xffc2d8e2));
     g.setFont(juce::Font(12.0f));
     g.drawFittedText(juce::String(safeCycleSteps) + " pas  |  "
-                         + juce::String(activeSteps) + " notes  |  Piano Roll indépendant",
+                         + juce::String(activeSteps) + juce::String::fromUTF8(" notes  |  Piano Roll indépendant"),
                      left + 28, infoY, juce::jmax(1, width - 28), 20,
                      juce::Justification::centredLeft, 1);
 }
@@ -3047,7 +3047,7 @@ void MainComponent::showTrackFolderMenu(const juce::String& id,juce::Point<int> 
     menu.addItem(3,"Couleur...",!f->locked);
     const juce::StringArray labels{"Dossier","Cercle","Module","Losange"};
     for(int i=0;i<labels.size();++i)icons.addItem(20+i,labels[i],!f->locked,f->icon==i);
-    menu.addSubMenu("Icône",icons,!f->locked);
+    menu.addSubMenu(juce::String::fromUTF8("Icône"),icons,!f->locked);
     menu.addItem(4,"Verrouiller l'organisation",true,f->locked);
     menu.addItem(5,"Monter le dossier",!f->locked);menu.addItem(6,"Descendre le dossier",!f->locked);
     parents.addItem(7,"Racine",!f->locked,f->parent.isEmpty());

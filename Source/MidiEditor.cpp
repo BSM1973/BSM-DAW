@@ -1202,7 +1202,7 @@ public:
             g.drawText(juce::String::fromUTF8("ÉDITION MIDI"), 42, 26, 520, 34, juce::Justification::centredLeft);
             g.setColour(juce::Colour(0xff98a9ba));
             g.setFont(juce::Font(14.0f));
-            g.drawText(currentCategory == 2 ? "LIBERTY / VÉLOCITÉ / COURBES" : "LIBERTY / PIANO ROLL / CENTRE D'ÉDITION", 26, 78, 540, 24,
+            g.drawText(juce::String::fromUTF8(currentCategory == 2 ? "LIBERTY / VÉLOCITÉ / COURBES" : "LIBERTY / PIANO ROLL / CENTRE D'ÉDITION"), 26, 78, 540, 24,
                 juce::Justification::centredLeft);
             g.setColour(juce::Colour(0xff344250));
             g.drawHorizontalLine(113, 26.0f, 574.0f);
@@ -3616,13 +3616,13 @@ public:
             g.setFont(juce::Font(12.0f));
             g.setColour(juce::Colour(0xffa9bdd0));
             g.drawText(juce::String::fromUTF8("AVANT    Min ") + juce::String(originalMin)
-                + "  ·  Max " + juce::String(originalMax)
-                + "  ·  Moy " + juce::String(originalSum / velocities.size(), 1),
+                + juce::String::fromUTF8("  ·  Max ") + juce::String(originalMax)
+                + juce::String::fromUTF8("  ·  Moy ") + juce::String(originalSum / velocities.size(), 1),
                 24, 395, 492, 20, juce::Justification::centredLeft);
             g.setColour(juce::Colour(0xff79b9ee));
             g.drawText(juce::String::fromUTF8("APRÈS    Min ") + juce::String(transformedMin)
-                + "  ·  Max " + juce::String(transformedMax)
-                + "  ·  Moy " + juce::String(transformedSum / velocities.size(), 1),
+                + juce::String::fromUTF8("  ·  Max ") + juce::String(transformedMax)
+                + juce::String::fromUTF8("  ·  Moy ") + juce::String(transformedSum / velocities.size(), 1),
                 24, 418, 492, 20, juce::Justification::centredLeft);
             const double meanDelta = (transformedSum - originalSum) / static_cast<double>(velocities.size());
             g.setFont(juce::Font(11.0f));
@@ -3638,12 +3638,12 @@ public:
             g.setFont(juce::Font(10.5f));
             g.setColour(juce::Colour(0xff7890a6));
             g.drawText(juce::String::fromUTF8("Aux limites MIDI : ")
-                + juce::String(clippedLow) + " (1)  ·  " + juce::String(clippedHigh) + " (127)",
+                + juce::String(clippedLow) + juce::String::fromUTF8(" (1)  ·  ") + juce::String(clippedHigh) + " (127)",
                 24, 475, 492, 17, juce::Justification::centredLeft);
             g.setColour((newlyLimitedLow + newlyLimitedHigh) > 0 ? juce::Colour(0xffefaa92)
                         : juce::Colour(0xff7890a6));
             g.drawText(juce::String::fromUTF8("Nouvelles aux limites : ")
-                + juce::String(newlyLimitedLow) + " (1)  ·  " + juce::String(newlyLimitedHigh) + " (127)",
+                + juce::String(newlyLimitedLow) + juce::String::fromUTF8(" (1)  ·  ") + juce::String(newlyLimitedHigh) + " (127)",
                 24, 493, 492, 17, juce::Justification::centredLeft);
             // Keep the full selection represented even when it exceeds 96 notes.
             const auto count = juce::jmin(velocities.size(), static_cast<std::size_t>(96));

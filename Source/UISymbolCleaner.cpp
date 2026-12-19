@@ -6,17 +6,7 @@ namespace
 {
 juce::String cleanText(juce::String text)
 {
-    text = text.replace("★ ", "");
-    text = text.replace("★", "");
-    text = text.replace("▶ ", "");
-    text = text.replace("▶", "");
-    text = text.replace("■ ", "");
-    text = text.replace("■", "");
-    text = text.replace("•", " ");
-    text = text.replace("→", " ");
-    text = text.replace("—", " - ");
-    text = text.replace("…", "...");
-    text = text.replace("×", "X");
+    // Preserve intentional Unicode icons and punctuation. Repair only corrupt sequences.
     // Preserve correctly encoded accents. Repair only exact, known
     // Windows-1252 mojibake sequences; never remove a legitimate
     // standalone French letter (including capital A circumflex).
@@ -65,14 +55,13 @@ juce::String cleanText(juce::String text)
     }
     const auto brokenA=unicode(0x00E2);
     const auto euro=unicode(0x20AC);
-    text=text.replace(brokenPrefix+unicode(0x2014),"X");
-    text=text.replace(brokenA+euro+unicode(0x201D)," - ");
-    text=text.replace(brokenA+euro+unicode(0x201C),"-");
-    text=text.replace(brokenA+unicode(0x2020)+unicode(0x2019),">");
-    text=text.replace(brokenA+euro+unicode(0x00A2)," ");
+    text=text.replace(brokenPrefix+unicode(0x2014),unicode(0x00D7));
+    text=text.replace(brokenA+euro+unicode(0x201D),unicode(0x2014));
+    text=text.replace(brokenA+euro+unicode(0x201C),unicode(0x2013));
+    text=text.replace(brokenA+unicode(0x2020)+unicode(0x2019),unicode(0x2192));
+    text=text.replace(brokenA+euro+unicode(0x00A2),unicode(0x2022));
     text=text.replace(brokenA+euro+unicode(0x2122),unicode(0x2019));
-    while (text.contains("  ")) text = text.replace("  ", " ");
-    return text.trim();
+    return text;
 }
 
 void cleanComponent(juce::Component* component)

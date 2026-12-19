@@ -154,8 +154,9 @@ public:
         songStructure.addItem("16 mesures : Intro / Couplet / Refrain / Outro",1);
         songStructure.addItem("20 mesures : avec pont",2);
         songStructure.setSelectedId(1,juce::dontSendNotification);addAndMakeVisible(songStructure);
-        songExport.setButtonText(utf8("Éditer le morceau"));addAndMakeVisible(songExport);
+        songExport.setButtonText(context.muse==Muse::Atlas?utf8("Éditer l’arrangement"):utf8("Éditer le morceau"));addAndMakeVisible(songExport);
         songExport.onClick=[this]{openSongEditor();};
+        if(context.muse==Muse::Atlas)kind.setSelectedId(3,juce::dontSendNotification);
         startTimerHz(20);refresh();
     }
     ~PhraseWorkshop()override{stopTimer();stopPreview();}
@@ -175,7 +176,7 @@ public:
     bool hasBank()const noexcept{return bank.available;}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xffbf88ed));g.setFont(19.f);
-        g.drawText("ARIA / ATLAS - ATELIER MIDI",12,8,getWidth()-24,28,juce::Justification::centredLeft);
+        g.drawText(context.muse==Muse::Atlas?"ATLAS - ARRANGEMENT":context.muse==Muse::Aria?"ARIA - COMPOSITION":"ARIA / ATLAS - ATELIER MIDI",12,8,getWidth()-24,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
         g.drawFittedText(utf8("4 mesures · 3 parties coordonnées · écoute collective · export MIDI séparé ou multipiste"),12,40,getWidth()-24,36,juce::Justification::centredLeft,2);
         const auto area=juce::Rectangle<float>(12.f,358.f,float(getWidth()-24),float(std::max(0,getHeight()-464)));

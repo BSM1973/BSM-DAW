@@ -179,7 +179,7 @@ static void requestMusesArrangementInsertion(juce::Component::SafePointer<MainCo
         auto kit=editor->getMusesKitForLane(lane);
         if(!kit||editor->isFolderTrackLocked(logical))continue;
         destinations.emplace_back(lane,std::move(kit));
-        menu.addItem(int(destinations.size()),juce::String(lane+1)+" — "+editor->getTrackDisplayName(logical));
+        menu.addItem(int(destinations.size()),juce::String(lane+1)+juce::String::fromUTF8(" — ")+editor->getTrackDisplayName(logical));
     }
     if(destinations.empty()){notify(juce::String::fromUTF8("Aucune piste Drum Sampler disponible et déverrouillée."));return;}
     juce::Component::SafePointer<juce::Component> source(&anchor);
@@ -211,7 +211,7 @@ static void requestMusesArrangementInsertion(juce::Component::SafePointer<MainCo
                 +juce::String::fromUTF8("\nTempo : ")+juce::String(bpm,2)+" BPM"
                 +juce::String::fromUTF8("\nNotes MIDI : ")+juce::String(int(plan.notes.size()))
                 +gridInfo+juce::String::fromUTF8("\n\nInsérer et ouvrir le Piano Roll ? Une seule opération d’arrangement, annulable.");
-            juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,"PULSE — ARRANGER",message,
+            juce::AlertWindow::showOkCancelBox(juce::AlertWindow::QuestionIcon,juce::String::fromUTF8("PULSE — ARRANGER"),message,
                 juce::String::fromUTF8("Insérer + Piano Roll"),"Annuler",source.getComponent(),
                 juce::ModalCallbackFunction::create([host,source,groove,kit,kitState,lane,start,bpm,name,notify](int result){
                     auto* current=host.getComponent();
@@ -1083,7 +1083,7 @@ public:
             if (!editor->configureStartupTracks(audio, instruments))
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
-                    "Liberty", "Impossible de préparer la session.", "OK");
+                    "Liberty", juce::String::fromUTF8("Impossible de préparer la session."), "OK");
                 return;
             }
             welcome->setVisible(false);

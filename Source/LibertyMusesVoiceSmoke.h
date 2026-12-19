@@ -13,6 +13,10 @@ inline bool runVoiceEngineSmoke(){
     std::atomic<bool> cancelled{true};
     if(!synthesizeMuse(Muse::Pulse,100,cancelled).cancelled)return fail("cancel before synthesis");
     for(auto id:identities)if(utf8(voiceProfiles[static_cast<size_t>(id.id)].text).isEmpty())return fail("French profile");
+    const juce::StringArray ranked{"A Compact","B Enhanced","Z Premium","Y Premium"};
+    if(chooseFrenchVoice(ranked,0)!="Y Premium"||chooseFrenchVoice(ranked,1)!="Z Premium"||
+       chooseFrenchVoice(ranked,4,"A Compact")!="A Compact"||chooseFrenchVoice(ranked,0,"absent").isNotEmpty()||
+       chooseFrenchVoice({},0).isNotEmpty())return fail("quality-first French voice selection");
     LocalPreferences prefs;prefs.voices[0]=utf8("Amélie");prefs.voices[4]="Nexus test";prefs.whisperExe="/tmp/whisper-cli";prefs.whisperModel="/tmp/model.bin";
     const auto decoded=LocalPreferences::decode(prefs.encode());
     if(decoded.voices!=prefs.voices||decoded.whisperExe!=prefs.whisperExe||decoded.whisperModel!=prefs.whisperModel||LocalPreferences::decode("invalid").voices[0].isNotEmpty())return fail("local preference roundtrip");

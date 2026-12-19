@@ -333,12 +333,12 @@ private:
                 ? juce::jmax(0.1, lastSeconds + 0.1) : 0.1;
             if (!commitLibertyRecordedInstrumentMidiClip(owner, notes, track, start, length))
             {
-                juce::String details = "Le moteur a reçu " + juce::String((int)notes.size())
-                    + " notes MIDI, mais le clip n'a pas été créé.\\n"
+                juce::String details = juce::String::fromUTF8("Le moteur a reçu ") + juce::String((int)notes.size())
+                    + juce::String::fromUTF8(" notes MIDI, mais le clip n'a pas été créé.\\n")
                     + "Piste : " + juce::String(track + 1)
                     + " / " + juce::String(owner.getInstrumentTrackCount())
                     + " ; position : " + juce::String(start, 3)
-                    + " s ; durée : " + juce::String(length, 3) + " s.";
+                    + juce::String::fromUTF8(" s ; durée : ") + juce::String(length, 3) + " s.";
                 juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
                     "Liberty - MIDI REC", details, "OK");
             }
@@ -346,7 +346,7 @@ private:
         else
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,
                 "Liberty - MIDI REC",
-                "Aucune note MIDI reçue. Sélectionnez l'entrée MIDI du clavier maître, activez REC sur la piste instrument, puis lancez REC dans le transport. Le clavier graphique interne d'un plugin ne transmet pas nécessairement ses notes à Liberty.", "OK");
+                juce::String::fromUTF8("Aucune note MIDI reçue. Sélectionnez l'entrée MIDI du clavier maître, activez REC sur la piste instrument, puis lancez REC dans le transport. Le clavier graphique interne d'un plugin ne transmet pas nécessairement ses notes à Liberty."), "OK");
         owner.repaint();
     }
 
@@ -666,7 +666,7 @@ private:
             if (!createStereoRecordingFromActiveChannels(stereoFile))
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
-                    "Liberty - Recording", "Aucun signal audio détectable sur les entrées du périphérique sélectionné.", "OK");
+                    "Liberty - Recording", juce::String::fromUTF8("Aucun signal audio détectable sur les entrées du périphérique sélectionné."), "OK");
                 if (recordingFile.existsAsFile())
                     recordingFile.deleteFile();
                 recordingFile = juce::File();
@@ -760,7 +760,7 @@ public:
                     {
                         combo.addItem("Mono " + juce::String(ch + 1) + " - " + names[ch], 1001 + ch);
                         if (ch + 1 < names.size())
-                            combo.addItem("Stéréo " + juce::String(ch + 1) + "-" + juce::String(ch + 2),
+                            combo.addItem(juce::String::fromUTF8("Stéréo ") + juce::String(ch + 1) + "-" + juce::String(ch + 2),
                                           1000 - (ch + 1));
                     }
                     combo.setSelectedId(1000 + selectedInputModes[(size_t)i], juce::dontSendNotification);
