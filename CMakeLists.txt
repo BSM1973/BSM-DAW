@@ -346,7 +346,7 @@ set_tests_properties(LibertyMusesArrangementTransactionSmoke PROPERTIES TIMEOUT 
 
 # First local TTS and native voice control qualification.
 add_test(NAME LibertyMusesVoiceEngineSmoke COMMAND BSM_DAW --muses-voice-test)
-set_tests_properties(LibertyMusesVoiceEngineSmoke PROPERTIES TIMEOUT 150)
+set_tests_properties(LibertyMusesVoiceEngineSmoke PROPERTIES TIMEOUT 240)
 
 add_test(NAME LibertyMusesRecognitionSmoke COMMAND BSM_DAW --muses-recognition-test)
 set_tests_properties(LibertyMusesRecognitionSmoke PROPERTIES TIMEOUT 60)

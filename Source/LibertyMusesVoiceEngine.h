@@ -58,8 +58,8 @@ public:
             const auto prefs=LocalPreferences::load();const auto index=static_cast<size_t>(speaker);
             const auto preferred=index<prefs.voices.size()?prefs.voices[index]:juce::String();
             cancel=std::make_shared<std::atomic<bool>>(false);
-            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText),preferred]{return synthesizeMuse(speaker,speed,*flag,text,preferred);});
-            status.preparing=true;status.message=utf8("Synthèse vocale en cours…");
+            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText),preferred,prefs]{return synthesizeMuse(speaker,speed,*flag,text,preferred,prefs);});
+            status.preparing=true;status.message=prefs.neuralEnabled?utf8("Synthèse neuronale locale…"):utf8("Synthèse vocale système…");
         }catch(...){status.message=utf8("Impossible de préparer la voix.");}
     }
     void setGain(float value){gain=std::clamp(value,0.f,.5f);transport.setGain(gain);}
@@ -77,7 +77,7 @@ public:
                     else if(!ready()||!attach(std::move(result.pcm),result.sampleRate)){status.message=utf8("Lecture vocale impossible.");}
                     else{
                         status.message=result.voice;
-                        if(result.voiceCount<5)status.message+=" ("+juce::String(result.voiceCount)+utf8("/5 voix installées)");
+                        if(result.voiceCount<5)status.message+=" ("+juce::String(result.voiceCount)+(result.neural?utf8("/5 modèles distincts)"):utf8("/5 voix installées)"));
                     }
                 }
             }

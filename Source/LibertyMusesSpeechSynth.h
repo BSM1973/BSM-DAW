@@ -1,6 +1,7 @@
 #pragma once
 #include "LibertyMusesFace.h"
 #include "LibertyMusesLocalPreferences.h"
+#include "LibertyMusesNeuralVoice.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <atomic>
 #include <memory>
@@ -20,7 +21,7 @@ struct SpeechRender {
     double sampleRate=0.;
     juce::String voice,error;
     int voiceCount=0;
-    bool unavailable=false,cancelled=false;
+    bool unavailable=false,cancelled=false,neural=false;
 };
 inline juce::String utf8(const char* s){return juce::String::fromUTF8(s);}
 // Prefer installed high-quality voices over alphabetic selection. A manual
@@ -57,7 +58,35 @@ inline juce::String psEncoded(const juce::String& ascii){
     for(const char* p=ascii.toRawUTF8();*p;++p){bytes.push_back(static_cast<unsigned char>(*p));bytes.push_back(0);}
     return juce::Base64::toBase64(bytes.data(),bytes.size());
 }
-inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel,juce::String spokenText={},juce::String preferredVoice={}){
+// Decode and validate the actual output of either backend, on the worker.
+inline SpeechRender decodeSpeechPcm(SpeechRender out,const juce::File& audio,const std::atomic<bool>& cancel){
+    if(cancel.load()){out.cancelled=true;return out;}
+    // Bounded PCM decode. All allocation and synthesis occurs on the worker.
+    juce::AudioFormatManager formats;formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(audio));
+    if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000.||reader->sampleRate>192000.||
+       reader->lengthInSamples<1||reader->lengthInSamples>reader->sampleRate*45.||reader->numChannels<1||reader->numChannels>2){
+        out.error=utf8("Fichier vocal PCM invalide.");return out;
+    }
+    out.sampleRate=reader->sampleRate;
+    const auto count=static_cast<int>(reader->lengthInSamples);
+    auto pcm=std::make_unique<juce::AudioBuffer<float>>(2,count);pcm->clear();
+    if(!reader->read(pcm.get(),0,count,0,true,true)){out.error=utf8("Lecture PCM vocale impossible.");return out;}
+    if(reader->numChannels==1)pcm->copyFrom(1,0,*pcm,0,0,count);
+    float peak=0.f;
+    for(int ch=0;ch<2;++ch)for(int n=0;n<count;++n){
+        const float x=pcm->getSample(ch,n);
+        if(!std::isfinite(x)){out.error=utf8("PCM vocal non fini.");return out;}
+        peak=std::max(peak,std::abs(x));
+    }
+    if(peak<1.e-6f){out.error=utf8("Le moteur a produit un signal silencieux.");return out;}
+    // Bounded gain adjustment, with headroom; do not time-stretch or pitch-shift speech.
+    pcm->applyGain(std::min(2.f,.75f/peak));
+    const auto fade=std::min(count,64);
+    for(int ch=0;ch<2;++ch){pcm->applyGainRamp(ch,0,fade,0.f,1.f);pcm->applyGainRamp(ch,count-fade,fade,1.f,0.f);pcm->setSample(ch,count-1,0.f);}
+    out.pcm=std::move(pcm);return out;
+}
+inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& cancel,juce::String spokenText={},juce::String preferredVoice={},const LocalPreferences& neuralPrefs={}){
     SpeechRender out;
     const auto i=static_cast<unsigned>(muse);
     if(i>=voiceProfiles.size()){out.error=utf8("Identité vocale invalide.");return out;}
@@ -70,6 +99,22 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     if(cancel.load()){out.cancelled=true;return out;}
     if(dir.createDirectory().failed()){out.error=utf8("Dossier vocal temporaire indisponible.");return out;}
     juce::ChildProcess child;
+    if(neuralPrefs.neuralEnabled){
+        if(!neuralExecutableReady(neuralPrefs.piperExe)){out.unavailable=true;out.error=utf8("Piper local introuvable. Vérifiez les réglages vocaux.");return out;}
+        if(!isNeuralModelReady(neuralPrefs.neuralModels[i])){out.unavailable=true;out.error=utf8("Modèle neuronal français absent ou incompatible (.onnx et .onnx.json).");return out;}
+        const auto input=dir.getChildFile("speech.txt"),audio=dir.getChildFile("speech.wav");
+        // Piper's modern CLI explicitly accepts UTF-8 input files.
+        const auto phrase=spokenText.replaceCharacter('\r',' ').replaceCharacter('\n',' ').trim();
+        if(!input.replaceWithText(phrase,false,false)){out.error=utf8("Impossible de préparer le texte neuronal.");return out;}
+        if(cancel.load()){out.cancelled=true;return out;}
+        const auto args=neuralVoiceArguments(neuralPrefs,i,speed,input,audio);
+        if(!child.start(args,0)){out.error=utf8("Impossible de démarrer Piper local.");return out;}
+        if(!waitSpeechProcess(child,cancel,45000)){out.cancelled=cancel.load();if(!out.cancelled)out.error=utf8("Synthèse neuronale interrompue (45 secondes maximum).");return out;}
+        if(child.getExitCode()!=0||!audio.existsAsFile()){out.error=utf8("Échec du rendu Piper. Vérifiez la version du moteur et le modèle.");return out;}
+        out.voice=utf8("Piper — ")+juce::File(neuralPrefs.neuralModels[i]).getFileNameWithoutExtension();
+        out.voiceCount=distinctNeuralModels(neuralPrefs);out.neural=true;
+        return decodeSpeechPcm(std::move(out),audio,cancel);
+    }
     auto failure=[&](const char* reason){out.cancelled=cancel.load();if(!out.cancelled)out.error=utf8(reason);};
 #if JUCE_MAC
     if(!child.start(juce::StringArray{"/usr/bin/say","-v","?"},juce::ChildProcess::wantStdOut)){
@@ -131,30 +176,6 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     }
 #endif
     if(child.getExitCode()!=0||out.voice.isEmpty()||out.voiceCount<1){failure("Le moteur vocal n'a pas produit de voix française.");return out;}
-    if(cancel.load()){out.cancelled=true;return out;}
-    // Bounded PCM decode. All allocation and synthesis occurs on the worker.
-    juce::AudioFormatManager formats;formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(audio));
-    if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000.||reader->sampleRate>192000.||
-       reader->lengthInSamples<1||reader->lengthInSamples>reader->sampleRate*45.||reader->numChannels<1||reader->numChannels>2){
-        out.error=utf8("Fichier vocal PCM invalide.");return out;
-    }
-    out.sampleRate=reader->sampleRate;
-    const auto count=static_cast<int>(reader->lengthInSamples);
-    auto pcm=std::make_unique<juce::AudioBuffer<float>>(2,count);pcm->clear();
-    if(!reader->read(pcm.get(),0,count,0,true,true)){out.error=utf8("Lecture PCM vocale impossible.");return out;}
-    if(reader->numChannels==1)pcm->copyFrom(1,0,*pcm,0,0,count);
-    float peak=0.f;
-    for(int ch=0;ch<2;++ch)for(int n=0;n<count;++n){
-        const float x=pcm->getSample(ch,n);
-        if(!std::isfinite(x)){out.error=utf8("PCM vocal non fini.");return out;}
-        peak=std::max(peak,std::abs(x));
-    }
-    if(peak<1.e-6f){out.error=utf8("Le moteur a produit un signal silencieux.");return out;}
-    // Bounded gain adjustment, with headroom; do not time-stretch or pitch-shift speech.
-    pcm->applyGain(std::min(2.f,.75f/peak));
-    const auto fade=std::min(count,64);
-    for(int ch=0;ch<2;++ch){pcm->applyGainRamp(ch,0,fade,0.f,1.f);pcm->applyGainRamp(ch,count-fade,fade,1.f,0.f);pcm->setSample(ch,count-1,0.f);}
-    out.pcm=std::move(pcm);return out;
+    return decodeSpeechPcm(std::move(out),audio,cancel);
 }
 }

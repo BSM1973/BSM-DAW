@@ -38,13 +38,20 @@ for path in FILES:
         # Match only strings which are the direct first parameter to avoid
         # false positives on comments and ordinary Unicode handling.
         for direct in re.finditer(
-            r'\b(?:setButtonText|setTooltip|drawText|drawFittedText)\s*\(\s*"([^"]*)"',
+            r'\b(?:setButtonText|setTooltip|drawText|drawFittedText|setText|setName|setTitle|setTextToShowWhenEmpty|setTextWhenNothingSelected|setTextValueSuffix|addSubMenu|addButton|addItem)\s*\(\s*"([^"]*)"',
             line
         ):
             if any(ord(ch) > 127 for ch in direct.group(1)):
                 ISSUES.append(
                     f"{path.relative_to(ROOT)}:{line_no} : libellé français direct sans fromUTF8"
                 )
+        # PopupMenu uses its item ID first, ComboBox puts the label first.
+        for direct in re.finditer(r'\baddItem\s*\(\s*(?:\d+|[A-Za-z_]\w*)\s*,\s*"([^"]*)"', line):
+            if any(ord(ch) > 127 for ch in direct.group(1)):
+                ISSUES.append(f"{path.relative_to(ROOT)}:{line_no} : libellé de menu sans fromUTF8")
+        for direct in re.finditer(r'\bjuce::String\s*\(\s*"([^"]*)"\s*\)', line):
+            if any(ord(ch) > 127 for ch in direct.group(1)):
+                ISSUES.append(f"{path.relative_to(ROOT)}:{line_no} : constructeur String non ASCII")
 
 # The complete UI translation dictionary must decode accented entries, not
 # rely on the narrow JUCE String constructor or post-display repairs.
@@ -113,6 +120,10 @@ for trailing, expected in {
     0x2030: 0x00C9,  # E acute: DÉTAILS
     0x02C6: 0x00C8,  # E grave
     0x2021: 0x00C7,  # C cedilla
+    0x0089: 0x00C9,  # Latin-1 byte interpretation of capital E acute
+    0x0088: 0x00C8,
+    0x008A: 0x00CA,
+    0x0087: 0x00C7,
 }.items():
     if expected is not None and replacements.get(trailing) != expected:
         ISSUES.append(

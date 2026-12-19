@@ -5,6 +5,9 @@ namespace liberty::muses {
 struct LocalPreferences{
     std::array<juce::String,5> voices{};
     juce::String whisperExe,whisperModel;
+    bool neuralEnabled=false;
+    juce::String piperExe;
+    std::array<juce::String,5> neuralModels{};
     static juce::File location(){return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Liberty Music Software").getChildFile("MusesLocal.json");}
     static LocalPreferences decode(const juce::String& text){
         LocalPreferences p;
@@ -16,15 +19,25 @@ struct LocalPreferences{
         const auto exe=root.getProperty("whisperExe",juce::var()),model=root.getProperty("whisperModel",juce::var());
         if(exe.isString())p.whisperExe=exe.toString().substring(0,4096);
         if(model.isString())p.whisperModel=model.toString().substring(0,4096);
+        const auto enabled=root.getProperty("neuralEnabled",juce::var());
+        p.neuralEnabled=enabled.isBool()&&bool(enabled);
+        const auto piper=root.getProperty("piperExe",juce::var());
+        if(piper.isString())p.piperExe=piper.toString().trim().substring(0,4096);
+        const auto models=root.getProperty("neuralModels",juce::var());
+        if(const auto* arr=models.getArray())for(int i=0;i<juce::jmin(5,arr->size());++i)
+            if((*arr)[i].isString())p.neuralModels[size_t(i)]=(*arr)[i].toString().trim().substring(0,4096);
         return p;
     }
     juce::String encode()const{
         auto* obj=new juce::DynamicObject();juce::Array<juce::var> a;
         for(const auto& name:voices)a.add(juce::var(name));
         obj->setProperty("voices",juce::var(a));obj->setProperty("whisperExe",whisperExe);obj->setProperty("whisperModel",whisperModel);
+        obj->setProperty("neuralEnabled",neuralEnabled);obj->setProperty("piperExe",piperExe);
+        juce::Array<juce::var> models;for(const auto& model:neuralModels)models.add(juce::var(model));
+        obj->setProperty("neuralModels",juce::var(models));
         return juce::JSON::toString(juce::var(obj));
     }
     static LocalPreferences load(){const auto f=location();return f.existsAsFile()&&f.getSize()<=32768?decode(f.loadFileAsString()):LocalPreferences{};}
-    bool save()const{const auto f=location();return f.getParentDirectory().createDirectory().wasOk()&&f.replaceWithText(encode());}
+    bool save()const{const auto f=location();const auto encoded=encode();return encoded.getNumBytesAsUTF8()<=32768&&f.getParentDirectory().createDirectory().wasOk()&&f.replaceWithText(encoded);}
 };
 }

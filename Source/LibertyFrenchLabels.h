@@ -6,6 +6,8 @@
 // NEVER replace French letters with ASCII approximations or pictograms.
 namespace LibertyFrenchLabels
 {
+// Only repair known UTF-8 bytes misdecoded as Latin-1 / Windows-1252.
+juce::String repairLegacyText(juce::String text);
 inline juce::String mixerDetails()
 {
     // U+00C9 is the capital E acute in French DÉTAILS.

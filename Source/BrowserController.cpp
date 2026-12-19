@@ -5824,7 +5824,7 @@ private:
                         }
                         else if (code != 0)
                         {
-                            reason = "Le processus de capture a échoué (code " + juce::String(code) + ").";
+                            reason = juce::String::fromUTF8("Le processus de capture a échoué (code ") + juce::String(code) + ").";
                         }
                         else if (!output.existsAsFile())
                         {
@@ -6138,8 +6138,7 @@ private:
                 return d.isInstrument && d.name.containsIgnoreCase("Splice") && d.name.containsIgnoreCase("Sounds");
             });
             spliceOpenPluginButton.setEnabled(true);
-            spliceInfo.setText(found ? "Splice Sounds détecté - prêt à ouvrir."
-                                     : "Splice Sounds non détecté - OUVRIR lancera automatiquement un scan.", juce::dontSendNotification);
+            spliceInfo.setText(juce::String::fromUTF8(found ? "Splice Sounds détecté - prêt à ouvrir." : "Splice Sounds non détecté - OUVRIR lancera automatiquement un scan."), juce::dontSendNotification);
         }
         pluginTree.setVisible(pluginMode);
         pluginFiltersButton.setVisible(pluginMode);
@@ -7906,8 +7905,7 @@ private:
                     {
                         return d.isInstrument && d.name.containsIgnoreCase("Splice") && d.name.containsIgnoreCase("Sounds");
                     });
-                    spliceInfo.setText(found ? "Splice Sounds détecté - prêt à ouvrir."
-                                             : "Splice Sounds non détecté après le scan AU + VST3.", juce::dontSendNotification);
+                    spliceInfo.setText(juce::String::fromUTF8(found ? "Splice Sounds détecté - prêt à ouvrir." : "Splice Sounds non détecté après le scan AU + VST3."), juce::dontSendNotification);
                     spliceOpenPluginButton.setEnabled(found);
                 }
             }

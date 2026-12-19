@@ -1,10 +1,9 @@
 #include "LibertyDeferredUi.h"
+#include "LibertyFrenchLabels.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
 
-namespace
-{
-juce::String cleanText(juce::String text)
+juce::String LibertyFrenchLabels::repairLegacyText(juce::String text)
 {
     // Preserve intentional Unicode icons and punctuation. Repair only corrupt sequences.
     // Preserve correctly encoded accents. Repair only exact, known
@@ -47,7 +46,14 @@ juce::String cleanText(juce::String text)
             {0x201D,0x00D4}, // O circumflex
             {0x2013,0x00D6}, // O diaeresis
             {0x203A,0x00DB}, // U circumflex
-            {0x0152,0x00DC}  // U diaeresis
+            {0x0152,0x00DC}, // U diaeresis
+            // Latin-1 control-byte interpretation and additional capitals.
+            {0x0080,0x00C0},{0x0082,0x00C2},{0x0084,0x00C4},
+            {0x0087,0x00C7},{0x0088,0x00C8},{0x0089,0x00C9},
+            {0x008A,0x00CA},{0x008B,0x00CB},{0x008E,0x00CE},
+            {0x008F,0x00CF},{0x0094,0x00D4},{0x0096,0x00D6},
+            {0x0099,0x00D9},{0x009B,0x00DB},{0x009C,0x00DC},
+            {0x201A,0x00C2},{0x201E,0x00C4},{0x2122,0x00D9},{0x00BF,0x00FF}
         };
         for(const auto& fix:repairs)
             text=text.replace(brokenPrefix+unicode(fix.suffix),
@@ -61,9 +67,21 @@ juce::String cleanText(juce::String text)
     text=text.replace(brokenA+unicode(0x2020)+unicode(0x2019),unicode(0x2192));
     text=text.replace(brokenA+euro+unicode(0x00A2),unicode(0x2022));
     text=text.replace(brokenA+euro+unicode(0x2122),unicode(0x2019));
+    const auto c5=unicode(0x00C5),c2=unicode(0x00C2);
+    text=text.replace(c5+unicode(0x0092),unicode(0x0152));
+    text=text.replace(c5+unicode(0x2019),unicode(0x0152));
+    text=text.replace(c5+unicode(0x0093),unicode(0x0153));
+    text=text.replace(c5+unicode(0x201C),unicode(0x0153));
+    text=text.replace(brokenA+euro+unicode(0x00A6),unicode(0x2026));
+    text=text.replace(brokenA+unicode(0x0080)+unicode(0x0099),unicode(0x2019));
+    text=text.replace(brokenA+unicode(0x0080)+unicode(0x0094),unicode(0x2014));
+    text=text.replace(brokenA+unicode(0x0080)+unicode(0x00A6),unicode(0x2026));
+    text=text.replace(c2+unicode(0x00B0),unicode(0x00B0));
     return text;
 }
 
+namespace
+{
 void cleanComponent(juce::Component* component)
 {
     if (component == nullptr) return;
@@ -71,7 +89,7 @@ void cleanComponent(juce::Component* component)
     if (auto* button = dynamic_cast<juce::Button*>(component))
     {
         const auto current = button->getButtonText();
-        const auto cleaned = cleanText(current);
+        const auto cleaned = LibertyFrenchLabels::repairLegacyText(current);
         if (cleaned != current && cleaned.isNotEmpty())
             button->setButtonText(cleaned);
     }
@@ -79,7 +97,7 @@ void cleanComponent(juce::Component* component)
     if (auto* label = dynamic_cast<juce::Label*>(component))
     {
         const auto current = label->getText();
-        const auto cleaned = cleanText(current);
+        const auto cleaned = LibertyFrenchLabels::repairLegacyText(current);
         if (cleaned != current)
             label->setText(cleaned, juce::dontSendNotification);
     }

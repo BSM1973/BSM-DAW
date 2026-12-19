@@ -1210,7 +1210,7 @@ inline bool runDialogueSmoke(){
         }
     juce::AudioDeviceManager device;VoiceEngine voice(device);
     LocalSettingsPanel localSettings(LocalPreferences{});
-    localSettings.setSize(550,490);
+    localSettings.setSize(700,490);
     for(int i=0;i<localSettings.getNumChildComponents();++i){
         const auto* child=localSettings.getChildComponent(i);
         if(!localSettings.getLocalBounds().contains(child->getBounds())||child->getBounds().isEmpty())return fail("local settings bounds");

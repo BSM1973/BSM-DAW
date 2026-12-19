@@ -1030,7 +1030,7 @@ public:
             if(initial[i]){curves[i]=*initial[i];for(auto& point:curves[i].points)AudioEngine::normalizeBezierSegment(point);active[i]=true;}
             else {const float neutral=i==0?1.f:0.f;curves[i].points={{0.,neutral,0},{1.,neutral,0}};}
         }
-        parameter.addItem("Gain (linéaire)",1);parameter.addItem("Panoramique",2);parameter.setSelectedId(1);
+        parameter.addItem(juce::String::fromUTF8("Gain (linéaire)"),1);parameter.addItem("Panoramique",2);parameter.setSelectedId(1);
         mode.addItem("Relatif",1);mode.addItem("Absolu",2);
         shape.addItem(juce::String::fromUTF8("Linéaire"),1);shape.addItem("Quadratique",2);shape.addItem("Courbe en S",3);shape.addItem("Exponentielle",4);shape.addItem("Logarithmique",5);shape.addItem(juce::String::fromUTF8("Bézier cubique"),6);
         for(auto* c:std::initializer_list<juce::Component*>{&parameter,&mode,&shape,&snap,&remove,&clear,&apply,&cancel,&copy,&cut,&paste,&duplicate,&handle1,&handle2})addAndMakeVisible(c);
@@ -3141,7 +3141,7 @@ class GroupMacroPanel final:public juce::Component,private juce::Timer{
         menu.addSeparator();juce::PopupMenu curves;
         const juce::String names[]={"Linéaire","Quadratique","Courbe en S","Exponentielle","Logarithmique"};
         for(int k=0;k<5;++k)curves.addItem(10+k,names[k],true,m.response==k);
-        menu.addSubMenu("Courbe de réponse",curves);
+        menu.addSubMenu(juce::String::fromUTF8("Courbe de réponse"),curves);
         juce::Component::SafePointer<GroupMacroPanel> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&knobs[i]),[safe,i](int result){
             if(!safe||result==0)return;
@@ -3660,8 +3660,8 @@ bool showGroupClipMenu(juce::Point<int> p){
         permanent.addItem(55,juce::String::fromUTF8("Nom et couleur…"),!locked);
         permanent.addItem(56,juce::String::fromUTF8(g.locked?"Déverrouiller":"Verrouiller"));
         permanent.addItem(57,"Dissocier",!locked);
-        permanent.addItem(59,"Ajouter la sélection au groupe",!locked);
-        permanent.addItem(60,"Retirer la sélection du groupe",!locked&&groupingSuspended);
+        permanent.addItem(59,juce::String::fromUTF8("Ajouter la sélection au groupe"),!locked);
+        permanent.addItem(60,juce::String::fromUTF8("Retirer la sélection du groupe"),!locked&&groupingSuspended);
     }
     permanent.addItem(58,juce::String::fromUTF8("Suspendre le groupement"),true,groupingSuspended);
     permanent.addItem(61,juce::String::fromUTF8("Gestionnaire des groupes…"));
