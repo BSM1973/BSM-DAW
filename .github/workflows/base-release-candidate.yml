@@ -1,0 +1,104 @@
+name: Liberty BASE Candidate Qualification
+
+# Independent diagnostic qualification only; never signs with release
+# credentials, notarizes, publishes, creates a tag or calls Release Center.
+on:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/workflows/base-release-candidate.yml'
+      - 'Scripts/base_candidate_provenance.py'
+      - 'Tests/BaseCandidateProvenanceSmoke.py'
+      - 'CMakeLists.txt'
+      - 'Source/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  base-macos:
+    name: BASE macOS ARM64 (no preview)
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate provenance guard
+        run: python3 Tests/BaseCandidateProvenanceSmoke.py
+      - name: Configure actual BASE Release
+        run: |
+          cmake -S . -B build-base \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DLIBERTY_DAW_EDITION=BASE \
+            -DLIBERTY_NATIVE_PREVIEW=OFF \
+            -DLIBERTY_MUSES_HOSTED_QA=OFF
+      - name: Compile BASE and native regressions
+        run: cmake --build build-base --config Release --parallel "$(sysctl -n hw.ncpu)"
+      - name: Run BASE CTest suite (no physical certification)
+        run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
+      - name: Verify and package ad-hoc signed BASE candidate
+        run: |
+          set -euo pipefail
+          APP="build-base/BSM_DAW_artefacts/Release/Liberty.app"
+          test -x "$APP/Contents/MacOS/Liberty"
+          test "$(lipo -archs "$APP/Contents/MacOS/Liberty")" = arm64
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          mkdir -p dist-base
+          python3 Scripts/base_candidate_provenance.py --build build-base \
+            --binary "$APP/Contents/MacOS/Liberty" --platform macOS-arm64 \
+            --revision "$GITHUB_SHA" --output dist-base/BASE-PROVENANCE.json
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist-base/Liberty-BASE-Candidate-macOS-arm64.zip
+          (
+            cd dist-base
+            shasum -a 256 Liberty-BASE-Candidate-macOS-arm64.zip > Liberty-BASE-Candidate-macOS-arm64.zip.sha256
+            shasum -a 256 -c Liberty-BASE-Candidate-macOS-arm64.zip.sha256
+            printf '%s\n' 'INTERNAL BASE candidate only; ad-hoc signed; NOT notarized; NOT MASTER APPROVAL.' > BASE-STATUS.txt
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-BASE-Candidate-macOS-arm64
+          path: dist-base/
+          if-no-files-found: error
+          retention-days: 14
+
+  base-windows:
+    name: BASE Windows x64 (no preview)
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate provenance guard
+        run: python Tests/BaseCandidateProvenanceSmoke.py
+      - name: Configure actual BASE Release
+        run: cmake -S . -B build-base -G "Visual Studio 17 2022" -A x64 -DLIBERTY_DAW_EDITION=BASE -DLIBERTY_NATIVE_PREVIEW=OFF -DLIBERTY_MUSES_HOSTED_QA=OFF
+      - name: Compile BASE and native regressions
+        run: cmake --build build-base --config Release --parallel 2
+      - name: Run BASE CTest suite (no physical certification)
+        run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
+      - name: Verify and package unsigned BASE candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appDir = 'build-base/BSM_DAW_artefacts/Release'
+          $app = Join-Path $appDir 'Liberty.exe'
+          if (!(Test-Path -LiteralPath $app -PathType Leaf)) { throw 'BASE executable absent' }
+          New-Item -ItemType Directory -Path dist-base -Force | Out-Null
+          python Scripts/base_candidate_provenance.py --build build-base --binary $app --platform Windows-x64 --revision $env:GITHUB_SHA --output dist-base/BASE-PROVENANCE.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = 'dist-base/Liberty-BASE-Candidate-Windows-x64.zip'
+          Compress-Archive -Path "$appDir/*" -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Liberty-BASE-Candidate-Windows-x64.zip" | Set-Content -Encoding ascii "$zip.sha256"
+          if (!(Test-Path -LiteralPath $zip -PathType Leaf)) { throw 'Archive absent' }
+          'INTERNAL BASE candidate only; unsigned; NOT MASTER APPROVAL.' | Set-Content -Encoding ascii dist-base/BASE-STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-BASE-Candidate-Windows-x64
+          path: dist-base/
+          if-no-files-found: error
+          retention-days: 14
