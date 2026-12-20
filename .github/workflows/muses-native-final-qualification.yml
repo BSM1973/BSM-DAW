@@ -51,7 +51,7 @@ jobs:
       - name: Upload self-contained Mac application
         uses: actions/upload-artifact@v4
         with:
-          name: LIBERTY-MUSES-INTEGRATED-macOS-ARM64
+          name: LIBERTY-MUSES-CANDIDATE-NOT-VOICE-QUALIFIED-macOS-ARM64
           path: dist-muses/Liberty-MUSES-macOS-ARM64.zip
           if-no-files-found: error
       - name: Upload native macOS listening WAVs
@@ -92,7 +92,7 @@ jobs:
       - name: Upload self-contained Windows application
         uses: actions/upload-artifact@v4
         with:
-          name: LIBERTY-MUSES-INTEGRATED-Windows-x64
+          name: LIBERTY-MUSES-CANDIDATE-NOT-VOICE-QUALIFIED-Windows-x64
           path: build-win/BSM_DAW_artefacts/Release/
           if-no-files-found: error
       - name: Upload native Windows listening WAVs
@@ -100,4 +100,122 @@ jobs:
         with:
           name: LIBERTY-MUSES-FR-ECOUTE-Windows-x64
           path: ${{ runner.temp }}/liberty-piper-qa/Ecoute/
+          if-no-files-found: error
+  intelligibility:
+    name: Independent French speech release gate (all ten native WAVs)
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install faster-whisper==1.2.1 scipy==1.16.3
+      - name: Fetch pinned public recognition model
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download("Systran/faster-whisper-small",revision="536b0662742c02347bc0e980a01041f333bce120",
+              allow_patterns=["config.json","model.bin","tokenizer.json","vocabulary.txt","preprocessor_config.json"],
+              local_dir="asr-weights")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: LIBERTY-MUSES-FR-ECOUTE-macOS-ARM64
+          path: candidate-mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: LIBERTY-MUSES-FR-ECOUTE-Windows-x64
+          path: candidate-win
+      - name: Transcribe actual native speech offline without reference prompting
+        run: |
+          mkdir -p evidence
+          sudo -n unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- env PYTHONUTF8=1 "$(command -v python)" -u - <<'PY'
+          import hashlib, json, re, unicodedata, wave, math, sys, os, subprocess, shutil
+          from scipy.signal import resample_poly
+          import numpy as np
+          from pathlib import Path
+          from faster_whisper import WhisperModel
+          out = Path("evidence")
+          # Independent multilingual recognizer, with a fixed model revision.
+          asr = WhisperModel("asr-weights", device="cpu", compute_type="int8", cpu_threads=2)
+          def words(s):
+              s = "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+              return [{"3":"trois","4":"quatre"}.get(w,w) for w in re.findall(r"[a-z0-9]+", s)]
+          def distance(a, b):
+              row = list(range(len(b)+1))
+              for i, x in enumerate(a, 1):
+                  nxt = [i]
+                  for j, y in enumerate(b, 1):
+                      nxt.append(min(row[j]+1, nxt[-1]+1, row[j-1]+(x!=y)))
+                  row = nxt
+              return row[-1]
+          assert distance(["a","b"],["a","c"]) == 1
+          assert words("À l’écoute, vélocité !") == ["a","l","ecoute","velocite"]
+          def assess(path, expected, required):
+              # No reference prompt: avoid biasing the recognition toward expected text.
+              with wave.open(str(path),"rb") as wav:
+                  assert wav.getsampwidth()==2 and wav.getcomptype()=="NONE"
+                  rate, channels = wav.getframerate(), wav.getnchannels()
+                  samples=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2").reshape(-1,channels).mean(axis=1).astype(np.float32)/32768
+              common=math.gcd(rate,16000)
+              samples=resample_poly(samples,16000//common,rate//common).astype(np.float32)
+              auto, info = asr.transcribe(samples, beam_size=3, condition_on_previous_text=False)
+              auto_text = " ".join(s.text.strip() for s in auto)
+              french, _ = asr.transcribe(samples, language="fr", beam_size=5, condition_on_previous_text=False)
+              actual = " ".join(s.text.strip() for s in french)
+              truth, got = words(expected), words(actual)
+              wer = distance(truth, got) / len(truth)
+              auto_wer = distance(truth, words(auto_text)) / len(truth)
+              missing = sorted(set(required)-set(got))
+              with wave.open(str(path), "rb") as wav:
+                  seconds = wav.getnframes()/wav.getframerate()
+              record = dict(text=actual, auto_text=auto_text, detected_language=info.language,
+                  language_probability=round(info.language_probability, 4), wer=round(wer, 4),
+                  auto_wer=round(auto_wer, 4), missing_terms=missing, duration=round(seconds, 3),
+                  pass_gate=info.language=="fr" and info.language_probability>=0.60 and wer<=0.15
+                      and auto_wer<=0.20 and not missing and 2<=seconds<=20)
+              print(path, json.dumps(record, ensure_ascii=False), flush=True)
+              return record
+          records={}
+          for platform in ("mac","win"):
+              folder=Path("candidate-"+platform)
+              expected=(folder/"reference.txt").read_text(encoding="utf-8").strip()
+              assert words(expected)==words("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.")
+              for name in ("LUMA","PULSE","ARIA","ATLAS","NEXUS"):
+                  records[f"{platform}/{name}"]=assess(folder/(name+".wav"),expected,["melodie","velocite","accords","decalage"])
+          passed=all(r["pass_gate"] for r in records.values()) and len(records)==10
+          (out/"native-intelligibility.json").write_text(json.dumps({"automatic_gate":passed,"human_listening":"pending","voices":records},ensure_ascii=False,indent=2),encoding="utf-8")
+          if not passed:
+              raise SystemExit("Native French intelligibility gate failed: do not promote package.")
+          PY
+      - name: Upload independent recognition evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-NATIVE-INTELLIGIBILITY-REPORT
+          path: evidence/
+          if-no-files-found: warn
+      - name: Download Mac candidate only after speech gate passes
+        uses: actions/download-artifact@v4
+        with:
+          name: LIBERTY-MUSES-CANDIDATE-NOT-VOICE-QUALIFIED-macOS-ARM64
+          path: mac-qualified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-INTEGRATED-macOS-ARM64
+          path: mac-qualified/
+          if-no-files-found: error
+      - name: Download Windows candidate only after speech gate passes
+        uses: actions/download-artifact@v4
+        with:
+          name: LIBERTY-MUSES-CANDIDATE-NOT-VOICE-QUALIFIED-Windows-x64
+          path: win-qualified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-INTEGRATED-Windows-x64
+          path: win-qualified/
           if-no-files-found: error
