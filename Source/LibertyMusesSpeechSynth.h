@@ -100,7 +100,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
     if(dir.createDirectory().failed()){out.error=utf8("Dossier vocal temporaire indisponible.");return out;}
     juce::ChildProcess child;
     if(neuralPrefs.neuralEnabled){
-        if(!neuralExecutableReady(neuralPrefs.piperExe)){out.unavailable=true;out.error=utf8("Piper local introuvable. Vérifiez les réglages vocaux.");return out;}
+        if(!neuralExecutableReady(neuralPrefs.piperExe)){out.unavailable=true;out.error=neuralPrefs.useBundledVoice?utf8("MUSES intégré incomplet. Réinstallez le DAW ou choisissez une voix système."):utf8("Moteur vocal personnalisé introuvable. Vérifiez les réglages vocaux.");return out;}
         if(!isNeuralVoiceReady(neuralPrefs.neuralModels[i],neuralPrefs.neuralSpeakers[i])){out.unavailable=true;out.error=utf8("Modèle neuronal français ou identifiant de voix invalide (.onnx et .onnx.json).");return out;}
         const auto input=dir.getChildFile("speech.txt"),audio=dir.getChildFile("speech.wav");
         // Piper's modern CLI explicitly accepts UTF-8 input files.
@@ -111,7 +111,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
         if(!child.start(args,0)){out.error=utf8("Impossible de démarrer Piper local.");return out;}
         if(!waitSpeechProcess(child,cancel,45000)){out.cancelled=cancel.load();if(!out.cancelled)out.error=utf8("Synthèse neuronale interrompue (45 secondes maximum).");return out;}
         if(child.getExitCode()!=0||!audio.existsAsFile()){out.error=utf8("Échec du rendu Piper. Vérifiez la version du moteur et le modèle.");return out;}
-        out.voice=utf8("Piper — ")+juce::File(neuralPrefs.neuralModels[i]).getFileNameWithoutExtension()+utf8(" — voix ")+juce::String(neuralPrefs.neuralSpeakers[i]);
+        out.voice=(neuralPrefs.useBundledVoice?utf8("MUSES intégré — "):utf8("Piper — "))+juce::File(neuralPrefs.neuralModels[i]).getFileNameWithoutExtension()+utf8(" — voix ")+juce::String(neuralPrefs.neuralSpeakers[i]);
         out.voiceCount=distinctNeuralVoices(neuralPrefs);out.neural=true;
         return decodeSpeechPcm(std::move(out),audio,cancel);
     }

@@ -31,15 +31,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Prepare isolated neural speech qualification
-        run: python Tests/PrepareMusesPiperQA.py
+      - name: Build and verify integrated ARM64 MUSES voice runtime
+        run: |
+          python Tests/PrepareMusesPiperQA.py --app 'build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty' --listening
+          codesign --force --deep --sign - 'build-fast/BSM_DAW_artefacts/Release/Liberty.app'
+          codesign --verify --deep --strict 'build-fast/BSM_DAW_artefacts/Release/Liberty.app'
       - name: Native MUSES editor and arrangement tests
         run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke'
-      - name: Upload importable five-voice model pack
+      - name: Independently measure native listening WAVs
+        run: python Tests/AnalyzeMusesListening.py "${{ runner.temp }}/liberty-piper-qa/Ecoute"
+      - name: Package relocatable Mac application
+        run: |
+          mkdir -p dist-muses
+          ditto -c -k --sequesterRsrc --keepParent 'build-fast/BSM_DAW_artefacts/Release/Liberty.app' dist-muses/Liberty-MUSES-macOS-ARM64.zip
+          mkdir -p "${RUNNER_TEMP}/Liberty MUSES relocated"
+          ditto -x -k dist-muses/Liberty-MUSES-macOS-ARM64.zip "${RUNNER_TEMP}/Liberty MUSES relocated"
+          unset LIBERTY_MUSES_PIPER_AUDIO
+          "${RUNNER_TEMP}/Liberty MUSES relocated/Liberty.app/Contents/MacOS/Liberty" --muses-voice-test
+      - name: Upload self-contained Mac application
         uses: actions/upload-artifact@v4
         with:
-          name: LIBERTY-MUSES-FR-5-VOICE-PACK
-          path: ${{ runner.temp }}/liberty-piper-qa/Voix françaises/
+          name: LIBERTY-MUSES-INTEGRATED-macOS-ARM64
+          path: dist-muses/Liberty-MUSES-macOS-ARM64.zip
           if-no-files-found: error
       - name: Upload native macOS listening WAVs
         uses: actions/upload-artifact@v4
@@ -59,10 +72,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Prepare isolated neural speech qualification
-        run: python Tests/PrepareMusesPiperQA.py
+      - name: Build and verify integrated x64 MUSES voice runtime
+        run: python Tests/PrepareMusesPiperQA.py --app 'build-win/BSM_DAW_artefacts/Release/Liberty.exe' --listening
       - name: Native MUSES editor and arrangement tests
         run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke"
+      - name: Independently measure native listening WAVs
+        run: python Tests/AnalyzeMusesListening.py "${{ runner.temp }}/liberty-piper-qa/Ecoute"
+      - name: Relocate and exercise self-contained Windows application
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'Liberty MUSES relocated'
+          Copy-Item 'build-win/BSM_DAW_artefacts/Release' -Destination $dest -Recurse
+          Remove-Item Env:LIBERTY_MUSES_PIPER_AUDIO -ErrorAction SilentlyContinue
+          $app = Join-Path $dest 'Liberty.exe'
+          $p = Start-Process -FilePath $app -ArgumentList '--muses-voice-test' -Wait -PassThru -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'muses-relocated-out.txt') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'muses-relocated-err.txt')
+          Get-Content (Join-Path $env:RUNNER_TEMP 'muses-relocated-out.txt')
+          Get-Content (Join-Path $env:RUNNER_TEMP 'muses-relocated-err.txt')
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - name: Upload self-contained Windows application
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MUSES-INTEGRATED-Windows-x64
+          path: build-win/BSM_DAW_artefacts/Release/
+          if-no-files-found: error
       - name: Upload native Windows listening WAVs
         uses: actions/upload-artifact@v4
         with:

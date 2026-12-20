@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
-"""CI-only local Piper qualification and importable model data (no runtime vendoring)."""
+"""Build the portable MUSES speech helper and model inside the native DAW package."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import os
+import platform
+import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.request
+import wave
 
 PIPER_VERSION = "1.4.2"
+PYINSTALLER_VERSION = "6.17.0"
+# Same inference dependencies as the successful preceding native MUSES QA.
+RUNTIME_LOCK = (
+    "piper-tts==1.4.2", "onnxruntime==1.32.0", "numpy==2.4.6",
+    "flatbuffers==26.12.11", "packaging==26.4", "pathvalidate==3.3.1",
+    "protobuf==7.37.1",
+)
 # Immutable upstream revision containing the unchanged original French MLS voice.
 REVISION = "10eb5c756ae21b759c8344d54aef86f9399ae92d"
 REPO = f"https://huggingface.co/rhasspy/piper-voices/resolve/{REVISION}/"
@@ -35,23 +48,127 @@ def fetch(path, relative, limit, hashes=(), exact_size=None):
         if digests[name].hexdigest() != expected:
             raise RuntimeError(f"Incorrect pinned {name}: {relative}")
 
+def run(args, **kwargs):
+    return subprocess.run([str(x) for x in args], check=True, **kwargs)
+
+def download_https(url, path, limit, sha256=None):
+    if not url.startswith("https://"):
+        raise RuntimeError("HTTPS required")
+    total = 0
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=120) as response, path.open("wb") as file:
+        while chunk := response.read(1024 * 1024):
+            total += len(chunk)
+            if total > limit:
+                raise RuntimeError(f"Oversized download: {url}")
+            digest.update(chunk)
+            file.write(chunk)
+    if not total or (sha256 and digest.hexdigest() != sha256):
+        raise RuntimeError(f"Incorrect source archive: {url}")
+
+def install_source_notices(python, root, notices):
+    # Keep the independent GPL speech program replaceable. Ship its matching
+    # published source, eSpeak's exact source (with submodules), build recipe
+    # and dependency notices alongside the binary; no linkage to Liberty.
+    notices.mkdir(parents=True, exist_ok=True)
+    source = notices / "source"
+    source.mkdir()
+    metadata = root / "piper-pypi.json"
+    download_https(f"https://pypi.org/pypi/piper-tts/{PIPER_VERSION}/json", metadata, 4_000_000)
+    release = json.loads(metadata.read_text(encoding="utf-8"))
+    entry = next(x for x in release["urls"] if x["packagetype"] == "sdist")
+    sdist = source / f"piper_tts-{PIPER_VERSION}.tar.gz"
+    download_https(entry["url"], sdist, 100_000_000, entry["digests"]["sha256"])
+    with tarfile.open(sdist, "r:gz") as archive:
+        candidates = [m for m in archive.getmembers() if m.isfile() and m.name.endswith("/CMakeLists.txt")]
+        commit = None
+        for member in candidates:
+            data = archive.extractfile(member).read().decode("utf-8", "replace")
+            match = re.search(r'GIT_REPOSITORY\s+"?https://github\.com/espeak-ng/espeak-ng(?:\.git)?"?[\s\S]{0,256}?GIT_TAG\s+"?([0-9a-f]{40})', data)
+            if match:
+                commit = match.group(1)
+                break
+        if not commit:
+            raise RuntimeError("Cannot identify the matching eSpeak source revision")
+    espeak = root / "espeak-source"
+    run(["git", "init", espeak], timeout=30)
+    run(["git", "-C", espeak, "remote", "add", "origin", "https://github.com/espeak-ng/espeak-ng.git"], timeout=30)
+    run(["git", "-C", espeak, "fetch", "--depth", "1", "origin", commit], timeout=180)
+    run(["git", "-C", espeak, "checkout", "--detach", "FETCH_HEAD"], timeout=60)
+    run(["git", "-C", espeak, "submodule", "update", "--init", "--recursive", "--depth", "1"], timeout=180)
+    with tarfile.open(source / f"espeak-ng-{commit}.tar.gz", "w:gz") as archive:
+        archive.add(espeak, arcname=f"espeak-ng-{commit}", filter=lambda m: None if ".git" in Path(m.name).parts else m)
+    shutil.copy2(Path(__file__), source / Path(__file__).name)
+    shutil.copy2(root / "muses_voice_entry.py", source / "muses_voice_entry.py")
+    packages = run([python, "-m", "pip", "freeze"], capture_output=True, text=True, timeout=30).stdout
+    (notices / "requirements-built.txt").write_text(packages, encoding="utf-8")
+    (notices / "README.txt").write_text(
+        "Independent MUSES speech executable: Piper 1.4.2 (GPL-3.0-or-later).\n"
+        "The program is invoked as a separate process with standard CLI arguments and PCM WAV files.\n"
+        "Matching Piper source and eSpeak source are in source/, with the helper entry point and build recipe.\n"
+        "Piper: https://github.com/OHF-Voice/piper1-gpl ; eSpeak: https://github.com/espeak-ng/espeak-ng\n"
+        f"eSpeak revision: {commit}\n"
+        "Other notices are copied from installed distributions. The original model card is in voices/.\n",
+        encoding="utf-8")
+    run([python, "-c", '''
+import importlib.metadata as md
+from pathlib import Path
+import shutil, sys
+dest = Path(sys.argv[1])
+for dist in md.distributions():
+    name = dist.metadata.get("Name", "unknown")
+    for item in dist.files or []:
+        parts = [p.lower() for p in item.parts]
+        filename = parts[-1]
+        if filename.startswith(("license", "copying", "notice", "copyright")) or "licenses" in parts:
+            path = Path(dist.locate_file(item))
+            if path.is_file():
+                relative = Path(*item.parts) if ".." not in item.parts else Path(path.name)
+                out = dest / name / relative
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, out)
+''', notices / "dependencies"], timeout=60)
+    download_https(f"https://raw.githubusercontent.com/python/cpython/v{platform.python_version()}/LICENSE",
+                   notices / "PYTHON-LICENSE.txt", 500_000)
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", type=Path, required=True, help="Path to actual Liberty executable")
+    parser.add_argument("--listening", action="store_true", help="Export native QA evidence on the next smoke test")
+    args = parser.parse_args()
+    app = args.app.resolve(strict=True)
+    if sys.platform == "darwin" and platform.machine() != "arm64":
+        raise RuntimeError("MUSES macOS package requires native ARM64 Python")
+    if os.name == "nt" and platform.machine().lower() not in ("amd64", "x86_64"):
+        raise RuntimeError("MUSES Windows package requires x64 Python")
+    destination = (app.parent.parent / "Resources" if sys.platform == "darwin" else app.parent) / "MusesVoice"
+    if destination.exists():
+        raise RuntimeError(f"Refusing to overwrite an existing package: {destination}")
     root = Path(os.environ["RUNNER_TEMP"]) / "liberty-piper-qa"
-    voice = root / "Voix françaises"
+    # All downloads and Python tooling are build-time only.
+    root.mkdir(parents=True, exist_ok=True)
+    stage = root / "MusesVoice"
+    voice = stage / "voices"
     audio = root / "Ecoute"
-    voice.mkdir(parents=True, exist_ok=True)
+    voice.mkdir(parents=True, exist_ok=False)
     audio.mkdir(parents=True, exist_ok=True)
     env_dir = root / "venv"
-    subprocess.run([sys.executable, "-m", "venv", str(env_dir)], check=True)
+    run([sys.executable, "-m", "venv", env_dir], timeout=90)
     scripts = env_dir / ("Scripts" if os.name == "nt" else "bin")
     python = scripts / ("python.exe" if os.name == "nt" else "python")
-    piper = scripts / ("piper.exe" if os.name == "nt" else "piper")
-    subprocess.run([str(python), "-m", "pip", "install", "--only-binary=:all:",
-                    f"piper-tts=={PIPER_VERSION}"], check=True, timeout=300)
-    help_result = subprocess.run([str(piper), "--help"], check=True, capture_output=True, timeout=30)
-    for option in (b"--input-file", b"--length-scale", b"--speaker"):
-        if option not in help_result.stdout:
-            raise RuntimeError(f"Incompatible Piper CLI: {option}")
+    run([python, "-m", "pip", "install", "--only-binary=:all:", *RUNTIME_LOCK,
+         f"pyinstaller=={PYINSTALLER_VERSION}"], timeout=300)
+    # The independent helper uses the already-qualified upstream CLI.
+    entry = root / "muses_voice_entry.py"
+    entry.write_text("from piper.__main__ import main\nif __name__ == '__main__':\n    main()\n", encoding="utf-8")
+    pyinstaller = [python, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
+                   "--name", "MusesVoice", "--distpath", root / "dist", "--workpath", root / "work",
+                   "--specpath", root, "--collect-all", "piper", "--collect-all", "onnxruntime"]
+    if sys.platform == "darwin":
+        pyinstaller += ["--target-architecture", "arm64"]
+    run([*pyinstaller, entry], timeout=420)
+    shutil.move(str(root / "dist" / "MusesVoice"), str(stage / "runtime"))
+    install_source_notices(python, root, stage / "Notices")
     # Companion hashes and sizes from the same immutable upstream catalog.
     catalog_file = root / "voices.json"
     fetch(catalog_file, "voices.json", 4_000_000)
@@ -76,17 +193,17 @@ def main():
     fetch(voice / "UPSTREAM_README.md", "README.md", 128_000)
     (voice / "Lisez-moi.txt").write_text(
         "LIBERTY MUSES — pack de qualification français v1\n\n"
-        "Dans Réglages locaux MUSES, cliquez sur Importer le pack et choisissez manifest.json. "
-        "Conservez les fichiers ONNX et JSON ensemble dans un emplacement permanent. "
-        "Sélectionnez un exécutable Piper 1.4.2 installé séparément puis Enregistrer.\n"
-        "Piper n’est pas inclus dans ce pack. Les cinq locuteurs sont des candidats à l’écoute, "
+        "Le DAW localise automatiquement ce dossier par rapport à son propre exécutable. "
+        "Ne séparez pas ces fichiers du paquet MusesVoice. "
+        "Dans le DAW livré, les cinq voix et leur moteur sont déjà intégrés.\n"
+        "Les cinq locuteurs sont des candidats à l’écoute, "
         "pas des voix dont l’intelligibilité humaine a déjà été approuvée.\n\n"
         + "\n".join(f"{name} : locuteur {num}" for name, num in zip(IDENTITIES, SPEAKERS))
         + f"\n\nModèle original non modifié : {REPO}{DIRECTORY}{MODEL}\n"
         "Auteur/distribution : Rhasspy / Michael Hansen ; voir MODEL_CARD et UPSTREAM_README.md.\n"
         "Jeu de données : Multilingual LibriSpeech (MLS), OpenSLR 94, CC BY 4.0 : "
         "https://www.openslr.org/94/ ; https://creativecommons.org/licenses/by/4.0/\n"
-        "Moteur externe : https://github.com/OHF-Voice/piper1-gpl\n",
+        "Moteur autonome inclus : https://github.com/OHF-Voice/piper1-gpl\n",
         encoding="utf-8")
     (audio / "Ecoute-qualification.txt").write_text(
         "QUALIFICATION PHYSIQUE — à effectuer par un auditeur francophone.\n\n"
@@ -98,12 +215,37 @@ def main():
         "Répétez dans le DAW en sortie de l’interface physique, avec lecture d’un projet et arrêt de la voix. "
         "Ce dossier contient des rendus PCM natifs, pas une mesure de la sortie physique ni un score d’écoute.\n",
         encoding="utf-8")
-    subprocess.run([str(python), "-m", "pip", "freeze"], check=True)
-    with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as file:
-        file.write(f"LIBERTY_MUSES_PIPER_EXE={piper}\n")
-        file.write(f"LIBERTY_MUSES_PIPER_MANIFEST={manifest}\n")
-        file.write(f"LIBERTY_MUSES_PIPER_AUDIO={audio}\n")
-    print("Piper QA runtime, pinned French MLS model, five speaker IDs and listening package prepared.")
+    # Prove the packaged runtime has no dependency on the builder venv.
+    shutil.rmtree(env_dir)
+    # Move the entire dependency tree to its final installation-relative path
+    # before running any qualification. No Python/Piper from PATH is used.
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(stage), str(destination))
+    helper = destination / "runtime" / ("MusesVoice.exe" if os.name == "nt" else "MusesVoice")
+    installed_model = destination / "voices" / MODEL
+    local_env = os.environ.copy()
+    local_env.pop("PYTHONHOME", None)
+    local_env.pop("PYTHONPATH", None)
+    local_env["PYTHONNOUSERSITE"] = "1"
+    local_env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else "/usr/bin:/bin"
+    help_result = run([helper, "--help"], cwd=audio, env=local_env, capture_output=True, timeout=45)
+    for option in (b"--input-file", b"--length-scale", b"--speaker"):
+        if option not in help_result.stdout:
+            raise RuntimeError(f"Incompatible standalone helper: {option}")
+    phrase = root / "Texte français.txt"
+    phrase.write_text("Bonjour, la synthèse intégrée fonctionne.", encoding="utf-8")
+    probe = root / "probe.wav"
+    run([helper, "-m", installed_model, "-f", probe, "--input-file", phrase, "--speaker", "0"],
+        cwd=audio, env=local_env, timeout=60)
+    with wave.open(str(probe), "rb") as wav:
+        if wav.getframerate() != 22050 or wav.getnframes() < 22050:
+            raise RuntimeError("Integrated helper did not generate valid native PCM")
+    if os.environ.get("GITHUB_ENV"):
+        with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as file:
+            file.write("LIBERTY_MUSES_REQUIRE_BUNDLE=1\n")
+            if args.listening:
+                file.write(f"LIBERTY_MUSES_PIPER_AUDIO={audio}\n")
+    print(f"MUSES embedded helper and pinned five-voice model successfully probed: {destination}")
 
 if __name__ == "__main__":
     main()

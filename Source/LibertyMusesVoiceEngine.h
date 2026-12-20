@@ -55,11 +55,13 @@ public:
             try{(void)future.get();}catch(...){}
         }
         try{
-            const auto prefs=LocalPreferences::load();const auto index=static_cast<size_t>(speaker);
+            const auto saved=LocalPreferences::load();
+            // File probing and model validation stay off the message and audio threads.
+            const auto prefs=saved;const auto index=static_cast<size_t>(speaker);
             const auto preferred=index<prefs.voices.size()?prefs.voices[index]:juce::String();
             cancel=std::make_shared<std::atomic<bool>>(false);
-            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText),preferred,prefs]{return synthesizeMuse(speaker,speed,*flag,text,preferred,prefs);});
-            status.preparing=true;status.message=prefs.neuralEnabled?utf8("Synthèse neuronale locale…"):utf8("Synthèse vocale système…");
+            future=std::async(std::launch::async,[speaker,speed,flag=cancel,text=std::move(spokenText),preferred,prefs]{const auto effective=effectiveVoicePreferences(prefs);return synthesizeMuse(speaker,speed,*flag,text,preferred,effective);});
+            status.preparing=true;status.message=(prefs.useBundledVoice||prefs.neuralEnabled)?utf8("Synthèse neuronale locale…"):utf8("Synthèse vocale système…");
         }catch(...){status.message=utf8("Impossible de préparer la voix.");}
     }
     void setGain(float value){gain=std::clamp(value,0.f,.5f);transport.setGain(gain);}

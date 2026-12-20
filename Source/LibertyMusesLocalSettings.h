@@ -6,13 +6,15 @@ class LocalSettingsPanel final:public juce::Component{
 public:
     explicit LocalSettingsPanel(LocalPreferences prefs=LocalPreferences::load()){
         setOpaque(true);
-        neural.setButtonText(utf8("Activer la synthèse neuronale locale (Piper)"));
-        neural.setToggleState(prefs.neuralEnabled,juce::dontSendNotification);
-        addAndMakeVisible(neural);
+        mode.addItem(utf8("5 voix MUSES intégrées (recommandé)"),1);
+        mode.addItem(utf8("Moteur neuronal personnalisé"),2);
+        mode.addItem(utf8("Voix système"),3);
+        mode.setSelectedId(prefs.useBundledVoice?1:(prefs.neuralEnabled?2:3),juce::dontSendNotification);
+        addAndMakeVisible(mode);
         importPack.setButtonText(utf8("Importer le pack"));addAndMakeVisible(importPack);
         importPack.onClick=[this]{choosePack();};
         piper.setText(prefs.piperExe,false);piper.setInputRestrictions(4096);
-        piper.setTextToShowWhenEmpty(utf8("Exécutable Piper installé (piper / piper.exe)"),juce::Colour(0xff91a8b7));
+        piper.setTextToShowWhenEmpty(utf8("Exécutable personnalisé (facultatif)"),juce::Colour(0xff91a8b7));
         addAndMakeVisible(piper);piperBrowse.setButtonText("...");addAndMakeVisible(piperBrowse);
         piperBrowse.setTooltip(utf8("Choisir un exécutable Piper de confiance"));
 #if JUCE_WINDOWS
@@ -41,19 +43,25 @@ public:
         addAndMakeVisible(exe);addAndMakeVisible(model);addAndMakeVisible(save);addAndMakeVisible(status);
         save.setButtonText("Enregistrer");
         auto showState=[this]{
-            const bool active=neural.getToggleState();piper.setEnabled(active);piperBrowse.setEnabled(active);
-            for(size_t i=0;i<5;++i){models[i].setEnabled(active);modelBrowse[i].setEnabled(active);speakers[i].setEnabled(active);voices[i].setEnabled(!active);}
-            status.setText(active?utf8("Piper : choisir l’exécutable et les cinq voix françaises."):utf8("Voix système : le nom exact est facultatif."),juce::dontSendNotification);
+            const auto selected=mode.getSelectedId();
+            const bool external=selected==2;piper.setEnabled(external);piperBrowse.setEnabled(external);importPack.setEnabled(external);
+            for(size_t i=0;i<5;++i){models[i].setEnabled(external);modelBrowse[i].setEnabled(external);speakers[i].setEnabled(external);voices[i].setEnabled(selected==3);}
+            if(selected==1){
+                LocalPreferences integrated;
+                const bool ready=resolveBundledVoice(bundledVoiceRoot(),integrated);
+                status.setText(ready?utf8("5 voix intégrées détectées. Aucun téléchargement ni réglage requis."):utf8("Pack intégré absent ou incomplet. Réinstallez le DAW."),juce::dontSendNotification);
+            }else status.setText(external?utf8("Mode avancé : choisissez le moteur et les cinq identifiants."):utf8("Voix système : le nom exact est facultatif."),juce::dontSendNotification);
         };
-        neural.onClick=showState;showState();
+        mode.onChange=showState;showState();
         save.onClick=[this]{
             LocalPreferences p;
             for(size_t i=0;i<5;++i){p.voices[i]=voices[i].getText().trim();p.neuralModels[i]=models[i].getText().trim();p.neuralSpeakers[i]=speakers[i].getText().isEmpty()?-1:speakers[i].getText().getIntValue();}
-            p.neuralEnabled=neural.getToggleState();p.piperExe=piper.getText().trim();
+            p.useBundledVoice=mode.getSelectedId()==1;p.neuralEnabled=mode.getSelectedId()==2;p.piperExe=piper.getText().trim();
             p.whisperExe=exe.getText().trim();p.whisperModel=model.getText().trim();
-            for(const auto& path:{p.whisperExe,p.whisperModel,p.piperExe})if(path.isNotEmpty()&&!juce::File::isAbsolutePath(path)){
+            for(const auto& path:{p.whisperExe,p.whisperModel,p.neuralEnabled?p.piperExe:juce::String()})if(path.isNotEmpty()&&!juce::File::isAbsolutePath(path)){
                 status.setText(utf8("Utilisez des chemins absolus."),juce::dontSendNotification);return;
             }
+            if(p.useBundledVoice){LocalPreferences integrated;if(!resolveBundledVoice(bundledVoiceRoot(),integrated)){status.setText(utf8("Le pack vocal intégré est absent ou incomplet."),juce::dontSendNotification);return;}}
             if(p.neuralEnabled){
                 if(!neuralExecutableReady(p.piperExe)){status.setText(utf8("Sélectionnez un exécutable Piper installé."),juce::dontSendNotification);return;}
                 for(size_t i=0;i<5;++i)if(!isNeuralVoiceReady(p.neuralModels[i],p.neuralSpeakers[i])){
@@ -61,24 +69,24 @@ public:
                 }
             }
             if(!p.save()){status.setText(utf8("Échec de l’enregistrement."),juce::dontSendNotification);return;}
-            status.setText(p.neuralEnabled?utf8("Piper configuré. Voix distinctes : ")+juce::String(distinctNeuralVoices(p))+utf8("/5. Relancez une voix."):utf8("Réglages enregistrés. Rouvrez le microphone."),juce::dontSendNotification);
+            status.setText(p.useBundledVoice?utf8("5 voix MUSES intégrées actives. Relancez une voix."):p.neuralEnabled?utf8("Piper configuré. Voix distinctes : ")+juce::String(distinctNeuralVoices(p))+utf8("/5. Relancez une voix."):utf8("Réglages enregistrés. Rouvrez le microphone."),juce::dontSendNotification);
         };
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff53cddd));g.setFont(18.f);
         g.drawText(utf8("MUSES — RÉGLAGES LOCAUX"),12,8,getWidth()-24,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("Importez le manifeste du pack français pour attribuer les cinq locuteurs. Piper doit être installé séparément. Sans Piper, les voix natives restent disponibles."),12,38,getWidth()-24,40,juce::Justification::centredLeft,3);
+        g.drawFittedText(utf8("Les cinq voix françaises sont incluses dans le DAW. Aucun moteur à installer ni modèle à sélectionner. Les réglages personnalisés sont facultatifs."),12,38,getWidth()-24,40,juce::Justification::centredLeft,3);
         auto h=getLocalBounds().reduced(12);h.removeFromTop(132);auto row=h.removeFromTop(18);
         row.removeFromLeft(76);auto col=row.removeFromLeft((row.getWidth()-96)/3);
         g.drawText(utf8("Voix système"),col,juce::Justification::centredLeft);row.removeFromLeft(6);
         g.drawText("ID",row.removeFromRight(45),juce::Justification::centredLeft);
-        g.drawText(utf8("Modèle neuronal français"),row,juce::Justification::centredLeft);
+        g.drawText(utf8("Modèle personnalisé"),row,juce::Justification::centredLeft);
         g.drawFittedText(utf8("Reconnaissance : Whisper local. Conversation : llama-server sur 127.0.0.1:8080."),12,338,getWidth()-24,26,juce::Justification::centredLeft,2);
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(68);
-        auto row=a.removeFromTop(28);importPack.setBounds(row.removeFromRight(152));row.removeFromRight(6);neural.setBounds(row);a.removeFromTop(4);
+        auto row=a.removeFromTop(28);importPack.setBounds(row.removeFromRight(152));row.removeFromRight(6);mode.setBounds(row);a.removeFromTop(4);
         row=a.removeFromTop(28);piperBrowse.setBounds(row.removeFromRight(36));row.removeFromRight(6);piper.setBounds(row);
         a.removeFromTop(28);
         for(size_t i=0;i<5;++i){
@@ -104,8 +112,8 @@ private:
                 safe->models[i].setText(imported.neuralModels[i],false);
                 safe->speakers[i].setText(juce::String(imported.neuralSpeakers[i]),false);
             }
-            safe->neural.setToggleState(true,juce::dontSendNotification);
-            if(safe->neural.onClick)safe->neural.onClick();
+            safe->mode.setSelectedId(2,juce::dontSendNotification);
+            if(safe->mode.onChange)safe->mode.onChange();
             safe->status.setText(utf8("5 voix importées. Choisissez Piper puis enregistrez."),juce::dontSendNotification);
         });
     }
@@ -120,7 +128,7 @@ private:
     }
     std::array<juce::Label,5> names;std::array<juce::TextEditor,5> voices,models,speakers;
     std::array<juce::TextButton,5> modelBrowse;
-    juce::TextEditor exe,model,piper;juce::TextButton save,piperBrowse,importPack;juce::ToggleButton neural;juce::Label status;
+    juce::TextEditor exe,model,piper;juce::TextButton save,piperBrowse,importPack;juce::ComboBox mode;juce::Label status;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 }

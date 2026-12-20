@@ -9,6 +9,7 @@ on:
       - '.github/workflows/base-release-candidate.yml'
       - 'Scripts/base_candidate_provenance.py'
       - 'Tests/BaseCandidateProvenanceSmoke.py'
+      - 'Tests/PrepareMusesPiperQA.py'
       - 'CMakeLists.txt'
       - 'cmake/LibertyDependencyLock.json'
       - 'Source/**'
@@ -38,6 +39,14 @@ jobs:
             -DLIBERTY_MUSES_HOSTED_QA=OFF
       - name: Compile BASE and native regressions
         run: cmake --build build-base --config Release --parallel "$(sysctl -n hw.ncpu)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Embed and validate MUSES offline voice pack in BASE
+        run: |
+          python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty'
+          codesign --force --deep --sign - 'build-base/BSM_DAW_artefacts/Release/Liberty.app'
+          codesign --verify --deep --strict 'build-base/BSM_DAW_artefacts/Release/Liberty.app'
       - name: Run BASE CTest suite (no physical certification)
         run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
       - name: Verify and package ad-hoc signed BASE candidate
@@ -79,6 +88,11 @@ jobs:
         run: cmake -S . -B build-base -G "Visual Studio 17 2022" -A x64 -DLIBERTY_DAW_EDITION=BASE -DLIBERTY_NATIVE_PREVIEW=OFF -DLIBERTY_MUSES_HOSTED_QA=OFF
       - name: Compile BASE and native regressions
         run: cmake --build build-base --config Release --parallel 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Embed and validate MUSES offline voice pack in BASE
+        run: python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.exe'
       - name: Run BASE CTest suite (no physical certification)
         run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
       - name: Verify and package unsigned BASE candidate

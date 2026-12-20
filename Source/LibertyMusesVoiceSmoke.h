@@ -41,10 +41,10 @@ inline bool runVoiceEngineSmoke(){
         if(LocalPreferences::decode(custom.encode()).voices!=custom.voices)return fail("independent voice preference");
     }
     if(LocalPreferences::decode(juce::String::repeatedString("x",32769)).voices[0].isNotEmpty())return fail("bounded settings");
-    LocalPreferences neural;neural.neuralEnabled=true;neural.piperExe=utf8("/local/Voix françaises/piper");
+    LocalPreferences neural;neural.useBundledVoice=false;neural.neuralEnabled=true;neural.piperExe=utf8("/local/Voix françaises/piper");
     for(size_t i=0;i<5;++i){neural.neuralModels[i]=utf8("/local/Modèles/voix ")+juce::String(int(i))+".onnx";neural.neuralSpeakers[i]=int(i)*25;}
     const auto roundtrip=LocalPreferences::decode(neural.encode());
-    if(!roundtrip.neuralEnabled||roundtrip.piperExe!=neural.piperExe||roundtrip.neuralModels!=neural.neuralModels||roundtrip.neuralSpeakers!=neural.neuralSpeakers||
+    if(roundtrip.useBundledVoice||!roundtrip.neuralEnabled||roundtrip.piperExe!=neural.piperExe||roundtrip.neuralModels!=neural.neuralModels||roundtrip.neuralSpeakers!=neural.neuralSpeakers||
        LocalPreferences::decode(prefs.encode()).neuralEnabled)return fail("neural preference migration/roundtrip");
     if(!frenchNeuralMetadata(R"json({"language":{"code":"fr_FR"},"espeak":{"voice":"fr-fr"}})json")||
        !frenchNeuralMetadata(R"json({"espeak":{"voice":"fr"}})json")||
@@ -89,16 +89,25 @@ inline bool runVoiceEngineSmoke(){
        importNeuralPack(manifest,imported)||imported.encode()!=before)return fail("duplicate pack rejection without mutation");
     if(!manifest.replaceWithText(R"json({"schema":1,"pack":"liberty-muses-fr-mls-medium-v1","speakers":[0,25,50,75,125]})json")||
        importNeuralPack(manifest,imported)||imported.encode()!=before)return fail("speaker outside model");
-    // Real inference: native DAW decode, same French passage, five speaker IDs.
-    // CI WAVs are listening evidence, not a human intelligibility score.
-    const auto qaExe=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_EXE",{});
-    const auto qaManifest=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_MANIFEST",{});
+    // Migration preserves the user's custom paths while defaulting to the
+    // installation-relative built-in voice pack. Missing bundles never fall back.
+    if(!LocalPreferences::decode(R"json({"neuralEnabled":false})json").useBundledVoice||
+       !LocalPreferences::decode(LocalPreferences{}.encode()).useBundledVoice)return fail("built-in default and legacy migration");
+    auto missing=effectiveVoicePreferences(prefs,temp.getChildFile("no-bundle"));
+    if(!missing.neuralEnabled||missing.piperExe.isNotEmpty()||!missing.useBundledVoice||
+       !synthesizeMuse(Muse::Luma,100,noCancel,correct,{},missing).unavailable)return fail("missing integrated bundle must not fall back");
+    LocalPreferences manual=neural;manual.useBundledVoice=false;
+    if(effectiveVoicePreferences(manual,temp).encode()!=manual.encode())return fail("explicit custom mode");
+    const auto require=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_BUNDLE",{})=="1";
     const auto qaAudio=juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_PIPER_AUDIO",{});
-    if(qaExe.isNotEmpty()||qaManifest.isNotEmpty()||qaAudio.isNotEmpty()){
-        LocalPreferences real;real.neuralEnabled=true;real.piperExe=qaExe;
-        if(!neuralExecutableReady(qaExe)||qaManifest.isEmpty()||qaAudio.isEmpty()||
-           !importNeuralPack(juce::File(qaManifest),real)||distinctNeuralVoices(real)!=5)return fail("configured five-voice assets unavailable");
-        const auto output=juce::File(qaAudio);
+    const auto real=effectiveVoicePreferences(LocalPreferences{});
+    const bool ready=neuralExecutableReady(real.piperExe)&&distinctNeuralVoices(real)==5;
+    if(require&&!ready)return fail("integrated five-voice package unavailable");
+    if(qaAudio.isNotEmpty()&&!ready)return fail("integrated listening package unavailable");
+    if(ready){
+        if(!real.useBundledVoice||!real.neuralEnabled||real.piperExe!=bundledVoiceExecutable(bundledVoiceRoot()).getFullPathName())
+            return fail("installation-relative runtime");
+        const auto output=qaAudio.isNotEmpty()?juce::File(qaAudio):temp.getChildFile("listening");
         if(output.createDirectory().failed())return fail("QA audio directory");
         const auto passage=utf8("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.");
         if(!output.getChildFile("reference.txt").replaceWithText(passage,false,false))return fail("listening reference");
@@ -107,7 +116,7 @@ inline bool runVoiceEngineSmoke(){
         for(auto id:identities){
             const auto render=synthesizeMuse(id.id,100,noCancel,passage,{},real);
             if(!render.neural||!render.pcm||render.sampleRate!=22050.||render.voiceCount!=5||render.pcm->getNumSamples()<22050||
-               render.pcm->getMagnitude(0,render.pcm->getNumSamples())<=1.e-6f){
+               render.pcm->getMagnitude(0,render.pcm->getNumSamples())<=1.e-6f||render.pcm->getMagnitude(0,render.pcm->getNumSamples())>.76f){
                 std::fprintf(stderr,"MUSES PIPER: %s\n",render.error.toRawUTF8());return fail("actual neural PCM");
             }
             const auto frames=render.pcm->getNumSamples();
@@ -129,8 +138,8 @@ inline bool runVoiceEngineSmoke(){
                         render.pcm->getMagnitude(0,frames),render.pcm->getRMSLevel(0,0,frames));
         }
         if(speakers.size()!=5)return fail("five distinct speaker identities");
-        std::printf("MUSES PIPER: five actual neural speaker renders; five WAV files exported; human listening NOT RUN\n");
-    }else std::printf("MUSES PIPER: external neural assets unavailable; listening qualification NOT RUN\n");
+        std::printf("MUSES BUNDLED: five actual neural speaker renders from installation-relative helper; five WAV files exported; human listening NOT RUN\n");
+    }else std::printf("MUSES BUNDLED: not packaged in this source-only build; listening qualification NOT RUN\n");
     std::printf("MUSES SETTINGS: UTF-8 JSON, 5 independent voice preferences, Whisper paths and malformed settings passed\n");
     // Native controls: mock transport for callback wiring only, separate from
     // the real system synthesizer test below. No fictitious production playback.

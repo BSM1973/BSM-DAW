@@ -5,6 +5,8 @@ namespace liberty::muses {
 struct LocalPreferences{
     std::array<juce::String,5> voices{};
     juce::String whisperExe,whisperModel;
+    // Bundled speech is the default even when migrating old voice settings.
+    bool useBundledVoice=true;
     bool neuralEnabled=false;
     juce::String piperExe;
     std::array<juce::String,5> neuralModels{};
@@ -22,6 +24,8 @@ struct LocalPreferences{
         if(model.isString())p.whisperModel=model.toString().substring(0,4096);
         const auto enabled=root.getProperty("neuralEnabled",juce::var());
         p.neuralEnabled=enabled.isBool()&&bool(enabled);
+        const auto bundled=root.getProperty("useBundledVoice",juce::var());
+        if(bundled.isBool())p.useBundledVoice=bool(bundled);
         const auto piper=root.getProperty("piperExe",juce::var());
         if(piper.isString())p.piperExe=piper.toString().trim().substring(0,4096);
         const auto models=root.getProperty("neuralModels",juce::var());
@@ -36,7 +40,7 @@ struct LocalPreferences{
         auto* obj=new juce::DynamicObject();juce::Array<juce::var> a;
         for(const auto& name:voices)a.add(juce::var(name));
         obj->setProperty("voices",juce::var(a));obj->setProperty("whisperExe",whisperExe);obj->setProperty("whisperModel",whisperModel);
-        obj->setProperty("neuralEnabled",neuralEnabled);obj->setProperty("piperExe",piperExe);
+        obj->setProperty("useBundledVoice",useBundledVoice);obj->setProperty("neuralEnabled",neuralEnabled);obj->setProperty("piperExe",piperExe);
         juce::Array<juce::var> models;for(const auto& model:neuralModels)models.add(juce::var(model));
         obj->setProperty("neuralModels",juce::var(models));
         juce::Array<juce::var> speakers;for(const auto id:neuralSpeakers)speakers.add(juce::var(id));

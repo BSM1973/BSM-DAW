@@ -5,9 +5,9 @@
 #include <utility>
 
 namespace liberty::muses {
-// External, user-selected Piper CLI (piper-tts >= 1.3, file-input interface).
-// No downloaded model, library linkage, shell, PATH search, network call, or
-// automatic fallback. The selected executable is explicitly trusted by the user.
+// Bundled Piper CLI is a separate process, with a fixed installation-relative
+// path. Explicit external configuration remains available; no shell, PATH
+// search, network call or automatic fallback.
 inline bool frenchNeuralLocale(juce::String locale){
     locale=locale.trim().replaceCharacter('_','-').toLowerCase();
     return locale=="fr"||locale.startsWith("fr-");
@@ -81,6 +81,42 @@ inline bool importNeuralPack(const juce::File& manifest,LocalPreferences& prefs)
     }
     if(distinctNeuralVoices(candidate)!=5)return false;
     prefs=std::move(candidate);return true;
+}
+inline juce::File bundledVoiceRoot(const juce::File& executable){
+#if JUCE_MAC
+    return executable.getParentDirectory().getParentDirectory().getChildFile("Resources").getChildFile("MusesVoice");
+#else
+    return executable.getParentDirectory().getChildFile("MusesVoice");
+#endif
+}
+inline juce::File bundledVoiceRoot(){
+    return bundledVoiceRoot(juce::File::getSpecialLocation(juce::File::currentExecutableFile));
+}
+inline juce::File bundledVoiceExecutable(const juce::File& root){
+#if JUCE_WINDOWS
+    return root.getChildFile("runtime").getChildFile("MusesVoice.exe");
+#else
+    return root.getChildFile("runtime").getChildFile("MusesVoice");
+#endif
+}
+// Never persist installation-specific paths into preferences. Resolve every
+// launch against the executable, including after moving the app or upgrading.
+inline bool resolveBundledVoice(const juce::File& root, LocalPreferences& prefs){
+    LocalPreferences candidate=prefs;
+    const auto exe=bundledVoiceExecutable(root);
+    if(!neuralExecutableReady(exe.getFullPathName())||
+       !importNeuralPack(root.getChildFile("voices").getChildFile("manifest.json"),candidate)||
+       candidate.neuralSpeakers!=std::array<int,5>{{0,25,50,75,100}})return false;
+    candidate.neuralEnabled=true;candidate.piperExe=exe.getFullPathName();
+    prefs=std::move(candidate);return true;
+}
+inline LocalPreferences effectiveVoicePreferences(LocalPreferences prefs,const juce::File& root=bundledVoiceRoot()){
+    if(!prefs.useBundledVoice)return prefs;
+    if(resolveBundledVoice(root,prefs))return prefs;
+    // Explicit built-in mode must never silently use a stale external helper
+    // or a low-quality system voice when an installed file is missing.
+    prefs.neuralEnabled=true;prefs.piperExe.clear();prefs.neuralModels={};prefs.neuralSpeakers={};
+    return prefs;
 }
 inline juce::StringArray neuralVoiceArguments(const LocalPreferences& prefs,unsigned index,int speed,const juce::File& input,const juce::File& wav){
     if(index>=prefs.neuralModels.size())return {};

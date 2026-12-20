@@ -365,6 +365,17 @@ jobs:
           cmake --build build-fast --parallel $(sysctl -n hw.ncpu)
           ccache --show-stats
 
+      - uses: actions/setup-python@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          python-version: "3.11"
+      - name: Embed and validate MUSES offline speech before tests and installer
+        if: github.ref == 'refs/heads/main'
+        run: |
+          python Tests/PrepareMusesPiperQA.py --app 'build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty'
+          codesign --force --deep --sign - 'build-fast/BSM_DAW_artefacts/Release/Liberty.app'
+          codesign --verify --deep --strict 'build-fast/BSM_DAW_artefacts/Release/Liberty.app'
+
       - name: Validate original FreeSpirit DSP and native insert roundtrip
         if: github.ref == 'refs/heads/main'
         run: ctest --test-dir build-fast --output-on-failure -R 'LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests'
@@ -668,6 +679,11 @@ jobs:
         run: cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DLIBERTY_NATIVE_PREVIEW=ON
       - name: Compile application and regression executables
         run: cmake --build build-win --config Release --parallel 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Embed and validate MUSES offline speech before native tests
+        run: python Tests/PrepareMusesPiperQA.py --app 'build-win/BSM_DAW_artefacts/Release/Liberty.exe'
       - name: Run native DSP and browser regressions
         run: ctest --test-dir build-win -C Release --output-on-failure -V -R "LibertyNativeFreeSpiritSmoke|LibertyFreeSpiritOriginalCoreTests|LibertyEditionCatalogSmoke|DrumSamplerSmoke|PolyphonicGridSmoke|PolyphonicGridLayoutSmoke|PolyphonicGridEditingSmoke|PolyphonicGridMidiBridgeSmoke|PolyphonicGridProfessionalSmoke|PolyphonicGridDirectEditSmoke|PolyphonicGridPagesSmoke|DockMixerDbScaleSmoke|LibertyRealtimePlanSmoke|LibertyDelayCompensationSmoke|LibertyTrackFoldersSmoke|LibertyMusesFoundationSmoke|LibertyMusesSessionSmoke|LibertyMusesTransportSmoke|LibertyMusesNativePanelSmoke|LibertyMusesKitBridgeSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke|LibertyMusesDialogueSmoke|LibertyMusesPhraseSmoke"
       - name: Warp master validation and native WAV export (Windows)
