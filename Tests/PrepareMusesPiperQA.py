@@ -231,7 +231,7 @@ def main():
         "LIBERTY MUSES — pack français multimodèle v2 (qualification privée)\n\n"
         "Chaque modèle conserve sa carte originale et ses références de licence. "
         "Ne séparez pas ces fichiers du paquet MusesVoice. "
-        "PULSE : débit de base 0,9 ; paramètres de bruit 0,333 / 0,333, issus du test indépendant. "
+        "PULSE : débit de base 0,95 ; paramètres de bruit 0,4 / 0,4, profil présélectionné ; qualification native requise. "
         "La validation technique ne vaut pas validation physique ou autorisation de distribution commerciale.\n\n"
         +"\n".join(f"{name} : {key}, locuteur {num}, {rate} Hz" for name,key,num,rate in VOICE_MAP)
         +f"\n\nRévision originale : {REPO}\n"

@@ -144,10 +144,10 @@ inline juce::StringArray neuralVoiceArguments(const LocalPreferences& prefs,unsi
     if(index>=prefs.neuralModels.size())return {};
     // Speed changes neural phoneme length; no pitch shifting or timestretch.
     const bool gilles=juce::File(prefs.neuralModels[index]).getFileName()=="fr_FR-gilles-low.onnx";
-    const auto length=juce::String((gilles?0.9:1.0)*100.0/double(std::clamp(speed,70,130)),4);
+    const auto length=juce::String((gilles?0.95:1.0)*100.0/double(std::clamp(speed,70,130)),4);
     juce::StringArray args{prefs.piperExe,"-m",prefs.neuralModels[index],"-f",wav.getFullPathName(),"--input-file",input.getFullPathName(),"--length-scale",length,"--speaker",juce::String(prefs.neuralSpeakers[index]),"--sentence-silence","0.18"};
     // Independently screened Gilles settings; preserve the user's relative speed.
-    if(gilles){args.add("--noise-scale");args.add("0.333");args.add("--noise-w-scale");args.add("0.333");}
+    if(gilles){args.add("--noise-scale");args.add("0.4");args.add("--noise-w-scale");args.add("0.4");}
     return args;
 }
 }
