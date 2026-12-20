@@ -62,9 +62,12 @@ inline bool runVoiceEngineSmoke(){
     const auto input=temp.getChildFile(utf8("Texte français.txt")),wav=temp.getChildFile("speech.wav");
     neural.neuralSpeakers[2]=0;
     const auto args=neuralVoiceArguments(neural,2,100,input,wav);
-    if(args.size()!=11||args[0]!=neural.piperExe||args[2]!=model.getFullPathName()||args[4]!=wav.getFullPathName()||
-       args[6]!=input.getFullPathName()||std::abs(args[8].getDoubleValue()-1.)>1.e-4||args[9]!="--speaker"||args[10]!="0"||
+    if(args.size()!=13||args[0]!=neural.piperExe||args[2]!=model.getFullPathName()||args[4]!=wav.getFullPathName()||
+       args[6]!=input.getFullPathName()||std::abs(args[8].getDoubleValue()-1.)>1.e-4||args[9]!="--speaker"||args[10]!="0"||args[11]!="--sentence-silence"||args[12]!="0.18"||
        neuralVoiceArguments(neural,5,100,input,wav).size()!=0)return fail("neural arguments and Unicode paths");
+    auto tuned=neural;tuned.neuralModels[2]=temp.getChildFile("fr_FR-gilles-low.onnx").getFullPathName();
+    const auto tunedArgs=neuralVoiceArguments(tuned,2,100,input,wav);
+    if(tunedArgs.size()!=17||std::abs(tunedArgs[8].getDoubleValue()-.9)>1.e-4||tunedArgs[13]!="--noise-scale"||tunedArgs[14]!="0.333"||tunedArgs[15]!="--noise-w-scale"||tunedArgs[16]!="0.333")return fail("Gilles screened articulation settings");
     if(!input.replaceWithText(correct,false,false)||input.loadFileAsString()!=correct)return fail("neural UTF-8 input file");
     neural.piperExe=temp.getChildFile("missing-piper").getFullPathName();
     std::atomic<bool> noCancel{false};
@@ -127,12 +130,13 @@ inline bool runVoiceEngineSmoke(){
         const auto output=qaAudio.isNotEmpty()?juce::File(qaAudio):temp.getChildFile("listening");
         if(output.createDirectory().failed())return fail("QA audio directory");
         const auto passage=utf8("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.");
-        if(!output.getChildFile("reference.txt").replaceWithText(passage,false,false))return fail("listening reference");
+        const auto passage2=utf8("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.");
+        if(!output.getChildFile("reference.txt").replaceWithText(passage,false,false)||!output.getChildFile("reference-mao.txt").replaceWithText(passage2,false,false))return fail("listening reference");
         std::vector<std::vector<float>> previous;
         juce::StringArray speakers;
-        for(auto id:identities){
-            const auto render=synthesizeMuse(id.id,100,noCancel,passage,{},real);
-            if(!render.neural||!render.pcm||render.sampleRate!=22050.||render.voiceCount!=5||render.pcm->getNumSamples()<22050||
+        for(int p=0;p<(qaAudio.isNotEmpty()?2:1);++p)for(auto id:identities){
+            const auto render=synthesizeMuse(id.id,100,noCancel,p==0?passage:passage2,{},real);
+            if(!render.neural||!render.pcm||(render.sampleRate!=16000.&&render.sampleRate!=22050.&&render.sampleRate!=44100.)||render.voiceCount!=5||render.pcm->getNumSamples()<render.sampleRate||
                render.pcm->getMagnitude(0,render.pcm->getNumSamples())<=1.e-6f||render.pcm->getMagnitude(0,render.pcm->getNumSamples())>.76f){
                 std::fprintf(stderr,"MUSES PIPER: %s\n",render.error.toRawUTF8());return fail("actual neural PCM");
             }
@@ -140,9 +144,9 @@ inline bool runVoiceEngineSmoke(){
             const auto* samples=render.pcm->getReadPointer(0);
             std::vector<float> wave(samples,samples+frames);
             if(std::find(previous.begin(),previous.end(),wave)!=previous.end())return fail("identical speaker PCM");
-            previous.push_back(std::move(wave));speakers.addIfNotAlreadyThere(render.voice);
+            previous.push_back(std::move(wave));if(p==0)speakers.addIfNotAlreadyThere(render.voice);
             const auto name=juce::String::fromUTF8(id.name.data(),int(id.name.size()));
-            const auto file=output.getChildFile(name+".wav");
+            const auto file=output.getChildFile(name+(p==0?".wav":"-MAO.wav"));
             if(file.existsAsFile()&&!file.deleteFile())return fail("replace QA WAV");
             auto stream=file.createOutputStream();
             if(!stream)return fail("QA WAV stream");
@@ -155,7 +159,7 @@ inline bool runVoiceEngineSmoke(){
                         render.pcm->getMagnitude(0,frames),render.pcm->getRMSLevel(0,0,frames));
         }
         if(speakers.size()!=5)return fail("five distinct speaker identities");
-        std::printf("MUSES BUNDLED: five actual neural speaker renders from installation-relative helper; five WAV files exported; human listening NOT RUN\n");
+        std::printf("MUSES BUNDLED: five actual neural speaker renders from installation-relative helper; listening WAV files exported; human listening NOT RUN\n");
     }else std::printf("MUSES BUNDLED: not packaged in this source-only build; listening qualification NOT RUN\n");
     std::printf("MUSES SETTINGS: UTF-8 JSON, 5 independent voice preferences, Whisper paths and malformed settings passed\n");
     // Native controls: mock transport for callback wiring only, separate from

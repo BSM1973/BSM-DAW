@@ -79,7 +79,7 @@ inline bool importNeuralPack(const juce::File& manifest,LocalPreferences& prefs)
             const auto file=entry.getProperty("model",juce::var()).toString();
             const auto speaker=entry.getProperty("speaker",juce::var());
             // Only reviewed French pack filenames; reject paths and executable references.
-            if(file!="fr_FR-mls-medium.onnx"&&file!="fr_FR-siwis-medium.onnx"&&file!="fr_FR-upmc-medium.onnx")return false;
+            if(file!="fr_FR-mls-medium.onnx"&&file!="fr_FR-siwis-medium.onnx"&&file!="fr_FR-upmc-medium.onnx"&&file!="fr_FR-gilles-low.onnx"&&file!="fr_FR-tom-medium.onnx")return false;
             const auto model=manifest.getParentDirectory().getChildFile(file);
             if(!speaker.isInt()||!isNeuralVoiceReady(model.getFullPathName(),int(speaker)))return false;
             candidate.neuralModels[size_t(i)]=model.getFullPathName();
@@ -143,7 +143,11 @@ inline LocalPreferences effectiveVoicePreferences(LocalPreferences prefs,const j
 inline juce::StringArray neuralVoiceArguments(const LocalPreferences& prefs,unsigned index,int speed,const juce::File& input,const juce::File& wav){
     if(index>=prefs.neuralModels.size())return {};
     // Speed changes neural phoneme length; no pitch shifting or timestretch.
-    const auto length=juce::String(100.0/double(std::clamp(speed,70,130)),4);
-    return {prefs.piperExe,"-m",prefs.neuralModels[index],"-f",wav.getFullPathName(),"--input-file",input.getFullPathName(),"--length-scale",length,"--speaker",juce::String(prefs.neuralSpeakers[index])};
+    const bool gilles=juce::File(prefs.neuralModels[index]).getFileName()=="fr_FR-gilles-low.onnx";
+    const auto length=juce::String((gilles?0.9:1.0)*100.0/double(std::clamp(speed,70,130)),4);
+    juce::StringArray args{prefs.piperExe,"-m",prefs.neuralModels[index],"-f",wav.getFullPathName(),"--input-file",input.getFullPathName(),"--length-scale",length,"--speaker",juce::String(prefs.neuralSpeakers[index]),"--sentence-silence","0.18"};
+    // Independently screened Gilles settings; preserve the user's relative speed.
+    if(gilles){args.add("--noise-scale");args.add("0.333");args.add("--noise-w-scale");args.add("0.333");}
+    return args;
 }
 }

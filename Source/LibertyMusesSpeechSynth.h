@@ -104,7 +104,7 @@ inline SpeechRender synthesizeMuse(Muse muse,int speed,const std::atomic<bool>& 
         if(!isNeuralVoiceReady(neuralPrefs.neuralModels[i],neuralPrefs.neuralSpeakers[i])){out.unavailable=true;out.error=utf8("Modèle neuronal français ou identifiant de voix invalide (.onnx et .onnx.json).");return out;}
         const auto input=dir.getChildFile("speech.txt"),audio=dir.getChildFile("speech.wav");
         // Piper's modern CLI explicitly accepts UTF-8 input files.
-        const auto phrase=spokenText.replaceCharacter('\r',' ').replaceCharacter('\n',' ').trim();
+        const auto phrase=spokenText.replaceCharacter('\r',' ').replaceCharacter('\n',' ').replaceCharacter(0x2019,0x27).trim();
         if(!input.replaceWithText(phrase,false,false)){out.error=utf8("Impossible de préparer le texte neuronal.");return out;}
         if(cancel.load()){out.cancelled=true;return out;}
         const auto args=neuralVoiceArguments(neuralPrefs,i,speed,input,audio);

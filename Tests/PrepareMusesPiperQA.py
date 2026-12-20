@@ -14,24 +14,34 @@ import tarfile
 import urllib.request
 import wave
 
-PIPER_VERSION = "1.4.2"
-PIPER_SOURCE_REVISION = "d6975e21a440c0d8b6e5fb7c41027409af13d44d"
-ESPEAK_SOURCE_REVISION = "212928b394a96e8fd2096616bfd54e17845c48f6"
+PIPER_VERSION = "1.9.2"
+PIPER_SOURCE_REVISION = "d38c23a6bfcd8f35341a01f44136883a622402bd"
+ESPEAK_SOURCE_REVISION = "724808c5a83f9ef95fdd0db886ba7ba537ff224a"
 PYINSTALLER_VERSION = "6.17.0"
 # Same inference dependencies as the successful preceding native MUSES QA.
 RUNTIME_LOCK = (
-    "piper-tts==1.4.2", "onnxruntime==1.32.0", "numpy==2.4.6",
+    "piper-tts==1.9.2", "onnxruntime==1.32.0", "numpy==2.4.6",
     "flatbuffers==26.12.11", "packaging==26.4", "pathvalidate==3.3.1",
     "protobuf==7.37.1",
 )
-# Immutable upstream revision containing the unchanged original French MLS voice.
-REVISION = "10eb5c756ae21b759c8344d54aef86f9399ae92d"
+# Immutable catalog. MLS is rejected; these models remain candidates until the
+# independent native speech gate passes all five identities on both platforms.
+REVISION = "f91ed70ea42ea6cd64ed84e69e1d005dade0b9d7"
 REPO = f"https://huggingface.co/rhasspy/piper-voices/resolve/{REVISION}/"
-DIRECTORY = "fr/fr_FR/mls/medium/"
-MODEL = "fr_FR-mls-medium.onnx"
-MODEL_SHA256 = "0ed223f78466917f2bae05ee90096ce69ab1fdeb251f55590d0e7422d234e162"
-SPEAKERS = [0, 25, 50, 75, 100]
-IDENTITIES = ["LUMA", "PULSE", "ARIA", "ATLAS", "NEXUS"]
+VOICE_MAP = (
+    ("LUMA", "fr_FR-siwis-medium", 0, 22050),
+    ("PULSE", "fr_FR-gilles-low", 0, 16000),
+    ("ARIA", "fr_FR-upmc-medium", 0, 22050),
+    ("ATLAS", "fr_FR-upmc-medium", 1, 22050),
+    ("NEXUS", "fr_FR-tom-medium", 0, 44100),
+)
+
+MODEL_SHA256 = {
+    "fr_FR-siwis-medium": "b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef",
+    "fr_FR-upmc-medium": "5fb1f33170653efe62f5d209d7c89743c5402e24e6010cb0b66cd39ec836e315",
+    "fr_FR-gilles-low": "5cd711846720e261c2a176f6924c198a7424d0a75dd4b0a5357a5fb9cb739285",
+    "fr_FR-tom-medium": "bf65074ccdeeeeaa832e75edb1c0a513c01c9a972bdf085ff8a6e71ea234fd41",
+}
 
 def fetch(path, relative, limit, hashes=(), exact_size=None):
     digests = {name: hashlib.new(name) for name, _ in hashes}
@@ -104,7 +114,7 @@ def install_source_notices(python, root, notices):
     sdist = source / f"piper_tts-{PIPER_VERSION}.tar.gz"
     download_https(entry["url"], sdist, 100_000_000, entry["digests"]["sha256"])
     # The published PyPI sdist need not contain the top-level CMake recipe.
-    # The official release tag v1.4.2 resolves to this immutable Git commit.
+    # The official release tag v1.9.2 resolves to this immutable Git commit.
     # Verify its recipe against the locked eSpeak revision, ship both exact
     # source trees and retain the original checked PyPI sdist.
     piper = archive_git_source(root, source, "piper-upstream",
@@ -113,14 +123,14 @@ def install_source_notices(python, root, notices):
     commit = espeak_revision_from_recipe(recipe.read_text(encoding="utf-8"))
     if commit != ESPEAK_SOURCE_REVISION:
         raise RuntimeError("Piper source recipe disagrees with locked eSpeak revision")
-    shutil.copy2(recipe, source / "Piper-v1.4.2-CMakeLists.txt")
+    shutil.copy2(recipe, source / "Piper-v1.9.2-CMakeLists.txt")
     archive_git_source(root, source, "espeak-ng", "https://github.com/espeak-ng/espeak-ng.git", commit)
     shutil.copy2(Path(__file__), source / Path(__file__).name)
     shutil.copy2(root / "muses_voice_entry.py", source / "muses_voice_entry.py")
     packages = run([python, "-m", "pip", "freeze"], capture_output=True, text=True, timeout=30).stdout
     (notices / "requirements-built.txt").write_text(packages, encoding="utf-8")
     (notices / "README.txt").write_text(
-        "Independent MUSES speech executable: Piper 1.4.2 (GPL-3.0-or-later).\n"
+        "Independent MUSES speech executable: Piper 1.9.2 (GPL-3.0-or-later).\n"
         "The program is invoked as a separate process with standard CLI arguments and PCM WAV files.\n"
         "Matching Piper source and eSpeak source are in source/, with the helper entry point and build recipe.\n"
         "Piper: https://github.com/OHF-Voice/piper1-gpl ; eSpeak: https://github.com/espeak-ng/espeak-ng\n"
@@ -178,10 +188,10 @@ def main():
          f"pyinstaller=={PYINSTALLER_VERSION}"], timeout=300)
     # The independent helper uses the already-qualified upstream CLI.
     entry = root / "muses_voice_entry.py"
-    entry.write_text("from piper.__main__ import main\nif __name__ == '__main__':\n    main()\n", encoding="utf-8")
+    entry.write_text("from piper_tts.__main__ import main\nif __name__ == '__main__':\n    main()\n", encoding="utf-8")
     pyinstaller = [python, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
                    "--name", "MusesVoice", "--distpath", root / "dist", "--workpath", root / "work",
-                   "--specpath", root, "--collect-all", "piper", "--collect-all", "onnxruntime"]
+                   "--specpath", root, "--collect-all", "piper_tts", "--collect-all", "onnxruntime"]
     if sys.platform == "darwin":
         pyinstaller += ["--target-architecture", "arm64"]
     run([*pyinstaller, entry], timeout=420)
@@ -190,37 +200,42 @@ def main():
     # Companion hashes and sizes from the same immutable upstream catalog.
     catalog_file = root / "voices.json"
     fetch(catalog_file, "voices.json", 4_000_000)
-    catalog = json.loads(catalog_file.read_text(encoding="utf-8"))["fr_FR-mls-medium"]
-    if catalog["num_speakers"] != 125 or not set(SPEAKERS).issubset(catalog["speaker_id_map"].values()):
-        raise RuntimeError("Unexpected upstream speaker catalog")
-    for filename, limit in ((MODEL, 100_000_000), (MODEL + ".json", 1_048_576), ("MODEL_CARD", 16_384)):
-        relative = DIRECTORY + filename
-        record = catalog["files"][relative]
-        hashes = [("md5", record["md5_digest"])]
-        if filename == MODEL:
-            hashes.append(("sha256", MODEL_SHA256))
-        fetch(voice / filename, relative, limit, hashes, record["size_bytes"])
-    config = json.loads((voice / (MODEL + ".json")).read_text(encoding="utf-8"))
-    if config["num_speakers"] != 125 or config["audio"]["sample_rate"] != 22050 or config["espeak"]["voice"] != "fr":
-        raise RuntimeError("Unexpected French MLS model properties")
-    if not set(SPEAKERS).issubset(config["speaker_id_map"].values()):
-        raise RuntimeError("Missing selected model speaker")
-    manifest = voice / "manifest.json"
-    manifest.write_text(json.dumps({"schema": 1, "pack": "liberty-muses-fr-mls-medium-v1",
-                                    "speakers": SPEAKERS}, indent=2) + "\n", encoding="utf-8")
-    fetch(voice / "UPSTREAM_README.md", "README.md", 128_000)
-    (voice / "Lisez-moi.txt").write_text(
-        "LIBERTY MUSES — pack de qualification français v1\n\n"
-        "Le DAW localise automatiquement ce dossier par rapport à son propre exécutable. "
+    catalog = json.loads(catalog_file.read_text(encoding="utf-8"))
+    models = {}
+    for identity, key, speaker, rate in VOICE_MAP:
+        record = catalog[key]
+        if record["language"]["code"]!="fr_FR" or not 0<=speaker<record["num_speakers"]:
+            raise RuntimeError(f"Unexpected French catalog entry: {key}")
+        if key in models:
+            continue
+        model_name=key+".onnx"
+        model_dir=f"fr/fr_FR/{record['name']}/{record['quality']}/"
+        for filename, limit in ((model_name, 100_000_000), (model_name+".json", 1_048_576), ("MODEL_CARD", 16_384)):
+            relative=model_dir+filename
+            info=record["files"][relative]
+            target=voice/(key+"-MODEL_CARD.txt" if filename=="MODEL_CARD" else filename)
+            hashes=[("md5",info["md5_digest"])]
+            if filename==model_name: hashes.append(("sha256",MODEL_SHA256[key]))
+            fetch(target,relative,limit,hashes,info["size_bytes"])
+        config=json.loads((voice/(model_name+".json")).read_text(encoding="utf-8"))
+        if config["num_speakers"]!=record["num_speakers"] or config["audio"]["sample_rate"]!=rate or config["espeak"]["voice"] not in ("fr","fr-fr","fr_FR"):
+            raise RuntimeError(f"Invalid French model properties: {key}")
+        models[key]=config
+    manifest = voice/"manifest.json"
+    manifest.write_text(json.dumps({"schema":2,"pack":"liberty-muses-fr-multimodel-v2","voices":[
+        {"identity":identity,"model":key+".onnx","speaker":speaker,"sample_rate":rate}
+        for identity,key,speaker,rate in VOICE_MAP]},indent=2)+"\n",encoding="utf-8")
+    shutil.copy2(manifest,audio/"voice-manifest.json")
+    fetch(voice/"UPSTREAM_README.md","README.md",128_000)
+    (voice/"Lisez-moi.txt").write_text(
+        "LIBERTY MUSES — pack français multimodèle v2 (qualification privée)\n\n"
+        "Chaque modèle conserve sa carte originale et ses références de licence. "
         "Ne séparez pas ces fichiers du paquet MusesVoice. "
-        "Dans le DAW livré, les cinq voix et leur moteur sont déjà intégrés.\n"
-        "Les cinq locuteurs sont des candidats à l’écoute, "
-        "pas des voix dont l’intelligibilité humaine a déjà été approuvée.\n\n"
-        + "\n".join(f"{name} : locuteur {num}" for name, num in zip(IDENTITIES, SPEAKERS))
-        + f"\n\nModèle original non modifié : {REPO}{DIRECTORY}{MODEL}\n"
-        "Auteur/distribution : Rhasspy / Michael Hansen ; voir MODEL_CARD et UPSTREAM_README.md.\n"
-        "Jeu de données : Multilingual LibriSpeech (MLS), OpenSLR 94, CC BY 4.0 : "
-        "https://www.openslr.org/94/ ; https://creativecommons.org/licenses/by/4.0/\n"
+        "PULSE : débit de base 0,9 ; paramètres de bruit 0,333 / 0,333, issus du test indépendant. "
+        "La validation technique ne vaut pas validation physique ou autorisation de distribution commerciale.\n\n"
+        +"\n".join(f"{name} : {key}, locuteur {num}, {rate} Hz" for name,key,num,rate in VOICE_MAP)
+        +f"\n\nRévision originale : {REPO}\n"
+        "Voir les cartes de modèles et notices pour les attributions et conditions distinctes.\n"
         "Moteur autonome inclus : https://github.com/OHF-Voice/piper1-gpl\n",
         encoding="utf-8")
     (audio / "Ecoute-qualification.txt").write_text(
@@ -240,20 +255,20 @@ def main():
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(stage), str(destination))
     helper = destination / "runtime" / ("MusesVoice.exe" if os.name == "nt" else "MusesVoice")
-    installed_model = destination / "voices" / MODEL
+    installed_model = destination / "voices" / (VOICE_MAP[0][1]+".onnx")
     local_env = os.environ.copy()
     local_env.pop("PYTHONHOME", None)
     local_env.pop("PYTHONPATH", None)
     local_env["PYTHONNOUSERSITE"] = "1"
     local_env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else "/usr/bin:/bin"
     help_result = run([helper, "--help"], cwd=audio, env=local_env, capture_output=True, timeout=45)
-    for option in (b"--input-file", b"--length-scale", b"--speaker"):
+    for option in (b"--input-file", b"--length-scale", b"--speaker", b"--sentence-silence"):
         if option not in help_result.stdout:
             raise RuntimeError(f"Incompatible standalone helper: {option}")
     phrase = root / "Texte français.txt"
     phrase.write_text("Bonjour, la synthèse intégrée fonctionne.", encoding="utf-8")
     probe = root / "probe.wav"
-    run([helper, "-m", installed_model, "-f", probe, "--input-file", phrase, "--speaker", "0"],
+    run([helper, "-m", installed_model, "-f", probe, "--input-file", phrase, "--length-scale", "1.0", "--sentence-silence", "0.18"],
         cwd=audio, env=local_env, timeout=60)
     with wave.open(str(probe), "rb") as wav:
         if wav.getframerate() != 22050 or wav.getnframes() < 22050:
@@ -263,7 +278,7 @@ def main():
             file.write("LIBERTY_MUSES_REQUIRE_BUNDLE=1\n")
             if args.listening:
                 file.write(f"LIBERTY_MUSES_PIPER_AUDIO={audio}\n")
-    print(f"MUSES embedded helper and pinned five-voice model successfully probed: {destination}")
+    print(f"MUSES embedded helper and candidate five-voice pack successfully probed: {destination}")
 
 if __name__ == "__main__":
     main()

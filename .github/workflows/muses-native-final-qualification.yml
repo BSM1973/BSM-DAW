@@ -102,7 +102,7 @@ jobs:
           path: ${{ runner.temp }}/liberty-piper-qa/Ecoute/
           if-no-files-found: error
   intelligibility:
-    name: Independent French speech release gate (all ten native WAVs)
+    name: Independent French speech release gate (all twenty native WAVs)
     needs: [mac, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -185,9 +185,12 @@ jobs:
               folder=Path("candidate-"+platform)
               expected=(folder/"reference.txt").read_text(encoding="utf-8").strip()
               assert words(expected)==words("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.")
+              expected2=(folder/"reference-mao.txt").read_text(encoding="utf-8").strip()
+              assert words(expected2)==words("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.")
               for name in ("LUMA","PULSE","ARIA","ATLAS","NEXUS"):
-                  records[f"{platform}/{name}"]=assess(folder/(name+".wav"),expected,["melodie","velocite","accords","decalage"])
-          passed=all(r["pass_gate"] for r in records.values()) and len(records)==10
+                  records[f"{platform}/{name}/1"]=assess(folder/(name+".wav"),expected,["melodie","velocite","accords","decalage"])
+                  records[f"{platform}/{name}/2"]=assess(folder/(name+"-MAO.wav"),expected2,["piste","audio","rythme","latence"])
+          passed=all(r["pass_gate"] for r in records.values()) and len(records)==20
           (out/"native-intelligibility.json").write_text(json.dumps({"automatic_gate":passed,"human_listening":"pending","voices":records},ensure_ascii=False,indent=2),encoding="utf-8")
           if not passed:
               raise SystemExit("Native French intelligibility gate failed: do not promote package.")
