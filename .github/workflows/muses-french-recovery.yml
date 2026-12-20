@@ -40,14 +40,15 @@ jobs:
         run: |
           mkdir -p evidence
           python -u - <<'PY'
-          import hashlib, json, re, unicodedata, wave
+          import hashlib, json, re, unicodedata, wave, subprocess
+          import numpy as np
           from pathlib import Path
           from faster_whisper import WhisperModel
           from huggingface_hub import hf_hub_download, snapshot_download
           from piper import PiperVoice, SynthesisConfig
           out = Path("evidence")
           # Independent multilingual recognizer, with a fixed model revision.
-          model_path = snapshot_download("Systran/faster-whisper-small", revision="536b066",
+          model_path = snapshot_download("Systran/faster-whisper-small", revision="536b0662742c02347bc0e980a01041f333bce120",
               allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "preprocessor_config.json"])
           asr = WhisperModel(model_path, device="cpu", compute_type="int8", cpu_threads=2)
           def words(s):
@@ -65,9 +66,10 @@ jobs:
           assert words("À l’écoute, vélocité !") == ["a","l","ecoute","velocite"]
           def assess(path, expected, required):
               # No reference prompt: avoid biasing the recognition toward expected text.
-              auto, info = asr.transcribe(str(path), beam_size=3, condition_on_previous_text=False)
+              samples = np.frombuffer(subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-ac","1","-ar","16000","-f","f32le","-"]),dtype="<f4")
+              auto, info = asr.transcribe(samples, beam_size=3, condition_on_previous_text=False)
               auto_text = " ".join(s.text.strip() for s in auto)
-              french, _ = asr.transcribe(str(path), language="fr", beam_size=5, condition_on_previous_text=False)
+              french, _ = asr.transcribe(samples, language="fr", beam_size=5, condition_on_previous_text=False)
               actual = " ".join(s.text.strip() for s in french)
               truth, got = words(expected), words(actual)
               wer = distance(truth, got) / len(truth)
@@ -108,7 +110,7 @@ jobs:
               for i,(phrase,required) in enumerate(phrases):
                   dest = out/f"speaker-{speaker:03d}-{i+1}.wav"
                   with wave.open(str(dest),"wb") as w:
-                      voice.synthesize_wav(phrase,w,syn_config=SynthesisConfig(speaker_id=speaker, length_scale=1.0,noise_scale=0.45,noise_w_scale=0.60))
+                      voice.synthesize_wav(phrase,w,syn_config=SynthesisConfig(speaker_id=speaker, length_scale=1.0,noise_scale=0.333,noise_w_scale=0.333))
                   results.append(assess(dest,phrase,required))
               records[str(speaker)] = results
               (out/"speaker-screen.json").write_text(json.dumps(records,ensure_ascii=False,indent=2),encoding="utf-8")
