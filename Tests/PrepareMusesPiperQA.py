@@ -15,6 +15,8 @@ import urllib.request
 import wave
 
 PIPER_VERSION = "1.4.2"
+PIPER_SOURCE_REVISION = "d6975e21a440c0d8b6e5fb7c41027409af13d44d"
+ESPEAK_SOURCE_REVISION = "212928b394a96e8fd2096616bfd54e17845c48f6"
 PYINSTALLER_VERSION = "6.17.0"
 # Same inference dependencies as the successful preceding native MUSES QA.
 RUNTIME_LOCK = (
@@ -66,6 +68,28 @@ def download_https(url, path, limit, sha256=None):
     if not total or (sha256 and digest.hexdigest() != sha256):
         raise RuntimeError(f"Incorrect source archive: {url}")
 
+def archive_git_source(root, source, name, url, revision):
+    """Fetch the exact public upstream commit and nested source dependencies."""
+    checkout = root / (name + "-source")
+    run(["git", "init", checkout], timeout=30)
+    run(["git", "-C", checkout, "remote", "add", "origin", url], timeout=30)
+    run(["git", "-C", checkout, "fetch", "--depth", "1", "origin", revision], timeout=180)
+    run(["git", "-C", checkout, "checkout", "--detach", "FETCH_HEAD"], timeout=60)
+    actual = run(["git", "-C", checkout, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30).stdout.strip()
+    if actual != revision:
+        raise RuntimeError(f"Incorrect source revision: {name}")
+    run(["git", "-C", checkout, "submodule", "update", "--init", "--recursive", "--depth", "1"], timeout=180)
+    with tarfile.open(source / f"{name}-{revision}.tar.gz", "w:gz") as archive:
+        archive.add(checkout, arcname=f"{name}-{revision}",
+                    filter=lambda member: None if ".git" in Path(member.name).parts else member)
+    return checkout
+
+def espeak_revision_from_recipe(text):
+    match = re.search(r'GIT_REPOSITORY\s+"?https://github\.com/espeak-ng/espeak-ng(?:\.git)?"?[\s\S]{0,256}?GIT_TAG\s+"?([0-9a-f]{40})\b', text)
+    if not match:
+        raise RuntimeError("Cannot identify the matching eSpeak source revision in the official Piper recipe")
+    return match.group(1)
+
 def install_source_notices(python, root, notices):
     # Keep the independent GPL speech program replaceable. Ship its matching
     # published source, eSpeak's exact source (with submodules), build recipe
@@ -79,25 +103,18 @@ def install_source_notices(python, root, notices):
     entry = next(x for x in release["urls"] if x["packagetype"] == "sdist")
     sdist = source / f"piper_tts-{PIPER_VERSION}.tar.gz"
     download_https(entry["url"], sdist, 100_000_000, entry["digests"]["sha256"])
-    with tarfile.open(sdist, "r:gz") as archive:
-        candidates = [m for m in archive.getmembers() if m.isfile() and m.name.endswith("/CMakeLists.txt")]
-        commit = None
-        for member in candidates:
-            data = archive.extractfile(member).read().decode("utf-8", "replace")
-            match = re.search(r'GIT_REPOSITORY\s+"?https://github\.com/espeak-ng/espeak-ng(?:\.git)?"?[\s\S]{0,256}?GIT_TAG\s+"?([0-9a-f]{40})', data)
-            if match:
-                commit = match.group(1)
-                break
-        if not commit:
-            raise RuntimeError("Cannot identify the matching eSpeak source revision")
-    espeak = root / "espeak-source"
-    run(["git", "init", espeak], timeout=30)
-    run(["git", "-C", espeak, "remote", "add", "origin", "https://github.com/espeak-ng/espeak-ng.git"], timeout=30)
-    run(["git", "-C", espeak, "fetch", "--depth", "1", "origin", commit], timeout=180)
-    run(["git", "-C", espeak, "checkout", "--detach", "FETCH_HEAD"], timeout=60)
-    run(["git", "-C", espeak, "submodule", "update", "--init", "--recursive", "--depth", "1"], timeout=180)
-    with tarfile.open(source / f"espeak-ng-{commit}.tar.gz", "w:gz") as archive:
-        archive.add(espeak, arcname=f"espeak-ng-{commit}", filter=lambda m: None if ".git" in Path(m.name).parts else m)
+    # The published PyPI sdist need not contain the top-level CMake recipe.
+    # The official release tag v1.4.2 resolves to this immutable Git commit.
+    # Verify its recipe against the locked eSpeak revision, ship both exact
+    # source trees and retain the original checked PyPI sdist.
+    piper = archive_git_source(root, source, "piper-upstream",
+                               "https://github.com/OHF-Voice/piper1-gpl.git", PIPER_SOURCE_REVISION)
+    recipe = piper / "CMakeLists.txt"
+    commit = espeak_revision_from_recipe(recipe.read_text(encoding="utf-8"))
+    if commit != ESPEAK_SOURCE_REVISION:
+        raise RuntimeError("Piper source recipe disagrees with locked eSpeak revision")
+    shutil.copy2(recipe, source / "Piper-v1.4.2-CMakeLists.txt")
+    archive_git_source(root, source, "espeak-ng", "https://github.com/espeak-ng/espeak-ng.git", commit)
     shutil.copy2(Path(__file__), source / Path(__file__).name)
     shutil.copy2(root / "muses_voice_entry.py", source / "muses_voice_entry.py")
     packages = run([python, "-m", "pip", "freeze"], capture_output=True, text=True, timeout=30).stdout
@@ -107,6 +124,7 @@ def install_source_notices(python, root, notices):
         "The program is invoked as a separate process with standard CLI arguments and PCM WAV files.\n"
         "Matching Piper source and eSpeak source are in source/, with the helper entry point and build recipe.\n"
         "Piper: https://github.com/OHF-Voice/piper1-gpl ; eSpeak: https://github.com/espeak-ng/espeak-ng\n"
+        f"Piper revision: {PIPER_SOURCE_REVISION}\n"
         f"eSpeak revision: {commit}\n"
         "Other notices are copied from installed distributions. The original model card is in voices/.\n",
         encoding="utf-8")
