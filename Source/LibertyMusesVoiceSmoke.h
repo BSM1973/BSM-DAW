@@ -89,6 +89,23 @@ inline bool runVoiceEngineSmoke(){
        importNeuralPack(manifest,imported)||imported.encode()!=before)return fail("duplicate pack rejection without mutation");
     if(!manifest.replaceWithText(R"json({"schema":1,"pack":"liberty-muses-fr-mls-medium-v1","speakers":[0,25,50,75,125]})json")||
        importNeuralPack(manifest,imported)||imported.encode()!=before)return fail("speaker outside model");
+    const auto siwis=temp.getChildFile("fr_FR-siwis-medium.onnx");
+    const auto upmc=temp.getChildFile("fr_FR-upmc-medium.onnx");
+    if(!siwis.replaceWithText("metadata fixture only")||!upmc.replaceWithText("metadata fixture only")||
+       !juce::File(siwis.getFullPathName()+".json").replaceWithText(R"json({"espeak":{"voice":"fr"},"num_speakers":1})json")||
+       !juce::File(upmc.getFullPathName()+".json").replaceWithText(R"json({"espeak":{"voice":"fr"},"num_speakers":2})json"))
+        return fail("multimodel pack fixtures");
+    const juce::String v2=R"json({"schema":2,"pack":"liberty-muses-fr-multimodel-v2","voices":[{"identity":"LUMA","model":"fr_FR-siwis-medium.onnx","speaker":0},{"identity":"PULSE","model":"fr_FR-upmc-medium.onnx","speaker":0},{"identity":"ARIA","model":"fr_FR-upmc-medium.onnx","speaker":1},{"identity":"ATLAS","model":"fr_FR-mls-medium.onnx","speaker":25},{"identity":"NEXUS","model":"fr_FR-mls-medium.onnx","speaker":50}]})json";
+    if(!manifest.replaceWithText(v2)||!importNeuralPack(manifest,imported)||distinctNeuralVoices(imported)!=5||
+       imported.neuralModels[0]!=siwis.getFullPathName()||imported.neuralModels[2]!=upmc.getFullPathName()||imported.neuralSpeakers[2]!=1)
+        return fail("multimodel pack import");
+    const auto beforeV2=imported.encode();
+    if(!manifest.replaceWithText(v2.replace("fr_FR-siwis-medium.onnx","../fr_FR-siwis-medium.onnx"))||
+       importNeuralPack(manifest,imported)||imported.encode()!=beforeV2)return fail("multimodel traversal rejection");
+    if(!manifest.replaceWithText(v2.replace(R"json("speaker":50)json",R"json("speaker":25)json"))||
+       importNeuralPack(manifest,imported)||imported.encode()!=beforeV2)return fail("multimodel duplicate rejection");
+    if(!manifest.replaceWithText(v2.replace(R"json("identity":"LUMA")json",R"json("identity":"ARIA")json"))||
+       importNeuralPack(manifest,imported)||imported.encode()!=beforeV2)return fail("multimodel identity order rejection");
     // Migration preserves the user's custom paths while defaulting to the
     // installation-relative built-in voice pack. Missing bundles never fall back.
     if(!LocalPreferences::decode(R"json({"neuralEnabled":false})json").useBundledVoice||
