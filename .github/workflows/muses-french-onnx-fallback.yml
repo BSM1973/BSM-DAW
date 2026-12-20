@@ -1,0 +1,153 @@
+name: MUSES French ONNX fallback qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/muses-french-onnx-fallback.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install independent recognition and reference synthesis (CI only)
+        run: python -m pip install faster-whisper==1.2.1 piper-tts==1.9.2 scipy==1.16.3
+      - name: Obtain exact public model weights before offline analysis
+        shell: bash
+        run: |
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download, snapshot_download
+          from pathlib import Path
+          import shutil, hashlib
+          snapshot_download("Systran/faster-whisper-small", revision="536b0662742c02347bc0e980a01041f333bce120",
+              allow_patterns=["config.json","model.bin","tokenizer.json","vocabulary.txt","preprocessor_config.json"],
+              local_dir="asr-weights")
+          import urllib.request
+          rev="d64bedcddfbe06f6d7f74f127fef29499a58e0c0"
+          for name in ("model.onnx","model.json"):
+              p=hf_hub_download("DanielSuncost/tiny-voca-fr","onnx/"+name,revision=rev)
+              shutil.copyfile(p,name)
+          assert hashlib.sha256(Path("model.onnx").read_bytes()).hexdigest()=="698249cf63768ecd6011d9ddc4137ed16b4d2856a3bc3ba1ab7e1e4e153fc727"
+          urllib.request.urlretrieve("https://raw.githubusercontent.com/DanielSuncost/tiny-voca-fr/4cc26ab23d934e3d33796eb06bf11f23f4c9ab34/src/tiny_voca/text.py","tiny_frontend.py")
+          PY
+      - name: Screen alternative French models and runtime versions (network isolated)
+        shell: bash
+        run: |
+          mkdir -p evidence
+          sudo -n unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- env TINY_VOCA_LANGUAGE=fr PYTHONUTF8=1 "$(command -v python)" -u - <<'PY'
+          import hashlib, json, re, unicodedata, wave, math, sys, os, subprocess, shutil
+          from scipy.signal import resample_poly
+          import numpy as np
+          from pathlib import Path
+          from faster_whisper import WhisperModel
+          import onnxruntime as ort
+          import tiny_frontend as frontend
+          from piper_tts import espeakbridge
+          from piper_tts.phonemize_espeak import EspeakPhonemizer, ESPEAK_LOCK
+          phonemizer=EspeakPhonemizer()
+          # Adapt the existing bundled eSpeak IPA bridge; preserve nasal clusters and stress.
+          def espeak_words(piece):
+              with ESPEAK_LOCK:
+                  espeakbridge.set_voice('fr-fr')
+                  clauses=espeakbridge.get_phonemes(piece)
+              words=[]
+              for ipa,_,_ in clauses:
+                  for word in re.sub(r'\([^)]*\)','',ipa).split():
+                      units=[]; stress=0
+                      for ch in unicodedata.normalize('NFD',word):
+                          if ch in frontend.STRESS_MARKS: stress=frontend.STRESS_MARKS[ch]; continue
+                          if ch in ('-', '͡', '͜') or unicodedata.category(ch)=='Cf': continue
+                          if (unicodedata.combining(ch) or ch in ('ː','ˑ')) and units:
+                              phone,level=units[-1]; units[-1]=(unicodedata.normalize('NFC',phone+ch),level); continue
+                          units.append((ch,stress)); stress=0
+                      if units: words.append(units)
+              return words
+          frontend.espeak_words=espeak_words
+          metadata=json.loads(Path('model.json').read_text(encoding='utf-8'))
+          assert list(frontend.SYMBOLS)==metadata['symbols']
+          opts=ort.SessionOptions(); opts.intra_op_num_threads=2; opts.inter_op_num_threads=1
+          session=ort.InferenceSession('model.onnx',sess_options=opts,providers=['CPUExecutionProvider'])
+          out = Path("evidence")
+          # Independent multilingual recognizer, with a fixed model revision.
+          asr = WhisperModel("asr-weights", device="cpu", compute_type="int8", cpu_threads=2)
+          def words(s):
+              s = "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+              return [{"3":"trois","4":"quatre"}.get(w,w) for w in re.findall(r"[a-z0-9]+", s)]
+          def distance(a, b):
+              row = list(range(len(b)+1))
+              for i, x in enumerate(a, 1):
+                  nxt = [i]
+                  for j, y in enumerate(b, 1):
+                      nxt.append(min(row[j]+1, nxt[-1]+1, row[j-1]+(x!=y)))
+                  row = nxt
+              return row[-1]
+          assert distance(["a","b"],["a","c"]) == 1
+          assert words("À l’écoute, vélocité !") == ["a","l","ecoute","velocite"]
+          def assess(path, expected, required):
+              # No reference prompt: avoid biasing the recognition toward expected text.
+              with wave.open(str(path),"rb") as wav:
+                  assert wav.getsampwidth()==2 and wav.getcomptype()=="NONE"
+                  rate, channels = wav.getframerate(), wav.getnchannels()
+                  samples=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2").reshape(-1,channels).mean(axis=1).astype(np.float32)/32768
+              common=math.gcd(rate,16000)
+              samples=resample_poly(samples,16000//common,rate//common).astype(np.float32)
+              auto, info = asr.transcribe(samples, beam_size=3, condition_on_previous_text=False)
+              auto_text = " ".join(s.text.strip() for s in auto)
+              french, _ = asr.transcribe(samples, language="fr", beam_size=5, condition_on_previous_text=False)
+              actual = " ".join(s.text.strip() for s in french)
+              truth, got = words(expected), words(actual)
+              wer = distance(truth, got) / len(truth)
+              auto_wer = distance(truth, words(auto_text)) / len(truth)
+              missing = sorted(set(required)-set(got))
+              with wave.open(str(path), "rb") as wav:
+                  seconds = wav.getnframes()/wav.getframerate()
+              record = dict(text=actual, auto_text=auto_text, detected_language=info.language,
+                  language_probability=round(info.language_probability, 4), wer=round(wer, 4),
+                  auto_wer=round(auto_wer, 4), missing_terms=missing, duration=round(seconds, 3),
+                  pass_gate=info.language=="fr" and info.language_probability>=0.60 and wer<=0.15
+                      and auto_wer<=0.20 and not missing and 2<=seconds<=20)
+              print(path, json.dumps(record, ensure_ascii=False), flush=True)
+              return record
+          phrases = [
+              ("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.",["melodie","velocite","accords","decalage"]),
+              ("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.",["piste","audio","rythme","latence"])
+          ]
+          records={}
+          for sid,key in enumerate(metadata["voices"]):
+              results=[]
+              for i,(phrase,required) in enumerate(phrases):
+                  dest=out/f"{key}-{i+1}.wav"
+                  sequence=frontend.phonemize(phrase)
+                  print("phonemes",key,sequence.symbols,"unknown",sequence.unknown)
+                  inputs={"tokens":np.asarray([sequence.ids],dtype=np.int64),"stress":np.asarray([sequence.stress],dtype=np.int64),
+                      "voice":np.asarray([sid],dtype=np.int64),"speed":np.asarray([1.0],dtype=np.float32),
+                      "pitch_shift":np.asarray([0.0],dtype=np.float32),"pitch_range":np.asarray([1.0],dtype=np.float32)}
+                  audio=session.run(["audio"],inputs)[0].reshape(-1)
+                  assert np.isfinite(audio).all() and len(audio)>0
+                  audio=np.clip(audio*min(1.0,0.75/max(float(np.max(np.abs(audio))),1e-6)),-1,1)
+                  with wave.open(str(dest),"wb") as w:
+                      w.setnchannels(1);w.setsampwidth(2);w.setframerate(24000)
+                      w.writeframes((audio*32767).astype("<i2").tobytes())
+                  results.append(assess(dest,phrase,required))
+              records[key]=results
+              (out/"speaker-screen.json").write_text(json.dumps(records,ensure_ascii=False,indent=2),encoding="utf-8")
+          passing=[k for k,v in records.items() if all(r["pass_gate"] for r in v)]
+          (out/"recommendation.json").write_text(json.dumps({"candidate_speakers":passing,"native_packaging":"not_qualified"},indent=2),encoding="utf-8")
+          if not passing: raise SystemExit("No French ONNX fallback passed")
+          PY
+      - name: Upload transcripts and candidate audio even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MUSES-FRENCH-ONNX-FALLBACK-EVIDENCE-NOT-RELEASE
+          path: evidence/
+          if-no-files-found: warn
