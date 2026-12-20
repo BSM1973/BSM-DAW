@@ -65,7 +65,30 @@ inline bool importNeuralPack(const juce::File& manifest,LocalPreferences& prefs)
     juce::var root;
     if(juce::JSON::parse(manifest.loadFileAsString(),root).failed()||!root.isObject())return false;
     const auto schema=root.getProperty("schema",juce::var());
-    if(!schema.isInt()||int(schema)!=1||root.getProperty("pack",juce::var()).toString()!="liberty-muses-fr-mls-medium-v1")return false;
+    if(!schema.isInt())return false;
+    const auto pack=root.getProperty("pack",juce::var()).toString();
+    if(int(schema)==2&&pack=="liberty-muses-fr-multimodel-v2"){
+        const auto entries=root.getProperty("voices",juce::var());
+        const auto* voices=entries.getArray();
+        if(voices==nullptr||voices->size()!=5)return false;
+        static constexpr std::array<const char*,5> identities{{"LUMA","PULSE","ARIA","ATLAS","NEXUS"}};
+        LocalPreferences candidate=prefs;
+        for(int i=0;i<5;++i){
+            const auto& entry=(*voices)[i];
+            if(!entry.isObject()||entry.getProperty("identity",juce::var()).toString()!=identities[size_t(i)])return false;
+            const auto file=entry.getProperty("model",juce::var()).toString();
+            const auto speaker=entry.getProperty("speaker",juce::var());
+            // Only reviewed French pack filenames; reject paths and executable references.
+            if(file!="fr_FR-mls-medium.onnx"&&file!="fr_FR-siwis-medium.onnx"&&file!="fr_FR-upmc-medium.onnx")return false;
+            const auto model=manifest.getParentDirectory().getChildFile(file);
+            if(!speaker.isInt()||!isNeuralVoiceReady(model.getFullPathName(),int(speaker)))return false;
+            candidate.neuralModels[size_t(i)]=model.getFullPathName();
+            candidate.neuralSpeakers[size_t(i)]=int(speaker);
+        }
+        if(distinctNeuralVoices(candidate)!=5)return false;
+        prefs=std::move(candidate);return true;
+    }
+    if(int(schema)!=1||pack!="liberty-muses-fr-mls-medium-v1")return false;
     const juce::File model=manifest.getParentDirectory().getChildFile("fr_FR-mls-medium.onnx");
     const auto count=neuralModelSpeakerCount(model.getFullPathName());
     if(count!=125)return false;
@@ -105,8 +128,7 @@ inline bool resolveBundledVoice(const juce::File& root, LocalPreferences& prefs)
     LocalPreferences candidate=prefs;
     const auto exe=bundledVoiceExecutable(root);
     if(!neuralExecutableReady(exe.getFullPathName())||
-       !importNeuralPack(root.getChildFile("voices").getChildFile("manifest.json"),candidate)||
-       candidate.neuralSpeakers!=std::array<int,5>{{0,25,50,75,100}})return false;
+       !importNeuralPack(root.getChildFile("voices").getChildFile("manifest.json"),candidate))return false;
     candidate.neuralEnabled=true;candidate.piperExe=exe.getFullPathName();
     prefs=std::move(candidate);return true;
 }
