@@ -34,23 +34,37 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install independent recognition and reference synthesis (CI only)
-        run: python -m pip install faster-whisper==1.2.1 piper-tts==1.4.2
-      - name: Measure rejected exports and screen French speaker candidates
+        run: python -m pip install faster-whisper==1.2.1 piper-tts==1.4.2 scipy==1.16.3
+      - name: Obtain exact public model weights before offline analysis
+        shell: bash
+        run: |
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download, snapshot_download
+          from pathlib import Path
+          import shutil, hashlib
+          snapshot_download("Systran/faster-whisper-small", revision="536b0662742c02347bc0e980a01041f333bce120",
+              allow_patterns=["config.json","model.bin","tokenizer.json","vocabulary.txt","preprocessor_config.json"],
+              local_dir="asr-weights")
+          prefix="fr/fr_FR/mls/medium/fr_FR-mls-medium.onnx"
+          for name in (prefix,prefix+".json"):
+              p=hf_hub_download("rhasspy/piper-voices", name, revision="10eb5c756ae21b759c8344d54aef86f9399ae92d")
+              shutil.copyfile(p,Path(name).name)
+          assert hashlib.sha256(Path("fr_FR-mls-medium.onnx").read_bytes()).hexdigest()=="0ed223f78466917f2bae05ee90096ce69ab1fdeb251f55590d0e7422d234e162"
+          PY
+      - name: Measure rejected exports and screen French speaker candidates (network isolated)
         shell: bash
         run: |
           mkdir -p evidence
-          python -u - <<'PY'
-          import hashlib, json, re, unicodedata, wave, subprocess
+          sudo -n unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v python)" -u - <<'PY'
+          import hashlib, json, re, unicodedata, wave, math
+          from scipy.signal import resample_poly
           import numpy as np
           from pathlib import Path
           from faster_whisper import WhisperModel
-          from huggingface_hub import hf_hub_download, snapshot_download
           from piper import PiperVoice, SynthesisConfig
           out = Path("evidence")
           # Independent multilingual recognizer, with a fixed model revision.
-          model_path = snapshot_download("Systran/faster-whisper-small", revision="536b0662742c02347bc0e980a01041f333bce120",
-              allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "preprocessor_config.json"])
-          asr = WhisperModel(model_path, device="cpu", compute_type="int8", cpu_threads=2)
+          asr = WhisperModel("asr-weights", device="cpu", compute_type="int8", cpu_threads=2)
           def words(s):
               s = "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
               return re.findall(r"[a-z0-9]+", s)
@@ -66,7 +80,12 @@ jobs:
           assert words("À l’écoute, vélocité !") == ["a","l","ecoute","velocite"]
           def assess(path, expected, required):
               # No reference prompt: avoid biasing the recognition toward expected text.
-              samples = np.frombuffer(subprocess.check_output(["ffmpeg","-v","error","-i",str(path),"-ac","1","-ar","16000","-f","f32le","-"]),dtype="<f4")
+              with wave.open(str(path),"rb") as wav:
+                  assert wav.getsampwidth()==2 and wav.getcomptype()=="NONE"
+                  rate, channels = wav.getframerate(), wav.getnchannels()
+                  samples=np.frombuffer(wav.readframes(wav.getnframes()),dtype="<i2").reshape(-1,channels).mean(axis=1).astype(np.float32)/32768
+              common=math.gcd(rate,16000)
+              samples=resample_poly(samples,16000//common,rate//common).astype(np.float32)
               auto, info = asr.transcribe(samples, beam_size=3, condition_on_previous_text=False)
               auto_text = " ".join(s.text.strip() for s in auto)
               french, _ = asr.transcribe(samples, language="fr", beam_size=5, condition_on_previous_text=False)
@@ -92,12 +111,9 @@ jobs:
                     for name in ("LUMA","PULSE","ARIA","ATLAS","NEXUS")}
           (out/"rejected-build-transcripts.json").write_text(json.dumps(previous,ensure_ascii=False,indent=2),encoding="utf-8")
           # Same licensed MLS model as the shipped package; compare original IDs and alternatives.
-          prefix = "fr/fr_FR/mls/medium/fr_FR-mls-medium.onnx"
-          revision = "10eb5c756ae21b759c8344d54aef86f9399ae92d"
-          p = Path(hf_hub_download("rhasspy/piper-voices", prefix, revision=revision))
+          p = Path("fr_FR-mls-medium.onnx")
           assert hashlib.sha256(p.read_bytes()).hexdigest()=="0ed223f78466917f2bae05ee90096ce69ab1fdeb251f55590d0e7422d234e162"
-          config = hf_hub_download("rhasspy/piper-voices", prefix+".json", revision=revision)
-          voice = PiperVoice.load(p, config_path=config)
+          voice = PiperVoice.load(p, config_path=str(p)+".json")
           assert voice.config.espeak_voice == "fr"
           phrases = [
               ("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.",["melodie","velocite","accords","decalage"]),
