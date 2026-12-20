@@ -1,0 +1,130 @@
+name: MUSES French intelligibility recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/muses-french-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - name: Recover actual Mac WAVs from rejected package
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50606016030
+          name: LIBERTY-MUSES-FR-ECOUTE-macOS-ARM64
+          path: rejected-mac
+      - name: Recover actual Windows WAVs from same revision
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50606016030
+          name: LIBERTY-MUSES-FR-ECOUTE-Windows-x64
+          path: rejected-win
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install independent recognition and reference synthesis (CI only)
+        run: python -m pip install faster-whisper==1.2.1 piper-tts==1.4.2
+      - name: Measure rejected exports and screen French speaker candidates
+        shell: bash
+        run: |
+          mkdir -p evidence
+          python -u - <<'PY'
+          import hashlib, json, re, unicodedata, wave
+          from pathlib import Path
+          from faster_whisper import WhisperModel
+          from huggingface_hub import hf_hub_download, snapshot_download
+          from piper import PiperVoice, SynthesisConfig
+          out = Path("evidence")
+          # Independent multilingual recognizer, with a fixed model revision.
+          model_path = snapshot_download("Systran/faster-whisper-small", revision="536b066",
+              allow_patterns=["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "preprocessor_config.json"])
+          asr = WhisperModel(model_path, device="cpu", compute_type="int8", cpu_threads=2)
+          def words(s):
+              s = "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+              return re.findall(r"[a-z0-9]+", s)
+          def distance(a, b):
+              row = list(range(len(b)+1))
+              for i, x in enumerate(a, 1):
+                  nxt = [i]
+                  for j, y in enumerate(b, 1):
+                      nxt.append(min(row[j]+1, nxt[-1]+1, row[j-1]+(x!=y)))
+                  row = nxt
+              return row[-1]
+          assert distance(["a","b"],["a","c"]) == 1
+          assert words("À l’écoute, vélocité !") == ["a","l","ecoute","velocite"]
+          def assess(path, expected, required):
+              # No reference prompt: avoid biasing the recognition toward expected text.
+              auto, info = asr.transcribe(str(path), beam_size=3, condition_on_previous_text=False)
+              auto_text = " ".join(s.text.strip() for s in auto)
+              french, _ = asr.transcribe(str(path), language="fr", beam_size=5, condition_on_previous_text=False)
+              actual = " ".join(s.text.strip() for s in french)
+              truth, got = words(expected), words(actual)
+              wer = distance(truth, got) / len(truth)
+              auto_wer = distance(truth, words(auto_text)) / len(truth)
+              missing = sorted(set(required)-set(got))
+              with wave.open(str(path), "rb") as wav:
+                  seconds = wav.getnframes()/wav.getframerate()
+              record = dict(text=actual, auto_text=auto_text, detected_language=info.language,
+                  language_probability=round(info.language_probability, 4), wer=round(wer, 4),
+                  auto_wer=round(auto_wer, 4), missing_terms=missing, duration=round(seconds, 3),
+                  pass_gate=info.language=="fr" and info.language_probability>=0.60 and wer<=0.15
+                      and auto_wer<=0.20 and not missing and 2<=seconds<=20)
+              print(path, json.dumps(record, ensure_ascii=False), flush=True)
+              return record
+          previous = {}
+          for label in ("mac", "win"):
+              folder = Path("rejected-"+label)
+              expected = (folder/"reference.txt").read_text(encoding="utf-8").strip()
+              previous[label] = {name: assess(folder/(name+".wav"), expected, ["melodie","velocite","accords","decalage"])
+                    for name in ("LUMA","PULSE","ARIA","ATLAS","NEXUS")}
+          (out/"rejected-build-transcripts.json").write_text(json.dumps(previous,ensure_ascii=False,indent=2),encoding="utf-8")
+          # Same licensed MLS model as the shipped package; compare original IDs and alternatives.
+          prefix = "fr/fr_FR/mls/medium/fr_FR-mls-medium.onnx"
+          revision = "10eb5c756ae21b759c8344d54aef86f9399ae92d"
+          p = Path(hf_hub_download("rhasspy/piper-voices", prefix, revision=revision))
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=="0ed223f78466917f2bae05ee90096ce69ab1fdeb251f55590d0e7422d234e162"
+          config = hf_hub_download("rhasspy/piper-voices", prefix+".json", revision=revision)
+          voice = PiperVoice.load(p, config_path=config)
+          assert voice.config.espeak_voice == "fr"
+          phrases = [
+              ("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.",["melodie","velocite","accords","decalage"]),
+              ("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.",["piste","audio","rythme","latence"])
+          ]
+          records = {}
+          # Spread selection across the 125 distinct learned embeddings; don't assume arbitrary IDs are good.
+          for speaker in [0,25,50,75,100,4,9,14,19,29,34,39,44,54,59,64,69,79,84,89,94,104,109,114,119,124]:
+              results = []
+              for i,(phrase,required) in enumerate(phrases):
+                  dest = out/f"speaker-{speaker:03d}-{i+1}.wav"
+                  with wave.open(str(dest),"wb") as w:
+                      voice.synthesize_wav(phrase,w,syn_config=SynthesisConfig(speaker_id=speaker, length_scale=1.0,noise_scale=0.45,noise_w_scale=0.60))
+                  results.append(assess(dest,phrase,required))
+              records[str(speaker)] = results
+              (out/"speaker-screen.json").write_text(json.dumps(records,ensure_ascii=False,indent=2),encoding="utf-8")
+          passing = sorted((int(k) for k,v in records.items() if all(r["pass_gate"] for r in v)),
+                           key=lambda k:(sum(r["wer"]+r["auto_wer"] for r in records[str(k)]),k))
+          result = {"candidate_speakers":passing, "recommended_five":passing[:5], "human_listening":"pending",
+                    "native_packaging":"not_qualified", "rejected_build_all_pass":all(r["pass_gate"] for p in previous.values() for r in p.values())}
+          (out/"recommendation.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
+          print(json.dumps(result,indent=2))
+          if len(passing)<5:
+              raise SystemExit("Fewer than five French speakers passed independent intelligibility gate")
+          PY
+      - name: Upload transcripts and candidate audio even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MUSES-FRENCH-RECOVERY-EVIDENCE-NOT-RELEASE
+          path: evidence/
+          if-no-files-found: warn
