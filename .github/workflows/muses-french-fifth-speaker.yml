@@ -1,4 +1,4 @@
-name: MUSES French fifth speaker tuning
+name: MUSES French repeatability qualification
 on:
   push:
     branches: [main]
@@ -34,7 +34,7 @@ jobs:
               local_dir="asr-weights")
           import os
           version = os.environ["ENGINE_VERSION"]
-          voices = ("gilles",)
+          voices = ("gilles", "tom")
           revision = "f91ed70ea42ea6cd64ed84e69e1d005dade0b9d7" if version=="1.9.2" else "10eb5c756ae21b759c8344d54aef86f9399ae92d"
           for model in voices:
               quality="low" if model=="gilles" else "medium"
@@ -44,7 +44,9 @@ jobs:
               for name in (f"fr_FR-{model}-{quality}.onnx",f"fr_FR-{model}-{quality}.onnx.json","MODEL_CARD"):
                   p=hf_hub_download("rhasspy/piper-voices",prefix+name,revision=revision)
                   shutil.copyfile(p,folder/name)
-              print(model,revision,hashlib.sha256((folder/f"fr_FR-{model}-{quality}.onnx").read_bytes()).hexdigest())
+              digest=hashlib.sha256((folder/f"fr_FR-{model}-{quality}.onnx").read_bytes()).hexdigest()
+              assert digest=={"gilles":"5cd711846720e261c2a176f6924c198a7424d0a75dd4b0a5357a5fb9cb739285","tom":"bf65074ccdeeeeaa832e75edb1c0a513c01c9a972bdf085ff8a6e71ea234fd41"}[model]
+              print(model,revision,digest)
           PY
       - name: Screen alternative French models and runtime versions (network isolated)
         shell: bash
@@ -100,43 +102,47 @@ jobs:
               return record
           phrases = [
               ("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.",["melodie","velocite","accords","decalage"]),
-              ("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.",["piste","audio","rythme","latence"])
+              ("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.",["piste","audio","rythme","latence"]),
+              ("Sélectionnez le couplet, puis ajustez le volume et la durée de la réverbération.",["couplet","volume","duree","reverberation"])
           ]
           records = {}
-          candidates=[(0.25,0.30,0.85),(0.333,0.333,0.9),(0.4,0.4,0.95),(0.5,0.333,0.85),(0.3,0.25,1.0),(0.45,0.4,1.05)]
-          for ns,nw,ls in candidates:
-              model,speaker="gilles",0
+          # Test stochastic variability explicitly, not a single lucky render.
+          candidates=[(0.0,0.0,0.95),(0.15,0.0,0.95),(0.25,0.0,1.0),(0.0,0.15,1.0)]
+          for model in ("gilles","tom"):
+            for ns,nw,ls in candidates:
+              speaker=0
               quality="low" if model=="gilles" else "medium"
-              path = Path("models")/model/f"fr_FR-{model}-{quality}.onnx"
-              cfg = json.loads(Path(str(path)+".json").read_text(encoding="utf-8"))
+              path=Path("models")/model/f"fr_FR-{model}-{quality}.onnx"
+              cfg=json.loads(Path(str(path)+".json").read_text(encoding="utf-8"))
               assert cfg["espeak"]["voice"] in ("fr","fr-fr","fr_FR")
-              assert speaker<cfg.get("num_speakers",1)
-              key=f"gilles-{ns}-{nw}-{ls}"
+              key=f"{model}-{ns}-{nw}-{ls}"
               results=[]
-              for i,(phrase,required) in enumerate(phrases):
-                  dest=out/f"{key}-{i+1}.wav"
-                  # Use the same input text in every engine, with Unicode apostrophe canonicalized.
+              for repeat in range(2):
+                for i,(phrase,required) in enumerate(phrases):
+                  dest=out/f"{key}-{repeat+1}-{i+1}.wav"
                   spoken=unicodedata.normalize("NFC",phrase).replace("’","'")
-                  args=[sys.executable,"-m","piper","--model",str(path),"--output_file",str(dest),
-                        "--length_scale",str(ls),"--noise_scale",str(ns),"--noise_w_scale",str(nw),"--sentence_silence","0.18"]
-                  if cfg.get("num_speakers",1)>1: args += ["--speaker",str(speaker)]
-                  subprocess.run(args,input=(spoken+"\n").encode("utf-8"),check=True,timeout=90)
+                  input_file=out/"input.txt"
+                  input_file.write_text(spoken+"\n",encoding="utf-8")
+                  args=[sys.executable,"-m","piper_tts","-m",str(path),"-f",str(dest),
+                        "--input-file",str(input_file),"--length-scale",str(ls),
+                        "--noise-scale",str(ns),"--noise-w-scale",str(nw),"--sentence-silence","0.18","--speaker","0"]
+                  subprocess.run(args,check=True,timeout=90)
                   results.append(assess(dest,phrase,required))
               records[key]=results
               (out/"speaker-screen.json").write_text(json.dumps(records,ensure_ascii=False,indent=2),encoding="utf-8")
               shutil.copyfile(path.parent/"MODEL_CARD",out/f"{model}-MODEL_CARD.txt")
-          passing = sorted((k for k,v in records.items() if all(r["pass_gate"] for r in v)),
-                           key=lambda k:(sum(r["wer"]+r["auto_wer"] for r in records[k]),k))
-          result = {"engine":version,"candidate_speakers":passing,"recommended_five":passing[:5],"human_listening":"pending","native_packaging":"not_qualified"}
+          passing={model:sorted((k for k,v in records.items() if k.startswith(model+"-") and len(v)==6 and all(r["pass_gate"] for r in v)),
+                                 key=lambda k:(sum(r["wer"]+r["auto_wer"] for r in records[k]),k)) for model in ("gilles","tom")}
+          result={"engine":version,"passing_profiles":passing,"human_listening":"pending","native_packaging":"not_qualified"}
           (out/"recommendation.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
           print(json.dumps(result,indent=2))
-          if not passing:
-              raise SystemExit("No fifth speaker setting passed independent intelligibility gate")
+          if not all(passing.values()):
+              raise SystemExit("No repeatable profile for one or more voices; do not promote")
           PY
       - name: Upload transcripts and candidate audio even on failure
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MUSES-FIFTH-SPEAKER-EVIDENCE-NOT-RELEASE
+          name: MUSES-REPEATABILITY-EVIDENCE-NOT-RELEASE
           path: evidence/
           if-no-files-found: warn
