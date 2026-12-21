@@ -67,7 +67,9 @@ inline bool runVoiceEngineSmoke(){
        neuralVoiceArguments(neural,5,100,input,wav).size()!=0)return fail("neural arguments and Unicode paths");
     auto tuned=neural;tuned.neuralModels[2]=temp.getChildFile("fr_FR-gilles-low.onnx").getFullPathName();
     const auto tunedArgs=neuralVoiceArguments(tuned,2,100,input,wav);
-    if(tunedArgs.size()!=17||std::abs(tunedArgs[8].getDoubleValue()-.9)>1.e-4||tunedArgs[13]!="--noise-scale"||tunedArgs[14]!="0.333"||tunedArgs[15]!="--noise-w-scale"||tunedArgs[16]!="0.333")return fail("Gilles screened articulation settings");
+    if(tunedArgs.size()!=17||std::abs(tunedArgs[8].getDoubleValue()-.95)>1.e-4||tunedArgs[13]!="--noise-scale"||tunedArgs[14]!="0.4"||tunedArgs[15]!="--noise-w-scale"||tunedArgs[16]!="0.4")return fail("Gilles screened articulation settings");
+    const auto slowArgs=neuralVoiceArguments(tuned,2,70,input,wav),fastArgs=neuralVoiceArguments(tuned,2,130,input,wav);
+    if(slowArgs.size()!=17||fastArgs.size()!=17||std::abs(slowArgs[8].getDoubleValue()-.95*100./70.)>1.e-4||std::abs(fastArgs[8].getDoubleValue()-.95*100./130.)>1.e-4)return fail("Gilles articulation speed scaling");
     if(!input.replaceWithText(correct,false,false)||input.loadFileAsString()!=correct)return fail("neural UTF-8 input file");
     neural.piperExe=temp.getChildFile("missing-piper").getFullPathName();
     std::atomic<bool> noCancel{false};
