@@ -20,7 +20,11 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install independent recognition and reference synthesis (CI only)
-        run: python -m pip install faster-whisper==1.2.1 piper-tts==1.9.2 scipy==1.16.3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng
+          espeak-ng --version
+          python -m pip install faster-whisper==1.2.1 onnxruntime==1.23.2 scipy==1.16.3
       - name: Obtain exact public model weights before offline analysis
         shell: bash
         run: |
@@ -51,14 +55,14 @@ jobs:
           from faster_whisper import WhisperModel
           import onnxruntime as ort
           import tiny_frontend as frontend
-          from piper_tts import espeakbridge
-          from piper_tts.phonemize_espeak import EspeakPhonemizer, ESPEAK_LOCK
-          phonemizer=EspeakPhonemizer()
-          # Adapt the existing bundled eSpeak IPA bridge; preserve nasal clusters and stress.
+          # Use the upstream frontend's own IPA tokenization with native eSpeak NG.
+          # The earlier Piper bridge failed to initialize fr-fr before inference.
+          assert shutil.which("espeak-ng"), "eSpeak NG executable unavailable"
+          subprocess.run(["espeak-ng","-q","--ipa","-v","fr-fr","Bonjour"],check=True)
           def espeak_words(piece):
-              with ESPEAK_LOCK:
-                  espeakbridge.set_voice('fr-fr')
-                  clauses=espeakbridge.get_phonemes(piece)
+              ipa=subprocess.run(["espeak-ng","-q","--ipa","-v","fr-fr",piece],check=True,
+                  capture_output=True,text=True,encoding="utf-8").stdout
+              clauses=[(ipa,None,None)]
               words=[]
               for ipa,_,_ in clauses:
                   for word in re.sub(r'\([^)]*\)','',ipa).split():
@@ -119,7 +123,8 @@ jobs:
               return record
           phrases = [
               ("À quatre temps, j’écoute la mélodie. Réglez la vélocité, les trois accords et le décalage. Le projet est prêt.",["melodie","velocite","accords","decalage"]),
-              ("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.",["piste","audio","rythme","latence"])
+              ("Bonjour, enregistrez une piste audio. Écoutez le rythme et réglez la latence du moteur sonore.",["piste","audio","rythme","latence"]),
+              ("Sélectionnez le couplet, puis ajustez le volume et la durée de la réverbération.",["couplet","volume","duree","reverberation"])
           ]
           records={}
           for sid,key in enumerate(metadata["voices"]):
