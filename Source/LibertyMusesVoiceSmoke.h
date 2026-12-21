@@ -70,6 +70,12 @@ inline bool runVoiceEngineSmoke(){
     if(tunedArgs.size()!=17||std::abs(tunedArgs[8].getDoubleValue()-.95)>1.e-4||tunedArgs[13]!="--noise-scale"||tunedArgs[14]!="0.4"||tunedArgs[15]!="--noise-w-scale"||tunedArgs[16]!="0.4")return fail("Gilles screened articulation settings");
     const auto slowArgs=neuralVoiceArguments(tuned,2,70,input,wav),fastArgs=neuralVoiceArguments(tuned,2,130,input,wav);
     if(slowArgs.size()!=17||fastArgs.size()!=17||std::abs(slowArgs[8].getDoubleValue()-.95*100./70.)>1.e-4||std::abs(fastArgs[8].getDoubleValue()-.95*100./130.)>1.e-4)return fail("Gilles articulation speed scaling");
+    tuned.neuralModels[2]=temp.getChildFile("fr_FR-tom-medium.onnx").getFullPathName();
+    const auto tomArgs=neuralVoiceArguments(tuned,2,100,input,wav);
+    if(tomArgs.size()!=17||std::abs(tomArgs[8].getDoubleValue()-.95)>1.e-4||tomArgs[14]!="0.0"||tomArgs[16]!="0.0")return fail("TOM repeatable articulation profile");
+    tuned.neuralModels[2]=temp.getChildFile("fr_FR-tiny-voca.onnx").getFullPathName();tuned.neuralSpeakers[2]=1;
+    const auto tinyArgs=neuralVoiceArguments(tuned,2,100,input,wav);
+    if(tinyArgs.size()!=13||tinyArgs[10]!="1"||std::abs(tinyArgs[8].getDoubleValue()-1.)>1.e-4)return fail("Tiny-Voca French speaker mapping");
     if(!input.replaceWithText(correct,false,false)||input.loadFileAsString()!=correct)return fail("neural UTF-8 input file");
     neural.piperExe=temp.getChildFile("missing-piper").getFullPathName();
     std::atomic<bool> noCancel{false};
@@ -138,7 +144,7 @@ inline bool runVoiceEngineSmoke(){
         juce::StringArray speakers;
         for(int p=0;p<(qaAudio.isNotEmpty()?2:1);++p)for(auto id:identities){
             const auto render=synthesizeMuse(id.id,100,noCancel,p==0?passage:passage2,{},real);
-            if(!render.neural||!render.pcm||(render.sampleRate!=16000.&&render.sampleRate!=22050.&&render.sampleRate!=44100.)||render.voiceCount!=5||render.pcm->getNumSamples()<render.sampleRate||
+            if(!render.neural||!render.pcm||(render.sampleRate!=16000.&&render.sampleRate!=22050.&&render.sampleRate!=24000.&&render.sampleRate!=44100.)||render.voiceCount!=5||render.pcm->getNumSamples()<render.sampleRate||
                render.pcm->getMagnitude(0,render.pcm->getNumSamples())<=1.e-6f||render.pcm->getMagnitude(0,render.pcm->getNumSamples())>.76f){
                 std::fprintf(stderr,"MUSES PIPER: %s\n",render.error.toRawUTF8());return fail("actual neural PCM");
             }

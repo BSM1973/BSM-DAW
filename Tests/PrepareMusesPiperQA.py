@@ -30,7 +30,7 @@ REVISION = "f91ed70ea42ea6cd64ed84e69e1d005dade0b9d7"
 REPO = f"https://huggingface.co/rhasspy/piper-voices/resolve/{REVISION}/"
 VOICE_MAP = (
     ("LUMA", "fr_FR-siwis-medium", 0, 22050),
-    ("PULSE", "fr_FR-gilles-low", 0, 16000),
+    ("PULSE", "fr_FR-tiny-voca", 1, 24000),
     ("ARIA", "fr_FR-upmc-medium", 0, 22050),
     ("ATLAS", "fr_FR-upmc-medium", 1, 22050),
     ("NEXUS", "fr_FR-tom-medium", 0, 44100),
@@ -188,7 +188,9 @@ def main():
          f"pyinstaller=={PYINSTALLER_VERSION}"], timeout=300)
     # The independent helper uses the already-qualified upstream CLI.
     entry = root / "muses_voice_entry.py"
-    entry.write_text("from piper_tts.__main__ import main\nif __name__ == '__main__':\n    main()\n", encoding="utf-8")
+    shutil.copy2(Path(__file__).with_name("MusesVoiceEntry.py"), entry)
+    tiny_source = "https://raw.githubusercontent.com/DanielSuncost/tiny-voca-fr/4cc26ab23d934e3d33796eb06bf11f23f4c9ab34/"
+    download_https(tiny_source + "src/tiny_voca/text.py", root / "tiny_frontend.py", 1_000_000)
     pyinstaller = [python, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir",
                    "--name", "MusesVoice", "--distpath", root / "dist", "--workpath", root / "work",
                    "--specpath", root, "--collect-all", "piper_tts", "--collect-all", "onnxruntime"]
@@ -197,12 +199,29 @@ def main():
     run([*pyinstaller, entry], timeout=420)
     shutil.move(str(root / "dist" / "MusesVoice"), str(stage / "runtime"))
     install_source_notices(python, root, stage / "Notices")
+    shutil.copy2(root / "tiny_frontend.py", stage / "Notices" / "source" / "tiny_frontend.py")
+    download_https(tiny_source + "LICENSE", stage / "Notices" / "tiny-voca-LICENSE.txt", 100_000)
     # Companion hashes and sizes from the same immutable upstream catalog.
     catalog_file = root / "voices.json"
     fetch(catalog_file, "voices.json", 4_000_000)
     catalog = json.loads(catalog_file.read_text(encoding="utf-8"))
     models = {}
     for identity, key, speaker, rate in VOICE_MAP:
+        if key == "fr_FR-tiny-voca":
+            base = "https://huggingface.co/DanielSuncost/tiny-voca-fr/resolve/d64bedcddfbe06f6d7f74f127fef29499a58e0c0/"
+            download_https(base+"onnx/model.onnx", voice/(key+".onnx"), 100_000_000,
+                           "698249cf63768ecd6011d9ddc4137ed16b4d2856a3bc3ba1ab7e1e4e153fc727")
+            meta = voice/(key+".onnx.json")
+            download_https(base+"onnx/model.json", meta, 1_048_576)
+            config = json.loads(meta.read_text(encoding="utf-8"))
+            if list(config["voices"]) != ["FR_F1", "FR_M1"] or speaker != 1 or rate != 24000:
+                raise RuntimeError("Unexpected alternative French ONNX catalog")
+            config.update(engine="tiny-voca-fr-onnx", language={"code":"fr_FR"},
+                          espeak={"voice":"fr"}, num_speakers=2, audio={"sample_rate":24000})
+            meta.write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding="utf-8")
+            download_https(base+"README.md", voice/(key+"-MODEL_CARD.txt"), 128_000)
+            models[key]=config
+            continue
         record = catalog[key]
         if record["language"]["code"]!="fr_FR" or not 0<=speaker<record["num_speakers"]:
             raise RuntimeError(f"Unexpected French catalog entry: {key}")
@@ -231,7 +250,7 @@ def main():
         "LIBERTY MUSES — pack français multimodèle v2 (qualification privée)\n\n"
         "Chaque modèle conserve sa carte originale et ses références de licence. "
         "Ne séparez pas ces fichiers du paquet MusesVoice. "
-        "PULSE : débit de base 0,95 ; paramètres de bruit 0,4 / 0,4, profil présélectionné ; qualification native requise. "
+        "PULSE : modèle français Tiny-Voca ONNX, locuteur FR_M1 ; qualification native requise. NEXUS : profil stable, bruit nul. "
         "La validation technique ne vaut pas validation physique ou autorisation de distribution commerciale.\n\n"
         +"\n".join(f"{name} : {key}, locuteur {num}, {rate} Hz" for name,key,num,rate in VOICE_MAP)
         +f"\n\nRévision originale : {REPO}\n"
@@ -273,6 +292,15 @@ def main():
     with wave.open(str(probe), "rb") as wav:
         if wav.getframerate() != 22050 or wav.getnframes() < 22050:
             raise RuntimeError("Integrated helper did not generate valid native PCM")
+    # Exercise the new portable French branch before the native DAW suite.
+    tiny_model = destination / "voices" / "fr_FR-tiny-voca.onnx"
+    tiny_probe = root / "probe-tiny.wav"
+    run([helper, "-m", tiny_model, "-f", tiny_probe, "--input-file", phrase,
+         "--length-scale", "1.0", "--speaker", "1", "--sentence-silence", "0.18"],
+        cwd=audio, env=local_env, timeout=60)
+    with wave.open(str(tiny_probe), "rb") as wav:
+        if wav.getframerate() != 24000 or wav.getnframes() < 24000:
+            raise RuntimeError("Integrated alternative French helper did not generate valid native PCM")
     if os.environ.get("GITHUB_ENV"):
         with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as file:
             file.write("LIBERTY_MUSES_REQUIRE_BUNDLE=1\n")
