@@ -92,3 +92,13 @@ Cette étape ne déclare ni la régression Windows corrigée en CI ni la
 qualification physique BASE réussie avant l'obtention des résultats.
 Les tests locaux de provenance et du verrou sont reproductibles sans
 matériel ; ils ne sont pas un build natif.
+
+## 21 décembre 2026 — entrée en MASTER APPROVAL / MUSES
+
+- L'opérateur Didier a confirmé : les cinq voix MUSES fonctionnent, après réception de l'archive macOS ARM64 `17422993031` (run `50763180972`, révision `34b92eb5377ca74ccfb3ac34a93ecdf514ff9e63`). Cette confirmation concerne l'écoute de cette application native Preview ; elle ne constitue pas un rapport d'endurance ou une attestation de l'édition BASE sur les deux plateformes.
+- Ce run a réussi les 20 contrôles indépendants (rapport `17422933000`) et les jobs natifs macOS et Windows. PULSE a réussi cette exécution après des échecs antérieurs ; ne pas masquer une nouvelle régression. Le modèle alternatif reste un essai non intégré.
+- Le run BASE `50755793751` (révision `cde28608ecab29503d6a6b391f0f0bfa48cdfa88`) est vert sur les deux plateformes, mais il n'a pas exécuté cette transcription indépendante de l'édition BASE.
+- Pour MASTER APPROVAL, le workflow BASE exporte maintenant les 20 WAV natifs et les soumet au même contrôle indépendant hors réseau que la Preview, sans assouplir les seuils. Les deux candidats BASE, leurs empreintes et leurs provenances ne sont promus sous le nom Master-Candidate-MUSES-QA qu'après succès des deux suites CTest et du contrôle vocal. Ce nom signifie candidat à examiner, pas approbation finale.
+- La revue physique du binaire BASE livré et la revue des licences et notices des dépendances/modèles vocaux redistribués restent nécessaires avant toute publication commerciale. Les résultats matériels antérieurs déclarés ne sont pas transformés en rapports vérifiés.
+
+Aucun changement DSP, moteur de voix ou édition commerciale, aucun tag, aucune notarisation, aucune publication. Le statut de provenance `MASTER_APPROVAL=NOT_GRANTED` est conservé jusqu'à la validation explicite du candidat BASE exact.

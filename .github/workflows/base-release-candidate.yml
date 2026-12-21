@@ -10,6 +10,8 @@ on:
       - 'Scripts/base_candidate_provenance.py'
       - 'Tests/BaseCandidateProvenanceSmoke.py'
       - 'Tests/PrepareMusesPiperQA.py'
+      - 'Tests/QualifyMusesNativeSpeech.py'
+      - 'Tests/AnalyzeMusesListening.py'
       - 'CMakeLists.txt'
       - 'cmake/LibertyDependencyLock.json'
       - 'Source/**'
@@ -42,13 +44,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Embed and validate MUSES offline voice pack in BASE
+      - name: Embed and render MUSES offline voice pack in BASE
         run: |
-          python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty'
+          python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty' --listening
           codesign --force --deep --sign - 'build-base/BSM_DAW_artefacts/Release/Liberty.app'
           codesign --verify --deep --strict 'build-base/BSM_DAW_artefacts/Release/Liberty.app'
       - name: Run BASE CTest suite (no physical certification)
         run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
+      - name: Measure native listening WAVs from BASE
+        run: python Tests/AnalyzeMusesListening.py "${{ runner.temp }}/liberty-piper-qa/Ecoute"
       - name: Verify and package ad-hoc signed BASE candidate
         run: |
           set -euo pipefail
@@ -75,6 +79,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BASE-MUSES-FR-ECOUTE-macOS-ARM64
+          path: ${{ runner.temp }}/liberty-piper-qa/Ecoute/
+          if-no-files-found: error
+
   base-windows:
     name: BASE Windows x64 (no preview)
     if: github.ref == 'refs/heads/main'
@@ -91,10 +101,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Embed and validate MUSES offline voice pack in BASE
-        run: python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.exe'
+      - name: Embed and render MUSES offline voice pack in BASE
+        run: python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.exe' --listening
       - name: Run BASE CTest suite (no physical certification)
         run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
+      - name: Measure native listening WAVs from BASE
+        run: python Tests/AnalyzeMusesListening.py "${{ runner.temp }}/liberty-piper-qa/Ecoute"
       - name: Verify and package unsigned BASE candidate
         shell: pwsh
         run: |
@@ -117,3 +129,70 @@ jobs:
           path: dist-base/
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BASE-MUSES-FR-ECOUTE-Windows-x64
+          path: ${{ runner.temp }}/liberty-piper-qa/Ecoute/
+          if-no-files-found: error
+
+  intelligibility:
+    name: BASE MASTER candidate - independent French speech gate (20 WAVs)
+    needs: [base-macos, base-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      HF_HUB_DISABLE_XET: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install faster-whisper==1.2.1 scipy==1.16.3
+      - name: Fetch pinned public recognition model
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download("Systran/faster-whisper-small",revision="536b0662742c02347bc0e980a01041f333bce120",
+              allow_patterns=["config.json","model.bin","tokenizer.json","vocabulary.txt","preprocessor_config.json"],
+              local_dir="asr-weights")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: BASE-MUSES-FR-ECOUTE-macOS-ARM64
+          path: candidate-mac
+      - uses: actions/download-artifact@v4
+        with:
+          name: BASE-MUSES-FR-ECOUTE-Windows-x64
+          path: candidate-win
+      - name: Transcribe actual native speech offline without reference prompting
+        run: |
+          mkdir -p evidence
+          sudo -n unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- env PYTHONUTF8=1 "$(command -v python)" -u Tests/QualifyMusesNativeSpeech.py
+      - name: Upload independent recognition evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BASE-MUSES-NATIVE-INTELLIGIBILITY-REPORT
+          path: evidence/
+          if-no-files-found: warn
+      - name: Download Mac candidate only after speech gate passes
+        uses: actions/download-artifact@v4
+        with:
+          name: Liberty-BASE-Candidate-macOS-arm64
+          path: mac-qualified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-BASE-Master-Candidate-MUSES-QA-macOS-arm64
+          path: mac-qualified/
+          if-no-files-found: error
+      - name: Download Windows candidate only after speech gate passes
+        uses: actions/download-artifact@v4
+        with:
+          name: Liberty-BASE-Candidate-Windows-x64
+          path: win-qualified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-BASE-Master-Candidate-MUSES-QA-Windows-x64
+          path: win-qualified/
+          if-no-files-found: error
