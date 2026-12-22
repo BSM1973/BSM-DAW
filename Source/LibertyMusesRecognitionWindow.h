@@ -44,7 +44,7 @@ public:
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff53cddd));g.setFont(18.f);
         g.drawText(juce::String::fromUTF8("MUSES — RECONNAISSANCE VOCALE"),12,8,getWidth()-24,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("8 secondes maximum. Coupez le monitoring. Whisper est intégré. Les commandes nécessitent une confirmation."),12,40,getWidth()-24,45,juce::Justification::centredLeft,3);
+        g.drawFittedText(utf8("60 secondes maximum. Coupez le monitoring. Whisper est intégré. Les commandes nécessitent une confirmation."),12,40,getWidth()-24,45,juce::Justification::centredLeft,3);
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(78);
@@ -97,7 +97,7 @@ private:
         int rank=0;for(int i=0;i<selected.physical;++i)if(mask[i])++rank;
         if(rank!=selected.compact||!capture.prepare(selected,current->getCurrentSampleRate())){setStatus(utf8("Entrée ou fréquence incompatible."));return;}
         pendingCommand=SpokenCommand::None;transcript.clear();recordingDevice=current;
-        deadline=juce::Time::getMillisecondCounterHiRes()+8500.;
+        deadline=juce::Time::getMillisecondCounterHiRes()+61000.;
         device.addAudioCallback(&capture);attached=true;setStatus(utf8("● MICRO ACTIF — parlez maintenant"));refresh();
     }
     void detach(){if(attached){capture.disarm();device.removeAudioCallback(&capture);attached=false;}recordingDevice=nullptr;}
@@ -122,7 +122,7 @@ private:
             if(!canListen||!canListen()||device.getCurrentAudioDevice()!=recordingDevice||capture.failed()){
                 cancel();setStatus(utf8("Écoute interrompue : transport, monitoring ou périphérique."));
             }else if(capture.full()||juce::Time::getMillisecondCounterHiRes()>=deadline)complete();
-            else setStatus(utf8("● MICRO ACTIF — ")+juce::String(capture.seconds(),1)+" / 8 s");
+            else setStatus(utf8("● MICRO ACTIF — ")+juce::String(capture.seconds(),1)+" / 60 s");
         }
         if(future.valid()&&future.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{

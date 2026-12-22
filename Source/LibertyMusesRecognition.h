@@ -36,12 +36,15 @@ inline int resolveMicChannel(MicSelection s,int provided)noexcept{
     if(provided==s.active)return s.compact;
     return -1;
 }
+inline constexpr int defaultListenSeconds=60, minListenSeconds=30, maxListenSeconds=120;
+inline int boundedListenSeconds(int seconds) noexcept{return std::clamp(seconds,minListenSeconds,maxListenSeconds);}
 struct CapturedSpeech{std::vector<float> samples;double rate=0.;};
 class MicCapture final:public juce::AudioIODeviceCallback{
 public:
-    bool prepare(MicSelection s,double sampleRate){
+    bool prepare(MicSelection s,double sampleRate,int duration=defaultListenSeconds){
         if(!std::isfinite(sampleRate)||sampleRate<16000.||sampleRate>192000.||resolveMicChannel(s,s.total)<0)return false;
-        selection=s;rate=sampleRate;samples.assign(size_t(sampleRate*8.),0.f);
+        selection=s;rate=sampleRate;samples.assign(size_t(sampleRate*boundedListenSeconds(duration)),0.f);
+        frameSize=size_t(sampleRate/50.);frameCount=0;frameEnergy=0.;voicedFrames=0;firstVoice.store(0);lastVoice.store(0);speechDetected.store(false);level.store(0.f);
         written.store(0);invalid.store(false);armed.store(true,std::memory_order_release);return true;
     }
     void audioDeviceAboutToStart(juce::AudioIODevice* device)override{
@@ -57,8 +60,29 @@ public:
         const int ch=resolveMicChannel(selection,nInputs);
         if(!inputs||ch<0||!inputs[ch]){invalid.store(true);return;}
         const size_t start=written.load(std::memory_order_relaxed),n=std::min(size_t(count),samples.size()-start);
-        for(size_t i=0;i<n;++i){const float x=inputs[ch][i];samples[start+i]=std::isfinite(x)?std::clamp(x,-1.f,1.f):0.f;}
+        for(size_t i=0;i<n;++i){
+            const float x=inputs[ch][i];const float v=std::isfinite(x)?std::clamp(x,-1.f,1.f):0.f;samples[start+i]=v;
+            frameEnergy+=double(v)*v;
+            if(++frameCount>=frameSize){
+                const float rms=float(std::sqrt(frameEnergy/double(frameCount)));level.store(rms,std::memory_order_relaxed);
+                if(rms>=.006f){
+                    if(!firstVoice.load())firstVoice.store(start+i+1);
+                    if(voicedFrames<8)++voicedFrames;
+                    if(voicedFrames>=8)speechDetected.store(true);
+                    lastVoice.store(start+i+1);
+                }else if(!speechDetected.load()&&voicedFrames>0){--voicedFrames;if(!voicedFrames)firstVoice.store(0);}
+                frameEnergy=0.;frameCount=0;
+            }
+        }
         written.store(start+n,std::memory_order_release);
+    }
+    bool heardSpeech()const noexcept{return speechDetected.load();}
+    float inputLevel()const noexcept{return level.load(std::memory_order_relaxed);}
+    // Require 160 ms of speech, then two seconds of silence. No end-of-turn
+    // on initial silence; the selected bounded duration remains the hard cap.
+    bool endOfSpeech()const noexcept{
+        const auto count=written.load(std::memory_order_acquire),last=lastVoice.load();
+        return heardSpeech()&&count>=last&&double(count-last)>=rate*2.;
     }
     bool full()const noexcept{return written.load(std::memory_order_acquire)>=samples.size();}
     bool failed()const noexcept{return invalid.load();}
@@ -66,19 +90,26 @@ public:
     void disarm()noexcept{armed.store(false,std::memory_order_release);}
     // Call only AFTER removeAudioCallback has synchronized with the device.
     CapturedSpeech take(){disarm();samples.resize(written.load());return {std::move(samples),rate};}
+    CapturedSpeech takeVoice(){
+        auto audio=take();const auto pad=size_t(rate*.5),first=firstVoice.load(),last=lastVoice.load();
+        const auto end=std::min(audio.samples.size(),last+pad),begin=std::min(end,first>pad?first-pad:0);
+        audio.samples.resize(end);audio.samples.erase(audio.samples.begin(),audio.samples.begin()+begin);return audio;
+    }
     void discard(){disarm();samples.clear();written.store(0);}
 private:
     MicSelection selection;double rate=0.;
     std::vector<float> samples;
-    std::atomic<size_t> written{0};
+    std::atomic<size_t> written{0},firstVoice{0},lastVoice{0};
+    size_t frameSize=0,frameCount=0;double frameEnergy=0.;int voicedFrames=0;
+    std::atomic<bool> speechDetected{false};std::atomic<float> level{0.f};
     std::atomic<bool> armed{false},invalid{false};
 };
 // Write bounded mono 16 kHz PCM for whisper-cli, with averaging during
 // downsampling. Temporary data never enters the song or recording library.
 inline bool writeSpeechWav(const juce::File& file,const CapturedSpeech& audio){
-    if(!std::isfinite(audio.rate)||audio.rate<16000.||audio.rate>192000.||audio.samples.empty()||audio.samples.size()>size_t(audio.rate*8.))return false;
+    if(!std::isfinite(audio.rate)||audio.rate<16000.||audio.rate>192000.||audio.samples.empty()||audio.samples.size()>size_t(audio.rate*maxListenSeconds))return false;
     const auto frames=static_cast<int>(std::floor(double(audio.samples.size())*16000./audio.rate));
-    if(frames<4000||frames>128000)return false;
+    if(frames<4000||frames>16000*maxListenSeconds)return false;
     double sum=0.;
     for(float x:audio.samples){if(!std::isfinite(x))return false;sum+=double(x)*x;}
     if(std::sqrt(sum/audio.samples.size())<.001)return false;
@@ -117,13 +148,13 @@ inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File&
     if(!child.start(juce::StringArray{exe.getFullPathName(),"-m",model.getFullPathName(),"-f",wav.getFullPathName(),"-l","fr","-nt","-otxt","-of",prefix.getFullPathName(),"-t","4"},0)){
         result.error=utf8("Impossible de lancer whisper-cli.");return result;
     }
-    if(!waitSpeechProcess(child,cancel,60000)){
+    if(!waitSpeechProcess(child,cancel,300000)){
         result.cancelled=cancel.load();if(!result.cancelled)result.error=utf8("Reconnaissance trop longue.");return result;
     }
     if(cancel.load()){result.cancelled=true;return result;}
     const auto transcript=dir.getChildFile("transcript.txt");
     if(child.getExitCode()!=0||!transcript.existsAsFile()||transcript.getSize()>16384){result.error=utf8("Reconnaissance locale impossible : vérifiez le modèle.");return result;}
-    result.text=transcript.loadFileAsString().trim().substring(0,1000);
+    result.text=transcript.loadFileAsString().trim().substring(0,2400);
     if(result.text.isEmpty())result.error=utf8("Aucune parole reconnue.");
     return result;
 }

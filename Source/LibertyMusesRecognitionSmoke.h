@@ -28,6 +28,30 @@ inline bool runRecognitionSmoke(){
     if(!reader||reader->sampleRate!=16000.||reader->lengthInSamples!=16000||reader->numChannels!=1)return fail("WAV header");
     juce::AudioBuffer<float> decoded(1,16000);
     if(!reader->read(&decoded,0,16000,0,true,false)||std::abs(decoded.getSample(0,100)-.2f)>.001f)return fail("WAV sample value");
+    // Real capture path: initial silence must not finish the turn; short
+    // pauses are tolerated; a long spoken turn survives the old 8 s limit.
+    MicCapture longCapture;
+    if(boundedListenSeconds(1)!=30||boundedListenSeconds(200)!=120||defaultListenSeconds!=60||
+        !longCapture.prepare({0,0,1,1},16000.,30))return fail("natural duration bounds");
+    std::vector<float> silence(16000,0.f),spoken(16000,.04f);
+    const float* quiet[]={silence.data()};const float* loud[]={spoken.data()};
+    auto push=[&](const float* const* channel){longCapture.audioDeviceIOCallbackWithContext(channel,1,nullptr,0,16000,{});};
+    for(int i=0;i<3;++i)push(quiet);
+    if(longCapture.endOfSpeech()||longCapture.heardSpeech())return fail("natural initial silence");
+    for(int i=0;i<12;++i)push(loud);
+    push(quiet);if(longCapture.endOfSpeech())return fail("natural short pause");
+    for(int i=0;i<10;++i)push(loud);
+    push(quiet);push(quiet);
+    if(!longCapture.endOfSpeech()||longCapture.full()||!longCapture.heardSpeech())return fail("natural end of speech");
+    auto longPcm=longCapture.takeVoice();
+    const auto longWav=dir.getChildFile("long.wav");
+    if(longPcm.samples.size()<size_t(16000*22)||!writeSpeechWav(longWav,longPcm)||longWav.getSize()<=32044*8)return fail("natural long WAV");
+    if(!longCapture.prepare({0,0,1,1},16000.,120))return fail("120 second allocation");
+    for(int i=0;i<120;++i)push(loud);
+    if(!longCapture.full()||longCapture.seconds()!=120.)return fail("120 second hard cap");
+    const auto maxPcm=longCapture.take();
+    if(maxPcm.samples.size()!=1920000||!writeSpeechWav(dir.getChildFile("120s.wav"),maxPcm))return fail("120 second WAV");
+    std::printf("MUSES NATURAL: 30/60/120 s bounds, silence endpoint, pauses and long PCM passed\n");
     std::fill(pcm.samples.begin(),pcm.samples.end(),0.f);
     if(writeSpeechWav(dir.getChildFile("silent.wav"),pcm))return fail("silence rejection");
     std::atomic<bool> cancelled{true};

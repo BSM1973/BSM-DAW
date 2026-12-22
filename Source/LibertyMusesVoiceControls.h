@@ -7,7 +7,7 @@ public:
         speak.setButtonText(utf8("Écouter la MUSE"));stopButton.setButtonText("Stop voix");
         speak.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff22303d));
         for(auto* b:{&speak,&stopButton})addAndMakeVisible(*b);
-        recognize.setButtonText("Microphone");addChildComponent(recognize);
+        recognize.setButtonText("Commandes");addChildComponent(recognize);
         dialogue.setButtonText("Dialoguer");addChildComponent(dialogue);
         volume.setRange(0,100,1);volume.setValue(70,juce::dontSendNotification);
         speed.setRange(70,130,5);speed.setValue(100,juce::dontSendNotification);

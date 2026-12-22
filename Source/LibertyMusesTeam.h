@@ -31,7 +31,7 @@ struct TeamTurn{Muse speaker=Muse::Luma;juce::String answer;};
 struct TeamResult{std::vector<TeamTurn> turns;juce::String error;bool cancelled=false;};
 template<class Ask> TeamResult runTeam(DialogueContext context,const TeamPlan& plan,
     std::vector<DialogueTurn> shared,juce::String question,const std::atomic<bool>& cancel,Ask ask){
-    TeamResult result;question=question.trim().substring(0,800);
+    TeamResult result;question=question.trim().substring(0,2400);
     if(plan.size<1||plan.size>3||question.isEmpty()){result.error=utf8("Discussion invalide.");return result;}
     juce::String previous;
     for(int n=0;n<plan.size;++n){
@@ -40,7 +40,7 @@ template<class Ask> TeamResult runTeam(DialogueContext context,const TeamPlan& p
         auto prompt=question;
         if(previous.isNotEmpty()){
             // Retain original question and the actual preceding response.
-            prompt=question.substring(0,350)+utf8("\nAutres MUSES : ")+previous.substring(0,300)+utf8("\nComplète ou nuance leur conseil, sans répétition.");
+            prompt=question.substring(0,1750)+utf8("\nAutres MUSES : ")+previous.substring(0,300)+utf8("\nComplète ou nuance leur conseil, sans répétition.");
         }
         auto reply=ask(dialogueRequest(context,shared,prompt),cancel);
         if(reply.cancelled||cancel.load()){result.cancelled=true;result.turns.clear();return result;}

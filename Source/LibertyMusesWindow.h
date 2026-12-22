@@ -21,7 +21,7 @@ public:
         panel->setPreviewStatusCallbacks([this]{return preview.isPreparing();},[this]{return preview.takeError();});
         panel->setVoiceCallbacks([this](Muse m,int speed){voice.start(m,speed);},[this]{voice.stop();},[this]{return voice.poll();},[this](float gain){voice.setGain(gain);});
         panel->setRecognitionRequest([this]{showRecognition(false);});
-        panel->setDialogueRequest([this]{showDialogue({});});
+        panel->setDialogueRequest([this]{showDialogue({},true);});
         panel->setSpecialistRequest([this](Muse m){showSpecialist(m);});
         setUsingNativeTitleBar(true);
         setContentOwned(panel.release(),true);
@@ -50,7 +50,7 @@ private:
         specialist=std::make_unique<SpecialistWindow>(museName(m)+" - "+specialistAction(m),content.release(),[this]{setVisible(true);toFront(true);});
         specialist->setVisible(true);specialist->toFront(true);
     }
-    void showDialogue(juce::String question){
+    void showDialogue(juce::String question,bool startVoice=false){
         const bool spoken=question.isNotEmpty();
         auto* panel=dynamic_cast<Panel*>(getContentComponent());if(!panel)return;
         const auto ctx=panel->dialogueContext(bool(selectedKit&&selectedKit()));
@@ -60,9 +60,8 @@ private:
         if(!conversation)conversation=std::make_unique<DialogueWindow>(voice,
             [this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent())){auto ctx=p->dialogueContext(bool(selectedKit&&selectedKit()));if(projectFacts)ctx.project=projectFacts();return ctx;}return DialogueContext{};},
             safeToListen,[this]{setVisible(true);toFront(true);},[this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent()))return p->dialogueReducedMotion();return true;},&audioDevice,phraseInsert,insertAll,insertSong,audioProvider,prePostControls);
-        conversation->setMicRequest([this]{showRecognition(true);});
         conversation->configure(ctx.muse,speed,question);
-        conversation->setVisible(true);conversation->toFront(true);if(spoken)conversation->submitRecognized();
+        conversation->setVisible(true);conversation->toFront(true);if(spoken)conversation->submitRecognized();else if(startVoice)conversation->startNatural();
     }
     void showRecognition(bool fromDialogue){
         if(!safeToListen||!safeToListen()){

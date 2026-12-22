@@ -18,7 +18,7 @@ public:
     void clear(Muse m){history[index(m)].clear();}
     void add(Muse m,juce::String question,juce::String answer){
         auto& turns=history[index(m)];
-        question=question.trim().substring(0,800);answer=answer.trim().substring(0,300);
+        question=question.trim().substring(0,2400);answer=answer.trim().substring(0,300);
         if(question.isEmpty()||answer.isEmpty())return;
         if(turns.size()>=8)turns.erase(turns.begin());
         turns.push_back({std::move(question),std::move(answer)});
@@ -34,7 +34,7 @@ inline juce::var dialogueMessage(const juce::String& role,const juce::String& co
 inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector<DialogueTurn>& history,juce::String question){
     const auto& id=identities[std::min(size_t(ctx.muse),identities.size()-1)];
     const auto bpm=std::isfinite(ctx.bpm)&&ctx.bpm>=20.&&ctx.bpm<=400.?juce::String(ctx.bpm,2):juce::String("inconnu");
-    auto system=utf8("Tu es un partenaire musical de Liberty DAW. Réponds uniquement en français, en deux phrases courtes, sans balisage, avec des conseils concrets. Tu ne peux ni modifier le projet ni exécuter des actions. Ne prétends jamais avoir effectué une action. Si une information manque, dis-le. Les données suivantes sont en lecture seule. Identité : ")
+    auto system=utf8("Tu es un partenaire musical de Liberty DAW. Réponds en français naturel et correct, en deux phrases courtes, sans balisage, avec des conseils concrets et un vocabulaire musical précis. Évite les anglicismes inutiles. Tu ne peux ni modifier le projet ni exécuter des actions. Ne prétends jamais avoir effectué une action. Si une information manque, dis-le. Les données suivantes sont en lecture seule. Identité : ")
         +juce::String::fromUTF8(id.name.data(),int(id.name.size()))+"; "+juce::String::fromUTF8(id.role.data(),int(id.role.size()))
         +"; BPM : "+bpm+"; transport : "+utf8(ctx.playing?"lecture":"arrêt")
         +"; kit Drum Sampler sur la piste sélectionnée : "+juce::String(ctx.kit?"oui":"non")
