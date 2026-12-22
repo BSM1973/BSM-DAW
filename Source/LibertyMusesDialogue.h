@@ -138,17 +138,26 @@ inline DialogueResult askLocalModel(const juce::String& body,const std::atomic<b
     if(dir.createDirectory().failed()){result.error=utf8("Dossier temporaire indisponible.");return result;}
     const auto request=dir.getChildFile("prompt.txt");
     if(!request.replaceWithText(prompt,false,false)){result.error=utf8("Requête locale indisponible.");return result;}
+    // In the pinned llama.cpp revision, generated tokens use LOG() on stdout.
+    // --log-disable pauses that same logger and silently discards the answer.
+    // Keep stdout enabled and separate from diagnostic stderr (which may contain private context).
     juce::ChildProcess child;
     if(!child.start(juce::StringArray{interactionExecutable(root,"llama-cli").getFullPathName(),"-m",bundledDialogueModel(root).getFullPathName(),
-        "-f",request.getFullPathName(),"-n","100","-c","8192","-t","4","-ngl","0","--temp","0.2","--seed","42","--no-display-prompt","--no-conversation","--simple-io","--no-warmup","--log-disable"},juce::ChildProcess::wantStdOut)){
+        "-f",request.getFullPathName(),"-n","100","-c","8192","-t","4","-ngl","0","--temp","0.2","--seed","42","--no-display-prompt","--no-conversation","--simple-io","--no-warmup"},juce::ChildProcess::wantStdOut)){
         result.error=utf8("Impossible de lancer le moteur conversationnel intégré.");return result;
     }
     if(!waitSpeechProcess(child,cancel,120000)||cancel.load()){
         result.cancelled=cancel.load();if(!result.cancelled)result.error=utf8("Le moteur local ne répond pas à temps.");return result;
     }
     auto answer=child.readAllProcessOutput().trim();
-    if(child.getExitCode()!=0||answer.isEmpty()||answer.getNumBytesAsUTF8()>16384){result.error=utf8("Réponse locale indisponible.");return result;}
-    const auto marker=answer.indexOf("<|im_end|>");if(marker>=0)answer=answer.substring(0,marker).trim();
+    const auto exitCode=child.getExitCode();
+    if(exitCode!=0){result.error=utf8("Échec du moteur conversationnel local, code ")+juce::String((int)exitCode);return result;}
+    if(answer.getNumBytesAsUTF8()>16384){result.error=utf8("Réponse locale trop longue.");return result;}
+    // The pinned CLI emits this literal terminal message even with special
+    // tokens hidden. It is not part of the French answer or the spoken text.
+    for(const auto* stop:{"<|im_end|>","<|endoftext|>","[end of text]"}){
+        const auto marker=answer.indexOf(stop);if(marker>=0)answer=answer.substring(0,marker).trim();
+    }
     if(answer.length()>300){const auto first=answer.substring(0,297);const auto space=first.lastIndexOfChar(' ');answer=(space>220?first.substring(0,space):first)+utf8("…");}
     if(answer.isEmpty()){result.error=utf8("Réponse vide du modèle local.");return result;}
     result.answer=answer;return result;
