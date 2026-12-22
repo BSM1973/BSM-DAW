@@ -83,7 +83,8 @@ inline bool runRecognitionSmoke(){
             context.muse=id.id;TeamPlan plan;plan.members[0]=id.id;plan.size=1;
             const auto response=runTeam(context,plan,{},heard.text,noCancel,askLocalModel);
             if(response.cancelled||response.turns.size()!=1||response.turns[0].speaker!=id.id||!response.turns[0].answer.contains("120")){
-                std::fprintf(stderr,"MUSES integrated dialogue %s : %s\n",museName(id.id).toRawUTF8(),response.error.toRawUTF8());return fail("real project-context model response");
+                const auto actual=response.turns.empty()?juce::String():response.turns[0].answer;
+                std::fprintf(stderr,"MUSES integrated dialogue %s: transcript=%s; answer=%s; error=%s\n",museName(id.id).toRawUTF8(),heard.text.toRawUTF8(),actual.toRawUTF8(),response.error.toRawUTF8());return fail("real project-context model response");
             }
             const auto reply=synthesizeMuse(id.id,100,noCancel,response.turns[0].answer,{},prefs);
             if(!reply.neural||!reply.pcm||reply.pcm->getNumSamples()<reply.sampleRate)return fail("real response voice PCM");
