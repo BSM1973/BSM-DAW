@@ -144,8 +144,12 @@ inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File&
     const auto wav=dir.getChildFile("input.wav"),prefix=dir.getChildFile("transcript");
     if(!writeSpeechWav(wav,audio)){result.error=utf8("Signal absent, trop faible ou trop court.");return result;}
     if(cancel.load()){result.cancelled=true;return result;}
+    // General production vocabulary, identical for all microphone turns.
+    // This is a language prior, not an expected transcript or a test answer.
+    // The independent blind listening gate remains unchanged.
+    const auto vocabulary=utf8("Vocabulaire musical : tempo, BPM, rythme, mesure, pulsation, accords, mélodie, harmonie, tonalité, arrangement, piste, projet, mixage, compresseur, réverbération, égalisation, MIDI, audio, LUMA, PULSE, ARIA, ATLAS, NEXUS, Liberty DAW.");
     juce::ChildProcess child;
-    if(!child.start(juce::StringArray{exe.getFullPathName(),"-m",model.getFullPathName(),"-f",wav.getFullPathName(),"-l","fr","-nt","-otxt","-of",prefix.getFullPathName(),"-t","4"},0)){
+    if(!child.start(juce::StringArray{exe.getFullPathName(),"-m",model.getFullPathName(),"-f",wav.getFullPathName(),"-l","fr","-nt","-otxt","-of",prefix.getFullPathName(),"-t","4","--prompt",vocabulary},0)){
         result.error=utf8("Impossible de lancer whisper-cli.");return result;
     }
     if(!waitSpeechProcess(child,cancel,300000)){
