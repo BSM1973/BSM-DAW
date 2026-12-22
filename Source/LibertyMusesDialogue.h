@@ -1,5 +1,5 @@
 #pragma once
-#include "LibertyMusesSpeechSynth.h"
+#include "LibertyMusesInteraction.h"
 #include "LibertyMusesProjectFacts.h"
 #include <future>
 #include <chrono>
@@ -110,34 +110,47 @@ inline DialogueResult parseDialogueResponse(const juce::String& json){
     if(answer.isEmpty()){result.error=utf8("Réponse vide du modèle local.");return result;}
     result.answer=answer;return result;
 }
+// Qwen conversational tokens are formed only from the structured read-only
+// messages. Literal transcript control markers are broken before inference.
+inline juce::String bundledDialoguePrompt(const juce::String& body){
+    juce::var parsed;if(juce::JSON::parse(body,parsed).failed())return {};
+    const auto messages=parsed.getProperty("messages",juce::var());
+    const auto* seq=messages.getArray();if(!seq||seq->isEmpty()||seq->size()>24)return {};
+    juce::String prompt;
+    for(const auto& item:*seq){
+        const auto role=item.getProperty("role",juce::var()).toString();
+        const auto content=item.getProperty("content",juce::var());
+        if((role!="system"&&role!="user"&&role!="assistant")||!content.isString())return {};
+        prompt+="<|im_start|>"+role+"\n"+content.toString().replace("<|","< |").replace("|>","| >")+"<|im_end|>\n";
+    }
+    prompt+="<|im_start|>assistant\n";
+    return prompt.getNumBytesAsUTF8()<=26000?prompt:juce::String();
+}
 inline DialogueResult askLocalModel(const juce::String& body,const std::atomic<bool>& cancel){
     DialogueResult result;
     if(cancel.load()){result.cancelled=true;return result;}
-    if(body.isEmpty()||body.getNumBytesAsUTF8()>65536){result.error=utf8("Requête trop longue.");return result;}
-#if JUCE_MAC
-    const juce::File curl("/usr/bin/curl");
-#elif JUCE_WINDOWS
-    const juce::File curl=juce::File(juce::SystemStats::getEnvironmentVariable("SystemRoot","C:\\Windows")).getChildFile("System32/curl.exe");
-#else
-    const juce::File curl("/usr/bin/curl");
-#endif
-    if(!curl.existsAsFile()){result.error=utf8("curl système indisponible.");return result;}
+    const auto root=bundledInteractionRoot();
+    if(!bundledDialogueReady(root)){result.error=utf8("Moteur conversationnel intégré absent. Réinstallez le DAW complet.");return result;}
+    const auto prompt=bundledDialoguePrompt(body);
+    if(prompt.isEmpty()){result.error=utf8("Contexte de conversation invalide ou trop long.");return result;}
     const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Liberty-Muses-Dialogue-"+juce::Uuid().toString());
     struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
     if(dir.createDirectory().failed()){result.error=utf8("Dossier temporaire indisponible.");return result;}
-    const auto request=dir.getChildFile("request.json"),response=dir.getChildFile("response.json");
-    if(!request.replaceWithText(body)){result.error=utf8("Requête locale indisponible.");return result;}
-    // No remote URL, proxy, redirects, shell, curl config file or tool calling.
+    const auto request=dir.getChildFile("prompt.txt");
+    if(!request.replaceWithText(prompt,false,false)){result.error=utf8("Requête locale indisponible.");return result;}
     juce::ChildProcess child;
-    if(!child.start(juce::StringArray{curl.getFullPathName(),"-q","--noproxy","*","--proto","=http","--connect-timeout","3","--max-time","45","--max-filesize","65536","--fail","--silent","--output",response.getFullPathName(),"--header","Content-Type: application/json","--data-binary","@"+request.getFullPathName(),"http://127.0.0.1:8080/v1/chat/completions"},0)){
-        result.error=utf8("Impossible de joindre le moteur local.");return result;
+    if(!child.start(juce::StringArray{interactionExecutable(root,"llama-cli").getFullPathName(),"-m",bundledDialogueModel(root).getFullPathName(),
+        "-f",request.getFullPathName(),"-n","100","-c","8192","-t","4","-ngl","0","--temp","0.2","--seed","42","--no-display-prompt","--no-conversation","--simple-io","--no-warmup","--log-disable"},juce::ChildProcess::wantStdOut)){
+        result.error=utf8("Impossible de lancer le moteur conversationnel intégré.");return result;
     }
-    if(!waitSpeechProcess(child,cancel,47000)||cancel.load()){
+    if(!waitSpeechProcess(child,cancel,120000)||cancel.load()){
         result.cancelled=cancel.load();if(!result.cancelled)result.error=utf8("Le moteur local ne répond pas à temps.");return result;
     }
-    if(child.getExitCode()!=0||!response.existsAsFile()||response.getSize()>65536){
-        result.error=utf8("Démarrez llama-server sur 127.0.0.1:8080 avec un modèle conversationnel.");return result;
-    }
-    return parseDialogueResponse(response.loadFileAsString());
+    auto answer=child.readAllProcessOutput().trim();
+    if(child.getExitCode()!=0||answer.isEmpty()||answer.getNumBytesAsUTF8()>16384){result.error=utf8("Réponse locale indisponible.");return result;}
+    const auto marker=answer.indexOf("<|im_end|>");if(marker>=0)answer=answer.substring(0,marker).trim();
+    if(answer.length()>300){const auto first=answer.substring(0,297);const auto space=first.lastIndexOfChar(' ');answer=(space>220?first.substring(0,space):first)+utf8("…");}
+    if(answer.isEmpty()){result.error=utf8("Réponse vide du modèle local.");return result;}
+    result.answer=answer;return result;
 }
 }

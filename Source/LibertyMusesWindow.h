@@ -20,7 +20,7 @@ public:
         panel->setInsertRequest(std::move(insertRequest));
         panel->setPreviewStatusCallbacks([this]{return preview.isPreparing();},[this]{return preview.takeError();});
         panel->setVoiceCallbacks([this](Muse m,int speed){voice.start(m,speed);},[this]{voice.stop();},[this]{return voice.poll();},[this](float gain){voice.setGain(gain);});
-        panel->setRecognitionRequest([this]{showRecognition();});
+        panel->setRecognitionRequest([this]{showRecognition(false);});
         panel->setDialogueRequest([this]{showDialogue({});});
         panel->setSpecialistRequest([this](Muse m){showSpecialist(m);});
         setUsingNativeTitleBar(true);
@@ -51,6 +51,7 @@ private:
         specialist->setVisible(true);specialist->toFront(true);
     }
     void showDialogue(juce::String question){
+        const bool spoken=question.isNotEmpty();
         auto* panel=dynamic_cast<Panel*>(getContentComponent());if(!panel)return;
         const auto ctx=panel->dialogueContext(bool(selectedKit&&selectedKit()));
         const auto speed=panel->dialogueSpeed();
@@ -59,22 +60,23 @@ private:
         if(!conversation)conversation=std::make_unique<DialogueWindow>(voice,
             [this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent())){auto ctx=p->dialogueContext(bool(selectedKit&&selectedKit()));if(projectFacts)ctx.project=projectFacts();return ctx;}return DialogueContext{};},
             safeToListen,[this]{setVisible(true);toFront(true);},[this]{if(auto* p=dynamic_cast<Panel*>(getContentComponent()))return p->dialogueReducedMotion();return true;},&audioDevice,phraseInsert,insertAll,insertSong,audioProvider,prePostControls);
+        conversation->setMicRequest([this]{showRecognition(true);});
         conversation->configure(ctx.muse,speed,question);
-        conversation->setVisible(true);conversation->toFront(true);
+        conversation->setVisible(true);conversation->toFront(true);if(spoken)conversation->submitRecognized();
     }
-    void showRecognition(){
+    void showRecognition(bool fromDialogue){
         if(!safeToListen||!safeToListen()){
             juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::InfoIcon,"MUSES",utf8("Arrêtez le transport, le Step Sequencer et le monitoring d’entrée."),"OK");return;
         }
         if(!recognition)recognition=std::make_unique<RecognitionWindow>(audioDevice,safeToListen,
             [this](SpokenCommand c){if(auto* p=dynamic_cast<Panel*>(getContentComponent()))p->applySpokenCommand(c);recognition->closeButtonPressed();},
-            [this]{setVisible(true);toFront(true);},[this](juce::String q){showDialogue(std::move(q));});
-        setVisible(false);recognition->setVisible(true);recognition->toFront(true);
+            [this]{if(recognitionFromDialogue&&conversation){conversation->setVisible(true);conversation->toFront(true);}else{setVisible(true);toFront(true);}},[this](juce::String q){showDialogue(std::move(q));});
+        recognitionFromDialogue=fromDialogue;if(conversation)conversation->setVisible(false);setVisible(false);recognition->setVisible(true);recognition->toFront(true);
     }
     PreviewPlayer preview;
     VoiceEngine voice;
     std::unique_ptr<SpecialistWindow> specialist;
-    juce::AudioDeviceManager& audioDevice;std::function<bool()> safeToListen;std::unique_ptr<RecognitionWindow> recognition;
+    juce::AudioDeviceManager& audioDevice;std::function<bool()> safeToListen;std::unique_ptr<RecognitionWindow> recognition;bool recognitionFromDialogue=false;
     std::function<std::shared_ptr<LibertyDrumSampler>()> selectedKit;std::unique_ptr<DialogueWindow> conversation;std::function<ProjectFacts()> projectFacts;PhraseWorkshop::InsertPhrase phraseInsert;PhraseWorkshop::InsertEnsemble insertAll;PhraseWorkshop::InsertSong insertSong;AudioSourceProvider audioProvider;PrePostControls prePostControls;
 };
 }

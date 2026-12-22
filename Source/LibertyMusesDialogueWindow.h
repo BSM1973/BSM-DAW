@@ -19,7 +19,7 @@ public:
         setOpaque(true);
         historyView.setMultiLine(true);historyView.setReadOnly(true);historyView.setScrollbarsShown(true);addAndMakeVisible(historyView);
         question.setMultiLine(true);question.setInputRestrictions(800);question.setTextToShowWhenEmpty(utf8("Votre question musicale…"),juce::Colour(0xff91a8b7));addAndMakeVisible(question);
-        send.setButtonText("Dialoguer");cancel.setButtonText("Annuler");clear.setButtonText("Effacer la conversation");speak.setButtonText(utf8("Lire la réponse"));stop.setButtonText("Stop voix");
+        send.setButtonText("Dialoguer");microphone.setButtonText("Micro");addAndMakeVisible(microphone);microphone.onClick=[this]{if(micRequest)micRequest();};cancel.setButtonText("Annuler");clear.setButtonText("Effacer la conversation");speak.setButtonText(utf8("Lire la réponse"));stop.setButtonText("Stop voix");
         for(auto* b:{&send,&cancel,&clear,&speak,&stop})addAndMakeVisible(*b);
         collective.setButtonText(utf8("Collectif (3 MUSES max.)"));addAndMakeVisible(collective);
         collective.onClick=[this]{cancelWork();lastAnswer.clear();renderHistory();resized();refresh();repaint();};
@@ -58,8 +58,10 @@ public:
         collective.setToggleState(false,juce::dontSendNotification);lastSpeaker=muse;
         const auto& turns=history.get(muse);lastAnswer=turns.empty()?juce::String():turns.back().answer;
         resized();
-        renderHistory();setStatus(utf8("Moteur local : 127.0.0.1:8080"));refresh();repaint();
+        renderHistory();setStatus(bundledDialogueReady()?utf8("Moteur conversationnel intégré — hors ligne"):utf8("Moteur conversationnel absent."));refresh();repaint();
     }
+    void setMicRequest(std::function<void()> request){micRequest=std::move(request);refresh();}
+    void submitRecognized(){submit();}
     void activate(){startTimerHz(30);refresh();}
     void deactivate(){stopTimer();cancelWork();if(prePostWindow)prePostWindow->closeButtonPressed();}
     void paint(juce::Graphics& g)override{
@@ -109,7 +111,7 @@ public:
         status.setBounds(a.removeFromTop(24));a.removeFromTop(5);
         auto bottom=a.removeFromBottom(30);const int third=(bottom.getWidth()-12)/3;
         clear.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);speak.setBounds(bottom.removeFromLeft(third));bottom.removeFromLeft(6);stop.setBounds(bottom);
-        a.removeFromBottom(6);auto actions=a.removeFromBottom(30);send.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);cancel.setBounds(actions);
+        a.removeFromBottom(6);auto actions=a.removeFromBottom(30);const int actionWidth=(actions.getWidth()-12)/3;microphone.setBounds(actions.removeFromLeft(actionWidth));actions.removeFromLeft(6);send.setBounds(actions.removeFromLeft(actionWidth));actions.removeFromLeft(6);cancel.setBounds(actions);
         a.removeFromBottom(6);question.setBounds(a.removeFromBottom(74));a.removeFromBottom(6);historyView.setBounds(a);
     }
 private:
@@ -171,7 +173,7 @@ private:
     }
     void refresh(){
         const bool busy=future.valid(),safe=safeToSpeak&&safeToSpeak();
-        send.setEnabled(!busy&&safe&&!question.getText().trim().isEmpty());cancel.setEnabled(busy);
+        send.setEnabled(!busy&&safe&&!question.getText().trim().isEmpty());microphone.setEnabled(bool(micRequest)&&!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());cancel.setEnabled(busy);
         settings.setEnabled(!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         workshop.setEnabled(!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         audioAnalysis.setEnabled(bool(audioProvider)&&!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
@@ -185,7 +187,7 @@ private:
     FacePose displayed,transitionFrom;Activity lastActivity=Activity::Idle;double avatarStart=juce::Time::getMillisecondCounterHiRes(),transitionAt=avatarStart;
     Muse muse=Muse::Luma,lastSpeaker=Muse::Luma;int speed=100;DialogueHistory history,shared;
     TeamSpeechQueue speechQueue;bool requestGroup=false;juce::ToggleButton collective;
-    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop,settings,audioAnalysis,prePostButton;
+    juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop,settings,audioAnalysis,prePostButton,microphone;std::function<void()> micRequest;
     std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
 };
 class DialogueWindow final:public juce::DocumentWindow{
@@ -197,6 +199,8 @@ public:
     }
     ~DialogueWindow()override{clearContentComponent();}
     void configure(Muse m,int speed,const juce::String& initial){if(auto* p=dynamic_cast<DialoguePanel*>(getContentComponent()))p->configure(m,speed,initial);}
+    void setMicRequest(std::function<void()> request){if(auto* p=dynamic_cast<DialoguePanel*>(getContentComponent()))p->setMicRequest(std::move(request));}
+    void submitRecognized(){if(auto* p=dynamic_cast<DialoguePanel*>(getContentComponent()))p->submitRecognized();}
     void visibilityChanged()override{juce::DocumentWindow::visibilityChanged();if(auto* p=dynamic_cast<DialoguePanel*>(getContentComponent())){if(isShowing())p->activate();else p->deactivate();}}
     void closeButtonPressed()override{setVisible(false);if(onClose)onClose();}
 private:std::function<void()> onClose;

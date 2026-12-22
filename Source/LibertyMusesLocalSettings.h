@@ -82,7 +82,7 @@ public:
         g.drawText(utf8("Voix système"),col,juce::Justification::centredLeft);row.removeFromLeft(6);
         g.drawText("ID",row.removeFromRight(45),juce::Justification::centredLeft);
         g.drawText(utf8("Modèle personnalisé"),row,juce::Justification::centredLeft);
-        g.drawFittedText(utf8("Reconnaissance : Whisper local. Conversation : llama-server sur 127.0.0.1:8080."),12,338,getWidth()-24,26,juce::Justification::centredLeft,2);
+        g.drawFittedText(utf8("Whisper et conversation intégrés. Les chemins Whisper sont facultatifs si le paquet est complet."),12,338,getWidth()-24,26,juce::Justification::centredLeft,2);
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(68);

@@ -73,7 +73,7 @@ juce_add_binary_data(LibertyFactoryDrumAssets
  HEADER_NAME "LibertyFactoryDrumData.h"
  NAMESPACE LibertyDrumAssets
  SOURCES ${LIBERTY_DRUM_RECORDINGS} ${LIBERTY_DRUM_SPECIALS})
-juce_add_gui_app(BSM_DAW PRODUCT_NAME "Liberty" COMPANY_NAME "BSM / Bijou Studio Music" VERSION "0.1.0" BUNDLE_ID "com.bsm.liberty" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "Liberty needs access to your audio interface inputs for audio recording." PLIST_TO_MERGE "<key>NSScreenCaptureUsageDescription</key><string>Liberty captures plugin interfaces locally to display accurate thumbnails in its browser.</string>")
+juce_add_gui_app(BSM_DAW PRODUCT_NAME "Liberty" COMPANY_NAME "BSM / Bijou Studio Music" VERSION "0.1.0" BUNDLE_ID "com.bsm.liberty" NEEDS_CURL FALSE NEEDS_WEB_BROWSER TRUE MICROPHONE_PERMISSION_ENABLED TRUE MICROPHONE_PERMISSION_TEXT "Liberty utilise vos entrées audio pour enregistrer et dialoguer avec MUSES." PLIST_TO_MERGE "<key>NSScreenCaptureUsageDescription</key><string>Liberty captures plugin interfaces locally to display accurate thumbnails in its browser.</string>")
 target_sources(BSM_DAW PRIVATE
  Source/Main.cpp Source/MainComponent.cpp Source/AudioArrangement.cpp Source/AudioEngine.cpp Source/MidiEngine.cpp Source/StepSequencer.cpp Source/MidiQuantize.cpp Source/MidiEditor.cpp
  Source/MidiVelocityInteraction.cpp Source/MidiNoteSelectionInteraction.cpp Source/MidiGroupDragInteraction.cpp Source/MidiMarqueeOverlay.cpp Source/MidiMarqueeManager.cpp Source/MidiSelectAllInteraction.cpp Source/MidiQuantizeInteraction.cpp Source/MidiKeyboardRouter.cpp
@@ -349,7 +349,7 @@ add_test(NAME LibertyMusesVoiceEngineSmoke COMMAND BSM_DAW --muses-voice-test)
 set_tests_properties(LibertyMusesVoiceEngineSmoke PROPERTIES TIMEOUT 240)
 
 add_test(NAME LibertyMusesRecognitionSmoke COMMAND BSM_DAW --muses-recognition-test)
-set_tests_properties(LibertyMusesRecognitionSmoke PROPERTIES TIMEOUT 60)
+set_tests_properties(LibertyMusesRecognitionSmoke PROPERTIES TIMEOUT 720)
 
 add_test(NAME LibertyMusesDialogueSmoke COMMAND BSM_DAW --muses-dialogue-test)
 set_tests_properties(LibertyMusesDialogueSmoke PROPERTIES TIMEOUT 60)

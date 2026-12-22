@@ -1,6 +1,7 @@
 #pragma once
 #include "LibertyMusesRecognition.h"
 #include "LibertyMusesPanel.h"
+#include "LibertyMusesTeam.h"
 #include <cstdio>
 namespace liberty::muses {
 inline bool runRecognitionSmoke(){
@@ -36,7 +37,37 @@ inline bool runRecognitionSmoke(){
     if(!panel.getCurrentProposal()||panel.getCurrentProposal()->notes.empty())return fail("confirmed musical command");
     panel.applySpokenCommand(SpokenCommand::Luma);
     if(panel.getCurrentProposal())return fail("confirmed character selection");
-    std::printf("MUSES ASR: command allowlist, channel mapping, bounded PCM capture, silent output, WAV and cancellation passed; actual Whisper inference and physical mic require installed model and device\n");
+    DialogueContext context;context.bpm=120.;
+    const auto request=dialogueRequest(context,{},utf8("Quel est le tempo du projet ?"));
+    const auto prompt=bundledDialoguePrompt(request);
+    if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
+    if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){
+        const auto root=bundledInteractionRoot();
+        if(!bundledRecognitionReady(root)||!bundledDialogueReady(root))return fail("integrated recognition or conversation engine absent");
+        std::atomic<bool> noCancel{false};
+        const auto prefs=effectiveVoicePreferences(LocalPreferences{});
+        const auto speech=synthesizeMuse(Muse::Luma,100,noCancel,utf8("Quel est le tempo du projet ?"),{},prefs);
+        if(!speech.neural||!speech.pcm||speech.pcm->getNumSamples()<speech.sampleRate||speech.pcm->getNumSamples()>speech.sampleRate*8.)return fail("native speech input fixture");
+        MicCapture mic;if(!mic.prepare({0,0,1,1},speech.sampleRate))return fail("native speech capture fixture");
+        const float* speechInputs[]={speech.pcm->getReadPointer(0)};
+        mic.audioDeviceIOCallbackWithContext(speechInputs,1,nullptr,0,speech.pcm->getNumSamples(),{});
+        auto heard=recognizeFrench(interactionExecutable(root,"whisper-cli"),bundledWhisperModel(root),mic.take(),noCancel);
+        if(heard.cancelled||heard.error.isNotEmpty()||!heard.text.containsIgnoreCase("tempo")||!heard.text.containsIgnoreCase("projet")){
+            std::fprintf(stderr,"MUSES integrated ASR: %s : %s\n",heard.text.toRawUTF8(),heard.error.toRawUTF8());return fail("integrated French transcription");
+        }
+        for(const auto& id:identities){
+            context.muse=id.id;TeamPlan plan;plan.members[0]=id.id;plan.size=1;
+            const auto response=runTeam(context,plan,{},heard.text,noCancel,askLocalModel);
+            if(response.cancelled||response.turns.size()!=1||response.turns[0].speaker!=id.id||!response.turns[0].answer.contains("120")){
+                std::fprintf(stderr,"MUSES integrated dialogue %s : %s\n",museName(id.id).toRawUTF8(),response.error.toRawUTF8());return fail("real project-context model response");
+            }
+            const auto reply=synthesizeMuse(id.id,100,noCancel,response.turns[0].answer,{},prefs);
+            if(!reply.neural||!reply.pcm||reply.pcm->getNumSamples()<reply.sampleRate)return fail("real response voice PCM");
+            std::printf("MUSES integrated dialogue %s: %s\n",museName(id.id).toRawUTF8(),response.turns[0].answer.toRawUTF8());
+        }
+        std::printf("MUSES: synthetic input through native capture, bundled Whisper, local dialogue inference and five real neural PCM replies passed; physical microphone not tested\n");
+    }
+    std::printf("MUSES ASR: command allowlist, channel mapping, bounded PCM capture, silent output, WAV and cancellation passed\n");
     return true;
 }
 }

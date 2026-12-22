@@ -7,7 +7,7 @@ jobs:
   mac:
     name: MUSES native macOS ARM64
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - run: brew install ninja ccache
@@ -34,10 +34,11 @@ jobs:
       - name: Build and verify integrated ARM64 MUSES voice runtime
         run: |
           python Tests/PrepareMusesPiperQA.py --app 'build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty' --listening
+          python Tests/PrepareMusesInteractionQA.py --app 'build-fast/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty'
           codesign --force --deep --sign - 'build-fast/BSM_DAW_artefacts/Release/Liberty.app'
           codesign --verify --deep --strict 'build-fast/BSM_DAW_artefacts/Release/Liberty.app'
       - name: Native MUSES editor and arrangement tests
-        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke'
+        run: ctest --test-dir build-fast --output-on-failure -V --no-tests=error -R 'LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke'
       - name: Independently measure native listening WAVs
         run: python Tests/AnalyzeMusesListening.py "${{ runner.temp }}/liberty-piper-qa/Ecoute"
       - name: Package relocatable Mac application
@@ -63,7 +64,7 @@ jobs:
   windows:
     name: MUSES native Windows x64
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - run: python Tests/FrenchTextRegression.py
@@ -74,8 +75,10 @@ jobs:
           python-version: "3.11"
       - name: Build and verify integrated x64 MUSES voice runtime
         run: python Tests/PrepareMusesPiperQA.py --app 'build-win/BSM_DAW_artefacts/Release/Liberty.exe' --listening
+      - name: Embed offline French recognition and conversation engines
+        run: python Tests/PrepareMusesInteractionQA.py --app 'build-win/BSM_DAW_artefacts/Release/Liberty.exe'
       - name: Native MUSES editor and arrangement tests
-        run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke"
+        run: ctest --test-dir build-win -C Release --output-on-failure -V --no-tests=error -R "LibertyMusesDialogueSmoke|LibertyMusesArrangementTransactionSmoke|LibertyMusesVoiceEngineSmoke|LibertyMusesRecognitionSmoke"
       - name: Independently measure native listening WAVs
         run: python Tests/AnalyzeMusesListening.py "${{ runner.temp }}/liberty-piper-qa/Ecoute"
       - name: Relocate and exercise self-contained Windows application

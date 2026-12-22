@@ -1,5 +1,5 @@
 #pragma once
-#include "LibertyMusesSpeechSynth.h"
+#include "LibertyMusesInteraction.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <future>
 #include <chrono>
@@ -98,6 +98,9 @@ inline bool validWhisperFiles(const juce::File& exe,const juce::File& model){
     const auto name=exe.getFileName().toLowerCase();
     return exe.existsAsFile()&&(name=="whisper-cli"||name=="whisper-cli.exe")&&model.existsAsFile()&&
         model.hasFileExtension(".bin")&&!model.getFileName().containsIgnoreCase(".en.")&&model.getSize()>1024;
+}
+inline bool bundledRecognitionReady(const juce::File& root=bundledInteractionRoot()){
+    return validWhisperFiles(interactionExecutable(root,"whisper-cli"),bundledWhisperModel(root));
 }
 struct RecognitionResult{juce::String text,error;bool cancelled=false;};
 inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File& model,CapturedSpeech audio,const std::atomic<bool>& cancel){

@@ -23,13 +23,18 @@ public:
         cancelButton.onClick=[this]{cancel();setStatus(utf8("Écoute annulée."));refresh();};
         apply.onClick=[this]{const auto c=pendingCommand;if(c==SpokenCommand::None||!canListen||!canListen())return;pendingCommand=SpokenCommand::None;refresh();if(applyCommand)applyCommand(c);};
         dialogueButton.onClick=[this]{const auto q=transcript.getText().trim();if(!attached&&!future.valid()&&q.isNotEmpty()&&openDialogue)openDialogue(q);};
-        reloadInputs();setStatus(utf8("Configuration locale requise. Aucun envoi réseau."));refresh();
+        reloadInputs();setStatus(utf8("Reconnaissance française locale. Aucun envoi réseau."));refresh();
     }
     ~RecognitionPanel()override{stopTimer();cancel();chooser.reset();if(future.valid())future.wait();}
     void activate(){
         const auto p=LocalPreferences::load();exe=juce::File();model=juce::File();
-        if(juce::File::isAbsolutePath(p.whisperExe))exe=juce::File(p.whisperExe);
-        if(juce::File::isAbsolutePath(p.whisperModel))model=juce::File(p.whisperModel);
+        const auto root=bundledInteractionRoot();
+        if(bundledRecognitionReady(root)){exe=interactionExecutable(root,"whisper-cli");model=bundledWhisperModel(root);}
+        else{
+            if(juce::File::isAbsolutePath(p.whisperExe))exe=juce::File(p.whisperExe);
+            if(juce::File::isAbsolutePath(p.whisperModel))model=juce::File(p.whisperModel);
+        }
+        setStatus(validWhisperFiles(exe,model)?utf8("Whisper français prêt. Sélectionnez votre entrée."):utf8("Moteur de reconnaissance absent : réinstallez le DAW complet."));
         exeLabel.setText(exe.existsAsFile()?exe.getFileName():utf8("Non configuré"),juce::dontSendNotification);
         modelLabel.setText(model.existsAsFile()?model.getFileName():utf8("Non configuré"),juce::dontSendNotification);
         reloadInputs();startTimerHz(20);refresh();
@@ -39,7 +44,7 @@ public:
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff53cddd));g.setFont(18.f);
         g.drawText(juce::String::fromUTF8("MUSES — RECONNAISSANCE VOCALE"),12,8,getWidth()-24,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("8 secondes maximum. Coupez le monitoring. Choisissez un modèle Whisper multilingue. Les commandes nécessitent une confirmation."),12,40,getWidth()-24,45,juce::Justification::centredLeft,3);
+        g.drawFittedText(utf8("8 secondes maximum. Coupez le monitoring. Whisper est intégré. Les commandes nécessitent une confirmation."),12,40,getWidth()-24,45,juce::Justification::centredLeft,3);
     }
     void resized()override{
         auto a=getLocalBounds().reduced(12);a.removeFromTop(78);
@@ -53,7 +58,7 @@ public:
 private:
     void setStatus(juce::String s){status.setText(std::move(s),juce::dontSendNotification);}
     void reloadInputs(){
-        microphone.clear(juce::dontSendNotification);channels.clear();
+        const auto previous=microphone.getText();microphone.clear(juce::dontSendNotification);channels.clear();
         if(auto* d=device.getCurrentAudioDevice()){
             const auto names=d->getInputChannelNames();const auto active=d->getActiveInputChannels();int rank=0;
             for(int i=0;i<names.size();++i)if(active[i]){
@@ -61,7 +66,7 @@ private:
                 microphone.addItem(d->getName()+" / "+names[i],int(channels.size()));
             }
         }
-        if(!channels.empty())microphone.setSelectedId(1,juce::dontSendNotification);
+        if(!channels.empty()){int selected=1;for(int i=0;i<microphone.getNumItems();++i)if(microphone.getItemText(i)==previous)selected=i+1;microphone.setSelectedId(selected,juce::dontSendNotification);}
     }
     void choose(bool executable){
         chooser=std::make_unique<juce::FileChooser>(executable?utf8("Sélectionner whisper-cli"):utf8("Sélectionner un modèle Whisper multilingue"),juce::File{},executable?"*":"*.bin");
@@ -82,11 +87,11 @@ private:
         if(!juce::RuntimePermissions::isGranted(juce::RuntimePermissions::recordAudio)){
             juce::Component::SafePointer<RecognitionPanel> safe(this);
             juce::RuntimePermissions::request(juce::RuntimePermissions::recordAudio,[safe](bool granted){
-                if(auto* p=safe.getComponent())p->setStatus(granted?utf8("Micro autorisé. Relancez l’écoute."):utf8("Accès microphone refusé."));
+                if(auto* p=safe.getComponent()){p->reloadInputs();p->setStatus(granted?utf8("Micro autorisé. Sélectionnez l’entrée puis relancez l’écoute."):utf8("Accès microphone refusé : vérifiez les réglages de confidentialité."));p->refresh();}
             });return;
         }
         auto* current=device.getCurrentAudioDevice();const int index=microphone.getSelectedId()-1;
-        if(!current||!current->isOpen()||index<0||index>=int(channels.size())){setStatus(utf8("Entrée audio indisponible."));return;}
+        if(!current||!current->isOpen()||index<0||index>=int(channels.size())){setStatus(utf8("Aucune entrée active. Activez votre micro dans les réglages audio de Liberty, puis Actualiser."));return;}
         const auto selected=channels[size_t(index)];const auto mask=current->getActiveInputChannels();
         if(current->getInputChannelNames().size()!=selected.total||mask.countNumberOfSetBits()!=selected.active||!mask[selected.physical]){reloadInputs();setStatus(utf8("Entrées modifiées. Sélectionnez à nouveau."));return;}
         int rank=0;for(int i=0;i<selected.physical;++i)if(mask[i])++rank;
@@ -133,7 +138,7 @@ private:
     void refresh(){
         const bool busy=attached||future.valid();const bool safe=canListen&&canListen();
         chooseExe.setEnabled(!busy);chooseModel.setEnabled(!busy);reload.setEnabled(!busy);microphone.setEnabled(!busy);
-        listen.setEnabled(!busy&&safe&&!channels.empty()&&validWhisperFiles(exe,model));finish.setEnabled(attached);cancelButton.setEnabled(busy);
+        listen.setEnabled(!busy&&safe&&validWhisperFiles(exe,model));finish.setEnabled(attached);cancelButton.setEnabled(busy);
         apply.setEnabled(!busy&&safe&&pendingCommand!=SpokenCommand::None);
         dialogueButton.setEnabled(!busy&&transcript.getText().trim().isNotEmpty()&&bool(openDialogue));
         const auto label=commandLabel(pendingCommand);if(command.getText()!=label)command.setText(label,juce::dontSendNotification);

@@ -10,6 +10,7 @@ on:
       - 'Scripts/base_candidate_provenance.py'
       - 'Tests/BaseCandidateProvenanceSmoke.py'
       - 'Tests/PrepareMusesPiperQA.py'
+      - 'Tests/PrepareMusesInteractionQA.py'
       - 'Tests/QualifyMusesNativeSpeech.py'
       - 'Tests/AnalyzeMusesListening.py'
       - 'CMakeLists.txt'
@@ -25,7 +26,7 @@ jobs:
     name: BASE macOS ARM64 (no preview)
     if: github.ref == 'refs/heads/main'
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - name: Validate provenance guard
@@ -47,6 +48,7 @@ jobs:
       - name: Embed and render MUSES offline voice pack in BASE
         run: |
           python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty' --listening
+          python Tests/PrepareMusesInteractionQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.app/Contents/MacOS/Liberty'
           codesign --force --deep --sign - 'build-base/BSM_DAW_artefacts/Release/Liberty.app'
           codesign --verify --deep --strict 'build-base/BSM_DAW_artefacts/Release/Liberty.app'
       - name: Run BASE CTest suite (no physical certification)
@@ -89,7 +91,7 @@ jobs:
     name: BASE Windows x64 (no preview)
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - name: Validate provenance guard
@@ -103,6 +105,8 @@ jobs:
           python-version: "3.11"
       - name: Embed and render MUSES offline voice pack in BASE
         run: python Tests/PrepareMusesPiperQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.exe' --listening
+      - name: Embed offline French recognition and conversation engines
+        run: python Tests/PrepareMusesInteractionQA.py --app 'build-base/BSM_DAW_artefacts/Release/Liberty.exe'
       - name: Run BASE CTest suite (no physical certification)
         run: ctest --test-dir build-base -C Release --output-on-failure --no-tests=error --timeout 300
       - name: Measure native listening WAVs from BASE
