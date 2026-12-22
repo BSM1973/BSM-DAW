@@ -102,3 +102,9 @@ matériel ; ils ne sont pas un build natif.
 - La revue physique du binaire BASE livré et la revue des licences et notices des dépendances/modèles vocaux redistribués restent nécessaires avant toute publication commerciale. Les résultats matériels antérieurs déclarés ne sont pas transformés en rapports vérifiés.
 
 Aucun changement DSP, moteur de voix ou édition commerciale, aucun tag, aucune notarisation, aucune publication. Le statut de provenance `MASTER_APPROVAL=NOT_GRANTED` est conservé jusqu'à la validation explicite du candidat BASE exact.
+
+## 22 décembre 2026 — candidat BASE avec PULSE ONNX
+
+Le run BASE `50837500489` (commit `68b129d9e2ec643c45006839e6da7eaf46a9baab`) est vert : régressions et provenance sur les deux plateformes, 20/20 WAV au contrôle indépendant. PULSE ONNX a obtenu zéro erreur sur ses quatre transcriptions. Candidat macOS ARM64 pour écoute physique : artefact `17455245968` ; rapport `17453897808`. PULSE est désormais le locuteur FR_M1 de Tiny-Voca ONNX, NEXUS utilise le profil TOM stabilisé. La validation physique antérieure ne couvre pas ce changement.
+
+Le run Preview `50837500381` reste rouge (19/20 WAV) : ATLAS Windows, énoncé MAO, erreur de transcription automatique 26,67 % ; le seuil reste inchangé. Le nouvel audit UPMC mesure la répétabilité des deux locuteurs (ARIA et ATLAS), deux passages sur trois phrases, avant tout changement de leurs paramètres. Il ne modifie pas le DSP ni le candidat livré. GOLD MASTER définitif toujours bloqué par le contrôle Preview, la validation physique du BASE et la revue de redistribution.
