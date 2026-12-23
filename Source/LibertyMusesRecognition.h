@@ -38,13 +38,45 @@ inline int resolveMicChannel(MicSelection s,int provided)noexcept{
 }
 inline constexpr int defaultListenSeconds=60, minListenSeconds=30, maxListenSeconds=120;
 inline int boundedListenSeconds(int seconds) noexcept{return std::clamp(seconds,minListenSeconds,maxListenSeconds);}
+// Smart listening profiles affect only the isolated microphone callback.
+enum class ListenProfile { Quick=1, Natural=2, Reflective=3 };
+inline ListenProfile listenProfile(int id)noexcept{return id==1?ListenProfile::Quick:id==3?ListenProfile::Reflective:ListenProfile::Natural;}
+inline double endpointSeconds(ListenProfile p)noexcept{return p==ListenProfile::Quick?1.2:p==ListenProfile::Reflective?3.2:2.;}
+class SmartListeningGate{
+public:
+    void reset()noexcept{floor=.0015f;voiced=0;detected=false;}
+    bool observe(float rms)noexcept{
+        const float threshold=std::max(.006f,3.f*floor);
+        const bool strong=rms>=threshold;
+        if(strong){if(voiced<8)++voiced;if(voiced>=8)detected=true;}
+        else{
+            // Learn low-level ambient noise only outside a confirmed turn.
+            // Speech never raises the threshold during an utterance.
+            if(!detected){floor=std::clamp(floor*.95f+rms*.05f,.001f,.005f);if(voiced>0)--voiced;}
+        }
+        return strong;
+    }
+    bool heard()const noexcept{return detected;}
+    bool candidate()const noexcept{return voiced>0;}
+private:
+    float floor=.0015f;int voiced=0;bool detected=false;
+};
+// Two automatic retries, then release the microphone after the third empty
+// window. Successful recognition resets the budget for the next turn.
+class ListeningRetryBudget{
+public:
+    void reset()noexcept{emptyWindows=0;}
+    bool retry()noexcept{return ++emptyWindows<3;}
+    int used()const noexcept{return emptyWindows;}
+private:int emptyWindows=0;
+};
 struct CapturedSpeech{std::vector<float> samples;double rate=0.;};
 class MicCapture final:public juce::AudioIODeviceCallback{
 public:
-    bool prepare(MicSelection s,double sampleRate,int duration=defaultListenSeconds){
+    bool prepare(MicSelection s,double sampleRate,int duration=defaultListenSeconds,ListenProfile profile=ListenProfile::Natural){
         if(!std::isfinite(sampleRate)||sampleRate<16000.||sampleRate>192000.||resolveMicChannel(s,s.total)<0)return false;
         selection=s;rate=sampleRate;samples.assign(size_t(sampleRate*boundedListenSeconds(duration)),0.f);
-        frameSize=size_t(sampleRate/50.);frameCount=0;frameEnergy=0.;voicedFrames=0;firstVoice.store(0);lastVoice.store(0);speechDetected.store(false);level.store(0.f);
+        frameSize=size_t(sampleRate/50.);frameCount=0;frameEnergy=0.;gate.reset();endSilence=endpointSeconds(profile);firstVoice.store(0);lastVoice.store(0);speechDetected.store(false);level.store(0.f);
         written.store(0);invalid.store(false);armed.store(true,std::memory_order_release);return true;
     }
     void audioDeviceAboutToStart(juce::AudioIODevice* device)override{
@@ -65,12 +97,11 @@ public:
             frameEnergy+=double(v)*v;
             if(++frameCount>=frameSize){
                 const float rms=float(std::sqrt(frameEnergy/double(frameCount)));level.store(rms,std::memory_order_relaxed);
-                if(rms>=.006f){
+                if(gate.observe(rms)){
                     if(!firstVoice.load())firstVoice.store(start+i+1);
-                    if(voicedFrames<8)++voicedFrames;
-                    if(voicedFrames>=8)speechDetected.store(true);
+                    if(gate.heard())speechDetected.store(true);
                     lastVoice.store(start+i+1);
-                }else if(!speechDetected.load()&&voicedFrames>0){--voicedFrames;if(!voicedFrames)firstVoice.store(0);}
+                }else if(!gate.heard()&&!gate.candidate())firstVoice.store(0);
                 frameEnergy=0.;frameCount=0;
             }
         }
@@ -78,11 +109,11 @@ public:
     }
     bool heardSpeech()const noexcept{return speechDetected.load();}
     float inputLevel()const noexcept{return level.load(std::memory_order_relaxed);}
-    // Require 160 ms of speech, then two seconds of silence. No end-of-turn
+    // Require 160 ms of speech, then the selected silence duration. No end-of-turn
     // on initial silence; the selected bounded duration remains the hard cap.
     bool endOfSpeech()const noexcept{
         const auto count=written.load(std::memory_order_acquire),last=lastVoice.load();
-        return heardSpeech()&&count>=last&&double(count-last)>=rate*2.;
+        return heardSpeech()&&count>=last&&double(count-last)>=rate*endSilence;
     }
     bool full()const noexcept{return written.load(std::memory_order_acquire)>=samples.size();}
     bool failed()const noexcept{return invalid.load();}
@@ -100,7 +131,7 @@ private:
     MicSelection selection;double rate=0.;
     std::vector<float> samples;
     std::atomic<size_t> written{0},firstVoice{0},lastVoice{0};
-    size_t frameSize=0,frameCount=0;double frameEnergy=0.;int voicedFrames=0;
+    size_t frameSize=0,frameCount=0;double frameEnergy=0.,endSilence=2.;SmartListeningGate gate;
     std::atomic<bool> speechDetected{false};std::atomic<float> level{0.f};
     std::atomic<bool> armed{false},invalid{false};
 };
@@ -133,7 +164,7 @@ inline bool validWhisperFiles(const juce::File& exe,const juce::File& model){
 inline bool bundledRecognitionReady(const juce::File& root=bundledInteractionRoot()){
     return validWhisperFiles(interactionExecutable(root,"whisper-cli"),bundledWhisperModel(root));
 }
-struct RecognitionResult{juce::String text,error;bool cancelled=false;};
+struct RecognitionResult{juce::String text,error;bool cancelled=false,noSpeech=false;};
 inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File& model,CapturedSpeech audio,const std::atomic<bool>& cancel){
     RecognitionResult result;
     if(cancel.load()){result.cancelled=true;return result;}
@@ -159,7 +190,7 @@ inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File&
     const auto transcript=dir.getChildFile("transcript.txt");
     if(child.getExitCode()!=0||!transcript.existsAsFile()||transcript.getSize()>16384){result.error=utf8("Reconnaissance locale impossible : vérifiez le modèle.");return result;}
     result.text=transcript.loadFileAsString().trim().substring(0,2400);
-    if(result.text.isEmpty())result.error=utf8("Aucune parole reconnue.");
+    if(result.text.isEmpty()){result.noSpeech=true;result.error=utf8("Aucune parole reconnue.");}
     return result;
 }
 }
