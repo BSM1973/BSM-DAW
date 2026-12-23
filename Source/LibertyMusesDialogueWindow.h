@@ -94,7 +94,7 @@ public:
         g.setColour(colour);g.setFont(19.f);
         g.drawText(utf8("CONVERSATION — ")+juce::String::fromUTF8(id.name.data(),int(id.name.size())),128,10,getWidth()-140,27,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("NATURAL CONVERSATION v0.2.2 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
+        g.drawFittedText(utf8("NATURAL CONVERSATION v0.2.3 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
         g.setColour(colour);g.setFont(13.f);
         const auto activityLabel=micAttached?(naturalCapture.heardSpeech()?utf8("Parole détectée — je vous écoute"):utf8("En attente de votre voix")):asrFuture.valid()?utf8("Transcription française"):speaking?utf8("Parole en cours"):thinking?utf8("Réflexion / préparation"):lastAnswer.isNotEmpty()?utf8("Réponse disponible"):utf8("Prêt à dialoguer");
         g.drawText(activityLabel,128,73,getWidth()-140,20,juce::Justification::centredLeft);
@@ -151,7 +151,11 @@ private:
     void toggleNatural(){
         if(naturalActive){
             if(voiceStatus.preparing||voiceStatus.playing||!speechQueue.empty())interruptVoice();
-            else{cancelWork();setStatus(utf8("Conversation arrêtée. Micro désactivé."));}
+            else if(future.valid()&&flag&&!flag->exchange(true)){
+                pendingQuestion.clear();++turnNumber;
+                resumeAt=juce::Time::getMillisecondCounterHiRes()+900.;
+                setStatus(utf8("Réflexion interrompue. Reprise après annulation…"));
+            }else{cancelWork();setStatus(utf8("Conversation arrêtée. Micro désactivé."));}
             refresh();return;
         }
         if(!phraseDevice||!safeToSpeak||!safeToSpeak()||future.valid()||asrFuture.valid()||
@@ -274,8 +278,8 @@ private:
                     else{
                         for(const auto& turn:result.turns){
                             history.add(turn.speaker,pendingQuestion,turn.answer);
-                            if(requestGroup)shared.add(Muse::Luma,pendingQuestion,museName(turn.speaker)+" : "+turn.answer);
                         }
+                        if(requestGroup)shared.add(Muse::Luma,pendingQuestion,collectiveSummary(result.turns));
                         lastSpeaker=result.turns.back().speaker;lastAnswer=result.turns.back().answer;
                         question.clear();renderHistory();setStatus(result.error.isEmpty()?utf8("Réponses locales disponibles."):result.error);
                         speechQueue.assign(result.turns);startNextVoice();
@@ -296,7 +300,7 @@ private:
         send.setEnabled(safe&&(naturalActive?(micAttached&&naturalCapture.heardSpeech()):(!busy&&!question.getText().trim().isEmpty())));
         send.setButtonText(naturalActive?utf8("Envoyer maintenant"):juce::String("Dialoguer"));
         microphone.setEnabled(naturalActive||(!busy&&safe&&phraseDevice&&!voiceBusy&&bundledDialogueReady()&&bundledRecognitionReady()));
-        microphone.setButtonText(!naturalActive?utf8("Démarrer la conversation"):voiceBusy?utf8("Interrompre la voix et reprendre"):utf8("Arrêter la conversation"));
+        microphone.setButtonText(!naturalActive?utf8("Démarrer la conversation"):voiceBusy?utf8("Interrompre la voix et reprendre"):(future.valid()&&flag&&!flag->load())?utf8("Interrompre la réflexion"):utf8("Arrêter la conversation"));
         inputChoice.setEnabled(!naturalActive&&!busy);durationChoice.setEnabled(!naturalActive&&!busy);profileChoice.setEnabled(!naturalActive&&!busy);cancel.setEnabled(busy||naturalActive);
         settings.setEnabled(!naturalActive&&!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
         workshop.setEnabled(!naturalActive&&!busy&&safe&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());

@@ -8,7 +8,7 @@ namespace liberty::muses {
 // output is text, never an action, shell command, or project mutation.
 struct DialogueContext{
     Muse muse=Muse::Luma;double bpm=120.;bool playing=false,kit=false;
-    int notes=0;juce::String style;ProjectFacts project;
+    int notes=0;juce::String style;ProjectFacts project;bool followupMuse=false;
 };
 struct DialogueTurn{juce::String question,answer;};
 inline juce::String museName(Muse m){const auto& id=identities[std::min(size_t(m),identities.size()-1)];return juce::String::fromUTF8(id.name.data(),int(id.name.size()));}
@@ -18,7 +18,7 @@ public:
     void clear(Muse m){history[index(m)].clear();}
     void add(Muse m,juce::String question,juce::String answer){
         auto& turns=history[index(m)];
-        question=question.trim().substring(0,2400);answer=answer.trim().substring(0,300);
+        question=question.trim().substring(0,2400);answer=answer.trim().substring(0,1000);
         if(question.isEmpty()||answer.isEmpty())return;
         if(turns.size()>=8)turns.erase(turns.begin());
         turns.push_back({std::move(question),std::move(answer)});
@@ -77,13 +77,25 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
             }else system+=utf8("; percussion : aucune analyse harmonique.");
         }else system+=utf8("; aucun clip MIDI actif analysable.");
     }
-    juce::Array<juce::var> messages;messages.add(dialogueMessage("system",system));
-    const auto first=history.size()>8?history.size()-8:0;
-    for(size_t i=first;i<history.size();++i){
-        messages.add(dialogueMessage("user",history[i].question.substring(0,800)));
-        messages.add(dialogueMessage("assistant",history[i].answer.substring(0,300)));
+    if(ctx.followupMuse)system+=utf8(" Pour cette discussion collective, complète ou nuance la réponse précédente sans répéter son conseil.");
+    const auto current=question.trim().substring(0,2400);
+    // Retain a contiguous suffix of whole exchanges, prioritising the most
+    // recent long question. Budget bytes, not characters, for French UTF-8.
+    const size_t fixedBytes=size_t(system.getNumBytesAsUTF8())+size_t(current.getNumBytesAsUTF8())+256;
+    const size_t budget=fixedBytes<22000?std::min(size_t(12000),size_t(22000)-fixedBytes):0;
+    size_t used=0,first=history.size();
+    while(first>0&&history.size()-first<8){
+        const auto& turn=history[first-1];
+        const auto bytes=size_t(turn.question.substring(0,2400).getNumBytesAsUTF8())+size_t(turn.answer.substring(0,1000).getNumBytesAsUTF8())+128;
+        if(bytes>budget-used)break;
+        used+=bytes;--first;
     }
-    messages.add(dialogueMessage("user",question.trim().substring(0,2400)));
+    juce::Array<juce::var> messages;messages.add(dialogueMessage("system",system));
+    for(size_t i=first;i<history.size();++i){
+        messages.add(dialogueMessage("user",history[i].question.substring(0,2400)));
+        messages.add(dialogueMessage("assistant",history[i].answer.substring(0,1000)));
+    }
+    messages.add(dialogueMessage("user",current));
     auto* body=new juce::DynamicObject();
     body->setProperty("messages",juce::var(messages));body->setProperty("stream",false);
     body->setProperty("max_tokens",100);body->setProperty("temperature",0.5);

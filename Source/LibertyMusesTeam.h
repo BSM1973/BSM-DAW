@@ -29,6 +29,15 @@ inline TeamPlan planTeam(Muse lead,juce::String question){
 }
 struct TeamTurn{Muse speaker=Muse::Luma;juce::String answer;};
 struct TeamResult{std::vector<TeamTurn> turns;juce::String error;bool cancelled=false;};
+// Store a collective answer as one exchange, not three duplicate questions.
+inline juce::String collectiveSummary(const std::vector<TeamTurn>& turns){
+    juce::String summary;
+    for(size_t i=0;i<turns.size()&&i<3;++i){
+        if(summary.isNotEmpty())summary+="\n";
+        summary+=museName(turns[i].speaker)+" : "+turns[i].answer.substring(0,300);
+    }
+    return summary.substring(0,1000);
+}
 template<class Ask> TeamResult runTeam(DialogueContext context,const TeamPlan& plan,
     std::vector<DialogueTurn> shared,juce::String question,const std::atomic<bool>& cancel,Ask ask){
     TeamResult result;question=question.trim().substring(0,2400);
@@ -37,12 +46,9 @@ template<class Ask> TeamResult runTeam(DialogueContext context,const TeamPlan& p
     for(int n=0;n<plan.size;++n){
         if(cancel.load()){result.cancelled=true;result.turns.clear();return result;}
         context.muse=plan.members[size_t(n)];
-        auto prompt=question;
-        if(previous.isNotEmpty()){
-            // Retain original question and the actual preceding response.
-            prompt=question.substring(0,1750)+utf8("\nAutres MUSES : ")+previous.substring(0,300)+utf8("\nComplète ou nuance leur conseil, sans répétition.");
-        }
-        auto reply=ask(dialogueRequest(context,shared,prompt),cancel);
+        // The current question stays intact even for the third speaker.
+        context.followupMuse=previous.isNotEmpty();
+        auto reply=ask(dialogueRequest(context,shared,question),cancel);
         if(reply.cancelled||cancel.load()){result.cancelled=true;result.turns.clear();return result;}
         if(reply.error.isNotEmpty()||reply.answer.isEmpty()){
             result.error=reply.error.isNotEmpty()?reply.error:utf8("Réponse locale vide.");break;

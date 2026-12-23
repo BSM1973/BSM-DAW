@@ -102,6 +102,23 @@ inline bool runRecognitionSmoke(){
     longQuestion+="FIN DE QUESTION";
     const auto longPrompt=bundledDialoguePrompt(dialogueRequest(context,{},longQuestion));
     if(!longPrompt.contains("FIN DE QUESTION"))return fail("long conversational context");
+    DialogueHistory memory;
+    for(int i=0;i<8;++i)memory.add(Muse::Luma,longQuestion,utf8("Réponse locale au tempo."));
+    const auto followup=bundledDialoguePrompt(dialogueRequest(context,memory.get(Muse::Luma),utf8("Et ensuite ?")));
+    if(followup.isEmpty()||!followup.contains("FIN DE QUESTION")||!followup.contains("Et ensuite ?")||
+       followup.getNumBytesAsUTF8()>26000||!memory.get(Muse::Pulse).empty())return fail("bounded recent context");
+    TeamPlan group;group.size=3;group.members={Muse::Luma,Muse::Pulse,Muse::Aria};
+    std::atomic<bool> teamCancel{false};int calls=0;bool completeContext=true;
+    const auto discussion=runTeam(context,group,{},longQuestion,teamCancel,[&](const juce::String& body,const std::atomic<bool>&){
+        const auto p=bundledDialoguePrompt(body);
+        if(!p.contains("FIN DE QUESTION")||(calls>0&&!p.contains("Contribution précédente")))completeContext=false;
+        ++calls;DialogueResult reply;reply.answer=utf8("Contribution précédente.");return reply;
+    });
+    const auto collectiveAnswer=collectiveSummary(discussion.turns);
+    if(!completeContext||calls!=3||discussion.turns.size()!=3||
+       !collectiveAnswer.contains("LUMA")||!collectiveAnswer.contains("PULSE")||!collectiveAnswer.contains("ARIA"))return fail("collective whole question and memory");
+    memory.add(Muse::Luma,longQuestion,collectiveAnswer);
+    if(memory.get(Muse::Luma).size()!=8||!memory.get(Muse::Luma).back().answer.contains("ARIA"))return fail("collective one exchange");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){
