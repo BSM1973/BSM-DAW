@@ -70,6 +70,23 @@ inline bool runRecognitionSmoke(){
     push(quiet);if(!longCapture.endOfSpeech())return fail("reflective endpoint");
     longCapture.discard();
     std::printf("MUSES SMART: adaptive threshold, profiles and bounded retry passed\n");
+    // Two resumed pauses select a longer endpoint; a short impulse cannot
+    // extend that endpoint. The original profiles and hard caps remain intact.
+    if(!longCapture.prepare({0,0,1,1},16000.,30,ListenProfile::Natural))return fail("cadence prepare");
+    push(loud);push(quiet);push(loud);push(quiet);push(loud);
+    if(!longCapture.reflectiveCadence())return fail("cadence adaptation");
+    push(quiet);push(quiet);
+    if(longCapture.endOfSpeech())return fail("cadence early endpoint");
+    longCapture.audioDeviceIOCallbackWithContext(loud,1,nullptr,0,320,{});
+    push(quiet);if(!longCapture.endOfSpeech())return fail("cadence impulse rejection");
+    longCapture.discard();
+    if(!longCapture.prepare({0,0,1,1},16000.,30,ListenProfile::Quick))return fail("quick cadence prepare");
+    push(loud);push(quiet);push(loud);push(quiet);push(loud);
+    if(longCapture.reflectiveCadence())return fail("quick cadence fixed");
+    longCapture.discard();
+    if(cleanFrenchTranscript("[BLANK_AUDIO]").isNotEmpty()||cleanFrenchTranscript("[musique]").isNotEmpty()||
+       cleanFrenchTranscript(utf8("Ajoute une mesure de silence."))!=utf8("Ajoute une mesure de silence."))return fail("French annotation filtering");
+    std::printf("MUSES NATURAL CONVERSATION: cadence, impulse rejection and French markers passed\n");
     std::fill(pcm.samples.begin(),pcm.samples.end(),0.f);
     if(writeSpeechWav(dir.getChildFile("silent.wav"),pcm))return fail("silence rejection");
     std::atomic<bool> cancelled{true};
@@ -81,6 +98,10 @@ inline bool runRecognitionSmoke(){
     if(panel.getCurrentProposal())return fail("confirmed character selection");
     DialogueContext context;context.bpm=120.;
     const auto request=dialogueRequest(context,{},utf8("Quel est le tempo du projet ?"));
+    juce::String longQuestion;for(int i=0;i<100;++i)longQuestion+="Une mesure de tempo. ";
+    longQuestion+="FIN DE QUESTION";
+    const auto longPrompt=bundledDialoguePrompt(dialogueRequest(context,{},longQuestion));
+    if(!longPrompt.contains("FIN DE QUESTION"))return fail("long conversational context");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){

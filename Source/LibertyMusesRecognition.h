@@ -44,12 +44,13 @@ inline ListenProfile listenProfile(int id)noexcept{return id==1?ListenProfile::Q
 inline double endpointSeconds(ListenProfile p)noexcept{return p==ListenProfile::Quick?1.2:p==ListenProfile::Reflective?3.2:2.;}
 class SmartListeningGate{
 public:
-    void reset()noexcept{floor=.0015f;voiced=0;detected=false;}
+    void reset()noexcept{floor=.0015f;voiced=0;streak=0;detected=false;}
     bool observe(float rms)noexcept{
         const float threshold=std::max(.006f,3.f*floor);
         const bool strong=rms>=threshold;
-        if(strong){if(voiced<8)++voiced;if(voiced>=8)detected=true;}
+        if(strong){if(streak<8)++streak;if(voiced<8)++voiced;if(voiced>=8)detected=true;}
         else{
+            streak=0;
             // Learn low-level ambient noise only outside a confirmed turn.
             // Speech never raises the threshold during an utterance.
             if(!detected){floor=std::clamp(floor*.95f+rms*.05f,.001f,.005f);if(voiced>0)--voiced;}
@@ -58,8 +59,25 @@ public:
     }
     bool heard()const noexcept{return detected;}
     bool candidate()const noexcept{return voiced>0;}
+    bool sustained()const noexcept{return streak>=3;}
 private:
-    float floor=.0015f;int voiced=0;bool detected=false;
+    float floor=.0015f;int voiced=0,streak=0;bool detected=false;
+};
+// Count genuine intra-turn pauses (20 ms frames). A reflective cadence
+// lengthens the final pause only after two resumed hesitations; the fast
+// profile never changes. Impulses shorter than 60 ms cannot reset the clock.
+class ConversationCadence{
+public:
+    void reset(ListenProfile p)noexcept{profile=p;gap=0;hesitations=0;started=false;}
+    void observe(bool speech)noexcept{
+        if(speech){
+            if(started&&gap>=25&&gap<=90&&hesitations<2)++hesitations;
+            started=true;gap=0;
+        }else if(started&&gap<10000)++gap;
+    }
+    unsigned extensionMs()const noexcept{return profile!=ListenProfile::Quick&&hesitations>=2?600u:0u;}
+private:
+    ListenProfile profile=ListenProfile::Natural;unsigned gap=0,hesitations=0;bool started=false;
 };
 // Two automatic retries, then release the microphone after the third empty
 // window. Successful recognition resets the budget for the next turn.
@@ -76,7 +94,7 @@ public:
     bool prepare(MicSelection s,double sampleRate,int duration=defaultListenSeconds,ListenProfile profile=ListenProfile::Natural){
         if(!std::isfinite(sampleRate)||sampleRate<16000.||sampleRate>192000.||resolveMicChannel(s,s.total)<0)return false;
         selection=s;rate=sampleRate;samples.assign(size_t(sampleRate*boundedListenSeconds(duration)),0.f);
-        frameSize=size_t(sampleRate/50.);frameCount=0;frameEnergy=0.;gate.reset();endSilence=endpointSeconds(profile);firstVoice.store(0);lastVoice.store(0);speechDetected.store(false);level.store(0.f);
+        frameSize=size_t(sampleRate/50.);frameCount=0;frameEnergy=0.;gate.reset();cadence.reset(profile);extensionMs.store(0);endSilence=endpointSeconds(profile);firstVoice.store(0);lastVoice.store(0);speechDetected.store(false);level.store(0.f);
         written.store(0);invalid.store(false);armed.store(true,std::memory_order_release);return true;
     }
     void audioDeviceAboutToStart(juce::AudioIODevice* device)override{
@@ -99,9 +117,11 @@ public:
                 const float rms=float(std::sqrt(frameEnergy/double(frameCount)));level.store(rms,std::memory_order_relaxed);
                 if(gate.observe(rms)){
                     if(!firstVoice.load())firstVoice.store(start+i+1);
-                    if(gate.heard())speechDetected.store(true);
-                    lastVoice.store(start+i+1);
+                    if(gate.heard()&&gate.sustained())speechDetected.store(true);
                 }else if(!gate.heard()&&!gate.candidate())firstVoice.store(0);
+                const bool sustained=gate.heard()&&gate.sustained();
+                if(sustained)lastVoice.store(start+i+1);
+                cadence.observe(sustained);extensionMs.store(cadence.extensionMs(),std::memory_order_relaxed);
                 frameEnergy=0.;frameCount=0;
             }
         }
@@ -113,8 +133,9 @@ public:
     // on initial silence; the selected bounded duration remains the hard cap.
     bool endOfSpeech()const noexcept{
         const auto count=written.load(std::memory_order_acquire),last=lastVoice.load();
-        return heardSpeech()&&count>=last&&double(count-last)>=rate*endSilence;
+        return heardSpeech()&&count>=last&&double(count-last)>=rate*(endSilence+double(extensionMs.load(std::memory_order_relaxed))*.001);
     }
+    bool reflectiveCadence()const noexcept{return extensionMs.load(std::memory_order_relaxed)!=0;}
     bool full()const noexcept{return written.load(std::memory_order_acquire)>=samples.size();}
     bool failed()const noexcept{return invalid.load();}
     double seconds()const noexcept{return rate>0.?double(written.load())/rate:0.;}
@@ -131,7 +152,7 @@ private:
     MicSelection selection;double rate=0.;
     std::vector<float> samples;
     std::atomic<size_t> written{0},firstVoice{0},lastVoice{0};
-    size_t frameSize=0,frameCount=0;double frameEnergy=0.,endSilence=2.;SmartListeningGate gate;
+    size_t frameSize=0,frameCount=0;double frameEnergy=0.,endSilence=2.;SmartListeningGate gate;ConversationCadence cadence;std::atomic<unsigned> extensionMs{0};
     std::atomic<bool> speechDetected{false};std::atomic<float> level{0.f};
     std::atomic<bool> armed{false},invalid{false};
 };
@@ -164,6 +185,15 @@ inline bool validWhisperFiles(const juce::File& exe,const juce::File& model){
 inline bool bundledRecognitionReady(const juce::File& root=bundledInteractionRoot()){
     return validWhisperFiles(interactionExecutable(root,"whisper-cli"),bundledWhisperModel(root));
 }
+// Treat only exact standalone annotation markers as non-speech. Never
+// suppress ordinary French words such as "musique" or "silence".
+inline juce::String cleanFrenchTranscript(juce::String transcript){
+    auto trimmed=transcript.trim();
+    const auto lower=trimmed.toLowerCase();
+    for(const auto* marker:{"[blank_audio]","[silence]","(silence)","[music]","[musique]","(musique)","[noise]","[bruit]","(bruit)","[inaudible]","(inaudible)"})
+        if(lower==marker)return {};
+    return trimmed.substring(0,2400);
+}
 struct RecognitionResult{juce::String text,error;bool cancelled=false,noSpeech=false;};
 inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File& model,CapturedSpeech audio,const std::atomic<bool>& cancel){
     RecognitionResult result;
@@ -189,7 +219,7 @@ inline RecognitionResult recognizeFrench(const juce::File& exe,const juce::File&
     if(cancel.load()){result.cancelled=true;return result;}
     const auto transcript=dir.getChildFile("transcript.txt");
     if(child.getExitCode()!=0||!transcript.existsAsFile()||transcript.getSize()>16384){result.error=utf8("Reconnaissance locale impossible : vérifiez le modèle.");return result;}
-    result.text=transcript.loadFileAsString().trim().substring(0,2400);
+    result.text=cleanFrenchTranscript(transcript.loadFileAsString());
     if(result.text.isEmpty()){result.noSpeech=true;result.error=utf8("Aucune parole reconnue.");}
     return result;
 }

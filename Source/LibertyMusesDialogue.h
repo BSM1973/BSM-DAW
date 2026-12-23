@@ -34,7 +34,7 @@ inline juce::var dialogueMessage(const juce::String& role,const juce::String& co
 inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector<DialogueTurn>& history,juce::String question){
     const auto& id=identities[std::min(size_t(ctx.muse),identities.size()-1)];
     const auto bpm=std::isfinite(ctx.bpm)&&ctx.bpm>=20.&&ctx.bpm<=400.?juce::String(ctx.bpm,2):juce::String("inconnu");
-    auto system=utf8("Tu es un partenaire musical de Liberty DAW. Réponds uniquement en français, en deux phrases courtes, sans balisage, avec des conseils concrets. Tu ne peux ni modifier le projet ni exécuter des actions. Ne prétends jamais avoir effectué une action. Si une information manque, dis-le. Les données suivantes sont en lecture seule. Identité : ")
+    auto system=utf8("Tu es un partenaire musical de Liberty DAW. Réponds uniquement en français, en deux phrases courtes, sans balisage, avec des conseils concrets. Tu ne peux ni modifier le projet ni exécuter des actions. Ne prétends jamais avoir effectué une action. Tiens compte des échanges précédents. Si une demande est ambiguë, pose une question courte. Si une information manque, dis-le. Les données suivantes sont en lecture seule. Identité : ")
         +juce::String::fromUTF8(id.name.data(),int(id.name.size()))+"; "+juce::String::fromUTF8(id.role.data(),int(id.role.size()))
         +"; BPM : "+bpm+utf8(" (tempo du projet, indépendant de la lecture ou de l’arrêt du transport)")+"; transport : "+utf8(ctx.playing?"lecture":"arrêt")
         +"; kit Drum Sampler sur la piste sélectionnée : "+juce::String(ctx.kit?"oui":"non")
@@ -83,7 +83,7 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
         messages.add(dialogueMessage("user",history[i].question.substring(0,800)));
         messages.add(dialogueMessage("assistant",history[i].answer.substring(0,300)));
     }
-    messages.add(dialogueMessage("user",question.trim().substring(0,800)));
+    messages.add(dialogueMessage("user",question.trim().substring(0,2400)));
     auto* body=new juce::DynamicObject();
     body->setProperty("messages",juce::var(messages));body->setProperty("stream",false);
     body->setProperty("max_tokens",100);body->setProperty("temperature",0.5);

@@ -94,7 +94,7 @@ public:
         g.setColour(colour);g.setFont(19.f);
         g.drawText(utf8("CONVERSATION — ")+juce::String::fromUTF8(id.name.data(),int(id.name.size())),128,10,getWidth()-140,27,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("SMART LISTENING v0.2.1 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
+        g.drawFittedText(utf8("NATURAL CONVERSATION v0.2.2 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
         g.setColour(colour);g.setFont(13.f);
         const auto activityLabel=micAttached?(naturalCapture.heardSpeech()?utf8("Parole détectée — je vous écoute"):utf8("En attente de votre voix")):asrFuture.valid()?utf8("Transcription française"):speaking?utf8("Parole en cours"):thinking?utf8("Réflexion / préparation"):lastAnswer.isNotEmpty()?utf8("Réponse disponible"):utf8("Prêt à dialoguer");
         g.drawText(activityLabel,128,73,getWidth()-140,20,juce::Justification::centredLeft);
@@ -212,7 +212,7 @@ private:
             if(!naturalActive||!phraseDevice||phraseDevice->getCurrentAudioDevice()!=naturalDevice||naturalCapture.failed()){
                 endNatural();setStatus(utf8("Micro interrompu : périphérique modifié."));
             }else if(naturalCapture.endOfSpeech()||naturalCapture.full()||now>=captureDeadline)completeNatural();
-            else setStatus(utf8("Tour ")+juce::String(turnNumber)+(naturalCapture.heardSpeech()?utf8(" · Parole · "):utf8(" · Écoute · "))+juce::String(naturalCapture.seconds(),1)+" / "+juce::String(boundedListenSeconds(durationChoice.getSelectedId()))+" s");
+            else setStatus(utf8("Tour ")+juce::String(turnNumber)+(naturalCapture.heardSpeech()?(naturalCapture.reflectiveCadence()?utf8(" · Pause adaptée · "):utf8(" · Parole · ")):utf8(" · Écoute · "))+juce::String(naturalCapture.seconds(),1)+" / "+juce::String(boundedListenSeconds(durationChoice.getSelectedId()))+" s");
         }
         if(asrFuture.valid()&&asrFuture.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{
