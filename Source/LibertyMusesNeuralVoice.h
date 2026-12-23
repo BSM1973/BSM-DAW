@@ -145,11 +145,14 @@ inline juce::StringArray neuralVoiceArguments(const LocalPreferences& prefs,unsi
     // Speed changes neural phoneme length; no pitch shifting or timestretch.
     const bool gilles=juce::File(prefs.neuralModels[index]).getFileName()=="fr_FR-gilles-low.onnx";
     const bool tom=juce::File(prefs.neuralModels[index]).getFileName()=="fr_FR-tom-medium.onnx";
-    const auto length=juce::String((gilles||tom?0.95:1.0)*100.0/double(std::clamp(speed,70,130)),4);
+    const bool upmc=juce::File(prefs.neuralModels[index]).getFileName()=="fr_FR-upmc-medium.onnx";
+    // UPMC speakers 0/1: prior blind repeatability audit 50994431383
+    // passed all six renders per speaker at zero noise and length 0.95.
+    const auto length=juce::String((gilles||tom||upmc?0.95:1.0)*100.0/double(std::clamp(speed,70,130)),4);
     juce::StringArray args{prefs.piperExe,"-m",prefs.neuralModels[index],"-f",wav.getFullPathName(),"--input-file",input.getFullPathName(),"--length-scale",length,"--speaker",juce::String(prefs.neuralSpeakers[index]),"--sentence-silence","0.18"};
     // Independently screened Gilles settings; preserve the user's relative speed.
     if(gilles){args.add("--noise-scale");args.add("0.4");args.add("--noise-w-scale");args.add("0.4");}
-    if(tom){args.add("--noise-scale");args.add("0.0");args.add("--noise-w-scale");args.add("0.0");}
+    if(tom||upmc){args.add("--noise-scale");args.add("0.0");args.add("--noise-w-scale");args.add("0.0");}
     return args;
 }
 }
