@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -11,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import wave
 
@@ -43,40 +46,54 @@ MODEL_SHA256 = {
     "fr_FR-tom-medium": "bf65074ccdeeeeaa832e75edb1c0a513c01c9a972bdf085ff8a6e71ea234fd41",
 }
 
+def checked_download(url, path, limit, hashes=(), exact_size=None, timeout=90):
+    """Retry transient network failures, never accept unverified model bytes."""
+    if not url.startswith("https://"):
+        raise RuntimeError("HTTPS required")
+    partial = path.with_name(path.name + ".part")
+    for attempt in range(4):
+        try:
+            digests = {name: hashlib.new(name) for name, _ in hashes}
+            count = 0
+            with urllib.request.urlopen(url, timeout=timeout) as response, partial.open("wb") as file:
+                while chunk := response.read(1024 * 1024):
+                    count += len(chunk)
+                    if count > limit:
+                        raise RuntimeError(f"Oversized download: {url}")
+                    for digest in digests.values():
+                        digest.update(chunk)
+                    file.write(chunk)
+            # A truncated transport may return EOF without raising an error.
+            if not count or (exact_size is not None and count < exact_size):
+                raise http.client.IncompleteRead(b"", (exact_size or 1) - count)
+            if exact_size is not None and count != exact_size:
+                raise RuntimeError(f"Incorrect pinned size: {url}")
+            for name, expected in hashes:
+                if digests[name].hexdigest() != expected:
+                    raise RuntimeError(f"Incorrect pinned {name}: {url}")
+            partial.replace(path)
+            return
+        except urllib.error.HTTPError as error:
+            if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                raise
+            print(f"Transient HTTP {error.code}, download retry {attempt+1}/3: {url}", flush=True)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as error:
+            if attempt == 3:
+                raise
+            print(f"Transient download error ({type(error).__name__}), retry {attempt+1}/3: {url}", flush=True)
+        finally:
+            partial.unlink(missing_ok=True)
+        time.sleep(5 * (2 ** attempt))
+
 def fetch(path, relative, limit, hashes=(), exact_size=None):
-    digests = {name: hashlib.new(name) for name, _ in hashes}
-    count = 0
-    with urllib.request.urlopen(REPO + relative, timeout=90) as response, path.open("wb") as file:
-        while chunk := response.read(1024 * 1024):
-            count += len(chunk)
-            if count > limit:
-                raise RuntimeError(f"Oversized test asset: {relative}")
-            for digest in digests.values():
-                digest.update(chunk)
-            file.write(chunk)
-    if not count or (exact_size is not None and count != exact_size):
-        raise RuntimeError(f"Incorrect pinned size: {relative}")
-    for name, expected in hashes:
-        if digests[name].hexdigest() != expected:
-            raise RuntimeError(f"Incorrect pinned {name}: {relative}")
+    checked_download(REPO + relative, path, limit, hashes, exact_size, timeout=90)
 
 def run(args, **kwargs):
     return subprocess.run([str(x) for x in args], check=True, **kwargs)
 
 def download_https(url, path, limit, sha256=None):
-    if not url.startswith("https://"):
-        raise RuntimeError("HTTPS required")
-    total = 0
-    digest = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=120) as response, path.open("wb") as file:
-        while chunk := response.read(1024 * 1024):
-            total += len(chunk)
-            if total > limit:
-                raise RuntimeError(f"Oversized download: {url}")
-            digest.update(chunk)
-            file.write(chunk)
-    if not total or (sha256 and digest.hexdigest() != sha256):
-        raise RuntimeError(f"Incorrect source archive: {url}")
+    hashes = (("sha256", sha256),) if sha256 else ()
+    checked_download(url, path, limit, hashes, timeout=120)
 
 def archive_git_source(root, source, name, url, revision):
     """Fetch the exact public upstream commit and nested source dependencies."""
