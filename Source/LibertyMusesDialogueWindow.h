@@ -94,7 +94,7 @@ public:
         g.setColour(colour);g.setFont(19.f);
         g.drawText(utf8("CONVERSATION — ")+juce::String::fromUTF8(id.name.data(),int(id.name.size())),128,10,getWidth()-140,27,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("NATURAL CONVERSATION v0.2.3 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
+        g.drawFittedText(utf8("FLUID VOICE v0.2.4 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
         g.setColour(colour);g.setFont(13.f);
         const auto activityLabel=micAttached?(naturalCapture.heardSpeech()?utf8("Parole détectée — je vous écoute"):utf8("En attente de votre voix")):asrFuture.valid()?utf8("Transcription française"):speaking?utf8("Parole en cours"):thinking?utf8("Réflexion / préparation"):lastAnswer.isNotEmpty()?utf8("Réponse disponible"):utf8("Prêt à dialoguer");
         g.drawText(activityLabel,128,73,getWidth()-140,20,juce::Justification::centredLeft);
@@ -141,18 +141,18 @@ private:
         naturalDevice=nullptr;
     }
     void endNatural(){
-        naturalActive=false;++permissionEpoch;permissionPending=false;detachNatural();naturalCapture.discard();
+        turnTiming.reset();naturalActive=false;++permissionEpoch;permissionPending=false;detachNatural();naturalCapture.discard();
         if(asrCancel)asrCancel->store(true);
     }
     void interruptVoice(){
         speechQueue.clear();voice.stop();voiceStatus={};
-        if(naturalActive){++turnNumber;resumeAt=juce::Time::getMillisecondCounterHiRes()+900.;setStatus(utf8("Voix interrompue. Reprise de l’écoute…"));}
+        if(naturalActive){turnTiming.reset();++turnNumber;resumeAt=juce::Time::getMillisecondCounterHiRes()+900.;setStatus(utf8("Voix interrompue. Reprise de l’écoute…"));}
     }
     void toggleNatural(){
         if(naturalActive){
             if(voiceStatus.preparing||voiceStatus.playing||!speechQueue.empty())interruptVoice();
             else if(future.valid()&&flag&&!flag->exchange(true)){
-                pendingQuestion.clear();++turnNumber;
+                pendingQuestion.clear();turnTiming.reset();++turnNumber;
                 resumeAt=juce::Time::getMillisecondCounterHiRes()+900.;
                 setStatus(utf8("Réflexion interrompue. Reprise après annulation…"));
             }else{cancelWork();setStatus(utf8("Conversation arrêtée. Micro désactivé."));}
@@ -186,7 +186,7 @@ private:
             !naturalCapture.prepare(selected,current->getCurrentSampleRate(),durationChoice.getSelectedId(),listenProfile(profileChoice.getSelectedId()))){
             endNatural();setStatus(utf8("Entrée modifiée ou incompatible. Relancez la conversation."));return;
         }
-        naturalDevice=current;captureDeadline=juce::Time::getMillisecondCounterHiRes()+1000.*boundedListenSeconds(durationChoice.getSelectedId())+1000.;
+        turnTiming.reset();naturalDevice=current;captureDeadline=juce::Time::getMillisecondCounterHiRes()+1000.*boundedListenSeconds(durationChoice.getSelectedId())+1000.;
         phraseDevice->addAudioCallback(&naturalCapture);micAttached=true;
         setStatus(utf8("Micro actif — parlez maintenant."));
     }
@@ -201,6 +201,7 @@ private:
         detachNatural();
         if(naturalCapture.failed()){endNatural();setStatus(utf8("Entrée audio interrompue."));return;}
         if(!naturalCapture.heardSpeech()){naturalCapture.discard();retrySilence();return;}
+        turnTiming.begin(juce::Time::getMillisecondCounterHiRes());
         auto audio=naturalCapture.takeVoice();
         try{
             asrCancel=std::make_shared<std::atomic<bool>>(false);const auto root=bundledInteractionRoot();
@@ -225,7 +226,7 @@ private:
                     if(result.noSpeech){retrySilence();}
                     else if(result.error.isNotEmpty()||result.text.trim().isEmpty()){
                         endNatural();setStatus(result.error.isNotEmpty()?result.error:utf8("Aucune parole reconnue."));
-                    }else{retryBudget.reset();question.setText(result.text,false);submit();}
+                    }else{turnTiming.markTranscribed(now);retryBudget.reset();question.setText(result.text,false);submit();}
                 }
             }catch(...){endNatural();setStatus(utf8("Erreur de transcription locale."));}
         }
@@ -247,7 +248,7 @@ private:
         if(future.valid()||micAttached||asrFuture.valid()||!getContext||!safeToSpeak||!safeToSpeak())return;
         const auto q=question.getText().trim().substring(0,2400);if(q.isEmpty())return;
         voice.stop();voiceStatus={};
-        auto context=getContext();context.muse=muse;
+        auto context=getContext();context.muse=muse;context.spokenMode=naturalActive;
         const bool group=collective.getToggleState();
         TeamPlan plan;if(group)plan=planTeam(muse,q);else{plan.members[0]=muse;plan.size=1;}
         auto memory=group?shared.get(Muse::Luma):history.get(muse);
@@ -263,8 +264,8 @@ private:
     void startNextVoice(){
         if(!safeToSpeak||!safeToSpeak()){speechQueue.clear();return;}
         if(auto turn=speechQueue.next()){
-            voice.start(turn->speaker,speed,turn->answer);voiceStatus=voice.poll();
-            if(!voiceStatus.preparing&&!voiceStatus.playing){speechQueue.clear();endNatural();}
+            voice.start(turn->speaker,speed,turn->answer);voiceStatus=voice.poll();replyPlaybackObserved=voiceStatus.playing;
+            if(!voiceStatus.preparing&&!voiceStatus.playing){speechQueue.clear();endNatural();setStatus(voiceStatus.message.isNotEmpty()?voiceStatus.message:utf8("Réponse écrite disponible, voix indisponible."));}
         }
     }
     void timerCallback()override{
@@ -280,6 +281,7 @@ private:
                             history.add(turn.speaker,pendingQuestion,turn.answer);
                         }
                         if(requestGroup)shared.add(Muse::Luma,pendingQuestion,collectiveSummary(result.turns));
+                        if(naturalActive)turnTiming.markGenerated(juce::Time::getMillisecondCounterHiRes());
                         lastSpeaker=result.turns.back().speaker;lastAnswer=result.turns.back().answer;
                         question.clear();renderHistory();setStatus(result.error.isEmpty()?utf8("Réponses locales disponibles."):result.error);
                         speechQueue.assign(result.turns);startNextVoice();
@@ -290,16 +292,34 @@ private:
         }
         const bool wasBusy=voiceStatus.preparing||voiceStatus.playing;
         voiceStatus=voice.poll();
+        if(voiceStatus.playing)replyPlaybackObserved=true;
+        if(naturalActive&&wasBusy&&!voiceStatus.preparing&&!voiceStatus.playing&&!replyPlaybackObserved){
+            speechQueue.clear();endNatural();setStatus(voiceStatus.message.isNotEmpty()?voiceStatus.message:utf8("Réponse écrite disponible, voix indisponible."));
+        }
         if(wasBusy&&!voiceStatus.preparing&&!voiceStatus.playing&&!speechQueue.empty())startNextVoice();
         if(wasBusy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty()){resumeAt=juce::Time::getMillisecondCounterHiRes()+900.;if(naturalActive)++turnNumber;}
-        tickNatural();refresh();repaint();
+        tickNatural();
+        if(naturalActive&&turnTiming.submitted>=0.&&!micAttached){
+            const auto now=juce::Time::getMillisecondCounterHiRes();
+            if(voiceStatus.playing){turnTiming.markFirstAudio(now);setStatus(utf8("Réponse vocale · délai ")+juce::String(turnTiming.firstAudioSeconds(),1)+" s");}
+            else if(asrFuture.valid()&&asrCancel&&!asrCancel->load())setStatus(utf8("Transcription française · ")+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
+            else if(future.valid()&&flag&&!flag->load())setStatus(utf8("Réflexion locale · ")+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
+            else if(voiceStatus.preparing)setStatus(utf8("Préparation vocale · ")+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
+        }
+        refresh();repaint();
     }
     void refresh(){
         const bool busy=future.valid()||asrFuture.valid()||micAttached||permissionPending,safe=safeToSpeak&&safeToSpeak();
         const bool voiceBusy=voiceStatus.preparing||voiceStatus.playing||!speechQueue.empty();
         send.setEnabled(safe&&(naturalActive?(micAttached&&naturalCapture.heardSpeech()):(!busy&&!question.getText().trim().isEmpty())));
         send.setButtonText(naturalActive?utf8("Envoyer maintenant"):juce::String("Dialoguer"));
-        microphone.setEnabled(naturalActive||(!busy&&safe&&phraseDevice&&!voiceBusy&&bundledDialogueReady()&&bundledRecognitionReady()));
+        // Avoid filesystem probing on every 30 Hz UI refresh. Starting a
+        // session still checks the assets again in toggleNatural().
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        if(!naturalActive&&!busy&&!voiceBusy&&now>=nextAvailabilityCheck){
+            interactionReady=bundledDialogueReady()&&bundledRecognitionReady();nextAvailabilityCheck=now+2000.;
+        }
+        microphone.setEnabled(naturalActive||(!busy&&safe&&phraseDevice&&!voiceBusy&&interactionReady));
         microphone.setButtonText(!naturalActive?utf8("Démarrer la conversation"):voiceBusy?utf8("Interrompre la voix et reprendre"):(future.valid()&&flag&&!flag->load())?utf8("Interrompre la réflexion"):utf8("Arrêter la conversation"));
         inputChoice.setEnabled(!naturalActive&&!busy);durationChoice.setEnabled(!naturalActive&&!busy);profileChoice.setEnabled(!naturalActive&&!busy);cancel.setEnabled(busy||naturalActive);
         settings.setEnabled(!naturalActive&&!busy&&!voiceStatus.preparing&&!voiceStatus.playing&&speechQueue.empty());
@@ -318,6 +338,7 @@ private:
     juce::TextEditor historyView,question;juce::Label status;juce::TextButton send,cancel,clear,speak,stop,workshop,settings,audioAnalysis,prePostButton,microphone;juce::ComboBox inputChoice,durationChoice,profileChoice;ListeningRetryBudget retryBudget;unsigned turnNumber=1;
     std::vector<MicSelection> naturalInputs;MicCapture naturalCapture;juce::AudioIODevice* naturalDevice=nullptr;
     std::future<RecognitionResult> asrFuture;std::shared_ptr<std::atomic<bool>> asrCancel;
+    ConversationTiming turnTiming;bool replyPlaybackObserved=false,interactionReady=false;double nextAvailabilityCheck=0.;
     bool naturalActive=false,micAttached=false,permissionPending=false;unsigned permissionEpoch=0;double resumeAt=0.,captureDeadline=0.;
     std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
 };

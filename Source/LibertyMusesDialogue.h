@@ -8,8 +8,21 @@ namespace liberty::muses {
 // output is text, never an action, shell command, or project mutation.
 struct DialogueContext{
     Muse muse=Muse::Luma;double bpm=120.;bool playing=false,kit=false;
-    int notes=0;juce::String style;ProjectFacts project;bool followupMuse=false;
+    int notes=0;juce::String style;ProjectFacts project;bool followupMuse=false,spokenMode=false;
 };
+// Time from the end of microphone capture to the first real playback
+// block. Message-thread telemetry only; never used to open the microphone.
+struct ConversationTiming{
+    double submitted=-1.,transcribed=-1.,generated=-1.,firstAudio=-1.;
+    void reset()noexcept{*this={};}
+    void begin(double now)noexcept{reset();submitted=now;}
+    void markTranscribed(double now)noexcept{if(submitted>=0.&&now>=submitted&&transcribed<0.)transcribed=now;}
+    void markGenerated(double now)noexcept{if(transcribed>=0.&&now>=transcribed&&generated<0.)generated=now;}
+    void markFirstAudio(double now)noexcept{if(generated>=0.&&now>=generated&&firstAudio<0.)firstAudio=now;}
+    double elapsedSeconds(double now)const noexcept{return submitted>=0.?std::max(0.,now-submitted)/1000.:0.;}
+    double firstAudioSeconds()const noexcept{return firstAudio>=0.?elapsedSeconds(firstAudio):0.;}
+};
+inline constexpr int dialogueTokenBudget(bool spoken)noexcept{return spoken?80:100;}
 struct DialogueTurn{juce::String question,answer;};
 inline juce::String museName(Muse m){const auto& id=identities[std::min(size_t(m),identities.size()-1)];return juce::String::fromUTF8(id.name.data(),int(id.name.size()));}
 class DialogueHistory{
@@ -77,6 +90,7 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
             }else system+=utf8("; percussion : aucune analyse harmonique.");
         }else system+=utf8("; aucun clip MIDI actif analysable.");
     }
+    if(ctx.spokenMode)system+=utf8(" Pour la conversation vocale, réponds naturellement, avec une idée principale et une ou deux phrases courtes et complètes. Prononce les termes techniques sans balisage ni liste.");
     if(ctx.followupMuse)system+=utf8(" Pour cette discussion collective, complète ou nuance la réponse précédente sans répéter son conseil.");
     const auto current=question.trim().substring(0,2400);
     // Retain a contiguous suffix of whole exchanges, prioritising the most
@@ -98,7 +112,7 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
     messages.add(dialogueMessage("user",current));
     auto* body=new juce::DynamicObject();
     body->setProperty("messages",juce::var(messages));body->setProperty("stream",false);
-    body->setProperty("max_tokens",100);body->setProperty("temperature",0.5);
+    body->setProperty("max_tokens",dialogueTokenBudget(ctx.spokenMode));body->setProperty("temperature",0.5);
     return juce::JSON::toString(juce::var(body),true);
 }
 struct DialogueResult{juce::String answer,error;bool cancelled=false;};
@@ -138,6 +152,11 @@ inline juce::String bundledDialoguePrompt(const juce::String& body){
     prompt+="<|im_start|>assistant\n";
     return prompt.getNumBytesAsUTF8()<=26000?prompt:juce::String();
 }
+inline int bundledDialogueTokenBudget(const juce::String& body){
+    juce::var parsed;if(juce::JSON::parse(body,parsed).failed())return dialogueTokenBudget(false);
+    const auto value=parsed.getProperty("max_tokens",juce::var(dialogueTokenBudget(false)));
+    return std::clamp(int(value),dialogueTokenBudget(true),dialogueTokenBudget(false));
+}
 inline DialogueResult askLocalModel(const juce::String& body,const std::atomic<bool>& cancel){
     DialogueResult result;
     if(cancel.load()){result.cancelled=true;return result;}
@@ -155,7 +174,7 @@ inline DialogueResult askLocalModel(const juce::String& body,const std::atomic<b
     // Keep stdout enabled and separate from diagnostic stderr (which may contain private context).
     juce::ChildProcess child;
     if(!child.start(juce::StringArray{interactionExecutable(root,"llama-cli").getFullPathName(),"-m",bundledDialogueModel(root).getFullPathName(),
-        "-f",request.getFullPathName(),"-n","100","-c","8192","-t","4","-ngl","0","--temp","0.2","--seed","42","--no-display-prompt","--no-conversation","--simple-io","--no-warmup"},juce::ChildProcess::wantStdOut)){
+        "-f",request.getFullPathName(),"-n",juce::String(bundledDialogueTokenBudget(body)),"-c","8192","-t","4","-ngl","0","--temp","0.2","--seed","42","--no-display-prompt","--no-conversation","--simple-io","--no-warmup"},juce::ChildProcess::wantStdOut)){
         result.error=utf8("Impossible de lancer le moteur conversationnel intégré.");return result;
     }
     if(!waitSpeechProcess(child,cancel,120000)||cancel.load()){

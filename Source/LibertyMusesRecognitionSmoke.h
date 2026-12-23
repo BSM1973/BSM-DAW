@@ -119,6 +119,15 @@ inline bool runRecognitionSmoke(){
        !collectiveAnswer.contains("LUMA")||!collectiveAnswer.contains("PULSE")||!collectiveAnswer.contains("ARIA"))return fail("collective whole question and memory");
     memory.add(Muse::Luma,longQuestion,collectiveAnswer);
     if(memory.get(Muse::Luma).size()!=8||!memory.get(Muse::Luma).back().answer.contains("ARIA"))return fail("collective one exchange");
+    ConversationTiming timing;timing.begin(1000.);
+    timing.markGenerated(1100.);if(timing.generated>=0.)return fail("timing phase ordering");
+    timing.markTranscribed(1250.);timing.markGenerated(1600.);timing.markFirstAudio(1900.);timing.markFirstAudio(2200.);
+    if(std::abs(timing.firstAudioSeconds()-.9)>1.e-6||timing.elapsedSeconds(2500.)!=1.5)return fail("first playback timing");
+    timing.reset();if(timing.submitted>=0.||timing.firstAudioSeconds()!=0.)return fail("timing cancellation reset");
+    auto voiceContext=context;voiceContext.spokenMode=true;
+    const auto voiceRequest=dialogueRequest(voiceContext,{},utf8("Quel est le tempo du projet ?"));
+    if(bundledDialogueTokenBudget(request)!=100||bundledDialogueTokenBudget(voiceRequest)!=80||
+       !bundledDialoguePrompt(voiceRequest).contains(utf8("conversation vocale")))return fail("spoken response budget");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){
@@ -135,6 +144,7 @@ inline bool runRecognitionSmoke(){
         if(heard.cancelled||heard.error.isNotEmpty()||!heard.text.containsIgnoreCase("tempo")||!heard.text.containsIgnoreCase("projet")){
             std::fprintf(stderr,"MUSES integrated ASR: %s : %s\n",heard.text.toRawUTF8(),heard.error.toRawUTF8());return fail("integrated French transcription");
         }
+        context.spokenMode=true; // Qualify the actual natural-voice response path for all five MUSES.
         for(const auto& id:identities){
             context.muse=id.id;TeamPlan plan;plan.members[0]=id.id;plan.size=1;
             const auto response=runTeam(context,plan,{},heard.text,noCancel,askLocalModel);
