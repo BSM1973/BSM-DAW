@@ -94,7 +94,7 @@ public:
         g.setColour(colour);g.setFont(19.f);
         g.drawText(utf8("CONVERSATION — ")+juce::String::fromUTF8(id.name.data(),int(id.name.size())),128,10,getWidth()-140,27,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("CONTEXTUAL INTELLIGENCE v0.2.5 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
+        g.drawFittedText(utf8("MUSICAL REASONING v0.2.6 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
         g.setColour(colour);g.setFont(13.f);
         const auto activityLabel=micAttached?(naturalCapture.heardSpeech()?utf8("Parole détectée — je vous écoute"):utf8("En attente de votre voix")):asrFuture.valid()?utf8("Transcription française"):speaking?utf8("Parole en cours"):thinking?utf8("Réflexion / préparation"):lastAnswer.isNotEmpty()?utf8("Réponse disponible"):utf8("Prêt à dialoguer");
         g.drawText(activityLabel,128,73,getWidth()-140,20,juce::Justification::centredLeft);

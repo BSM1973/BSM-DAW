@@ -144,6 +144,26 @@ inline bool runRecognitionSmoke(){
     const auto contextualPrompt=bundledDialoguePrompt(dialogueRequest(musicalContext,{},utf8("Que sait-on du clip actif ?")));
     if(!contextualPrompt.contains(utf8("vélocités MIDI min-max : 30-100"))||
        !contextualPrompt.contains(utf8("Inventaire partiel"))||!contextualPrompt.contains(utf8("ne mesurent pas la polyphonie audible")))return fail("grounded project prompt");
+    if(!clip.temporalAvailable||clip.peakActiveEvents!=2||std::abs(clip.occupiedFraction-.5)>1.e-6||
+       std::abs(clip.longestGapBeats-.25)>1.e-6)return fail("nominal MIDI temporal reasoning");
+    const std::vector<ContextNote> touching{{0,240,60,80,100,false},{240,240,60,80,100,false}};
+    const auto halfOpen=analyzeMusesClip(touching,960,false);
+    if(halfOpen.peakActiveEvents!=1||std::abs(halfOpen.occupiedFraction-.5)>1.e-6||
+       std::abs(halfOpen.longestGapBeats-.5)>1.e-6)return fail("half-open MIDI boundaries");
+    auto secondTrack=track;secondTrack.lane=1;secondTrack.lowPitch=55;secondTrack.highPitch=65;
+    secondTrack.notes=secondTrack.melodicNotes=6;secondTrack.clipTicks=1920;
+    musicalContext.project.tracks={track,secondTrack};
+    const auto reasoning=reasonMusesProject(musicalContext.project);
+    if(!reasoning.available||reasoning.partial||reasoning.completeMelodicTracks!=2||reasoning.registerPairs!=1||
+       reasoning.overlappingRegisterPairs!=1||std::abs(reasoning.weightedDensity-3.)>1.e-6)return fail("bounded project comparisons");
+    musicalContext.project.tracks.push_back(secondTrack);
+    const auto duplicates=reasonMusesProject(musicalContext.project);
+    if(!duplicates.partial||duplicates.completeMelodicTracks!=1||duplicates.registerPairs!=0)return fail("duplicate comparisons excluded");
+    musicalContext.project.tracks.pop_back();
+    musicalContext.muse=Muse::Nexus;
+    const auto reasoningPrompt=bundledDialoguePrompt(dialogueRequest(musicalContext,{},utf8("Que sait-on du projet ?")));
+    if(!reasoningPrompt.contains(utf8("occupation MIDI nominale"))||!reasoningPrompt.contains(utf8("1/1"))||
+       !reasoningPrompt.contains(utf8("ni timbre, ni saturation, ni niveau audio")))return fail("role-specific grounded reasoning");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){

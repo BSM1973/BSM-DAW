@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
+#include <utility>
 namespace liberty::muses {
 // Snapshot only: never changes note positions, selection, clip lengths or audio.
 struct ClipFacts{
@@ -16,11 +17,16 @@ struct ClipFacts{
     std::array<double,12> durationWeights{};
     int distinctOnsets=0,maxNotesAtOnset=0,minVelocity=0,maxVelocity=0,probabilisticNotes=0;
     double lengthBeats=0.;
+    // Nominal scheduled MIDI occupancy, not measured acoustic activity.
+    bool temporalAvailable=false;
+    int peakActiveEvents=0;
+    double occupiedFraction=0.,longestGapBeats=0.;
 };
 template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_t lengthTicks,bool percussion){
     ClipFacts out;out.percussion=percussion;
     if(lengthTicks<=0||source.empty()||source.size()>512)return out;
     std::vector<std::int64_t> onsets;onsets.reserve(source.size());
+    std::vector<std::pair<std::int64_t,int>> boundaries;boundaries.reserve(source.size()*2);
     double totalVelocity=0.,totalDuration=0.;
     for(const auto& n:source){
         if(n.muted||n.probability==0||n.velocity==0)continue;
@@ -40,6 +46,8 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
             else {out.lowPitch=std::min(out.lowPitch,pitch);out.highPitch=std::max(out.highPitch,pitch);}
         }
         onsets.push_back(n.startTick);
+        boundaries.emplace_back(n.startTick,1);
+        boundaries.emplace_back(n.startTick+n.lengthTicks,-1);
     }
     if(!out.notes)return out;
     std::sort(onsets.begin(),onsets.end());
@@ -49,6 +57,23 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
         if(onsets[i]==onsets[i-1]){++out.simultaneous;++run;out.maxNotesAtOnset=std::max(out.maxNotesAtOnset,run);}
         else{++out.distinctOnsets;run=1;}
     }
+    // Sweep half-open note intervals [start,end): a release at the same
+    // tick as a new onset never inflates the peak count. With probability
+    // notes included these are potential events, not guaranteed playback.
+    std::sort(boundaries.begin(),boundaries.end());
+    std::int64_t previousTick=0,covered=0,currentGap=0,longestGap=0;
+    int active=0;
+    for(const auto& edge:boundaries){
+        const auto delta=edge.first-previousTick;
+        if(active>0){covered+=delta;currentGap=0;}
+        else{currentGap+=delta;longestGap=std::max(longestGap,currentGap);}
+        active+=edge.second;out.peakActiveEvents=std::max(out.peakActiveEvents,active);
+        previousTick=edge.first;
+    }
+    currentGap+=lengthTicks-previousTick;
+    longestGap=std::max(longestGap,currentGap);
+    out.temporalAvailable=true;out.occupiedFraction=double(covered)/double(lengthTicks);
+    out.longestGapBeats=double(longestGap)/960.;
     out.lengthBeats=double(lengthTicks)/960.;
     out.density=double(out.notes)*960./double(lengthTicks);
     out.meanVelocity=totalVelocity/out.notes;out.meanDurationBeats=totalDuration/(960.*out.notes);
@@ -122,6 +147,40 @@ inline ProjectInventorySummary summarizeMusesInventory(const ProjectFacts& p)noe
         if(t.percussionNotes>0)++out.percussionTracks;
         if(t.sound==ProjectTrackSound::Plugin)++out.pluginTracks;
         if(t.sound==ProjectTrackSound::DrumKit)++out.drumKitTracks;
+    }
+    return out;
+}
+struct ProjectReasoningSummary{
+    bool available=false,partial=false;
+    int completeNoteTracks=0,completeMelodicTracks=0,registerPairs=0,overlappingRegisterPairs=0;
+    double weightedDensity=0.;
+};
+// Compare only validated, non-limited, uniquely identified track snapshots.
+// Register intersection is a range comparison, not simultaneous playback.
+inline ProjectReasoningSummary reasonMusesProject(const ProjectFacts& p)noexcept{
+    ProjectReasoningSummary out;
+    const auto inventory=summarizeMusesInventory(p);
+    if(!inventory.available)return out;
+    out.available=true;out.partial=inventory.partial;
+    std::array<std::array<unsigned,512>,2> counts{};
+    const auto limit=std::min(p.tracks.size(),maxMusesProjectTracks);
+    for(size_t i=0;i<limit;++i){
+        const auto& t=p.tracks[i];
+        if(validProjectTrackFacts(t))++counts[t.instrument?1:0][size_t(t.lane)];
+    }
+    std::array<std::pair<int,int>,maxMusesProjectTracks> registers{};
+    double notes=0.,ticks=0.;
+    for(size_t i=0;i<limit;++i){
+        const auto& t=p.tracks[i];
+        if(!validProjectTrackFacts(t)||t.limited||counts[t.instrument?1:0][size_t(t.lane)]!=1)continue;
+        if(t.clips>0&&t.clipTicks>0){notes+=double(t.notes);ticks+=double(t.clipTicks);}
+        if(t.notes>0)++out.completeNoteTracks;
+        if(t.melodicNotes>0)registers[size_t(out.completeMelodicTracks++)]={t.lowPitch,t.highPitch};
+    }
+    out.weightedDensity=ticks>0.?notes*960./ticks:0.;
+    for(int i=0;i<out.completeMelodicTracks;++i)for(int j=i+1;j<out.completeMelodicTracks;++j){
+        ++out.registerPairs;const auto a=registers[size_t(i)],b=registers[size_t(j)];
+        if(std::max(a.first,b.first)<=std::min(a.second,b.second))++out.overlappingRegisterPairs;
     }
     return out;
 }

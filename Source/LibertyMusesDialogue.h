@@ -80,6 +80,14 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
                     utf8(" source=")+utf8(t.sound==ProjectTrackSound::DrumKit?"Drum Sampler":t.sound==ProjectTrackSound::Plugin?"plugin instrument identifié":"inconnue")+
                     utf8(" verrou=")+juce::String(t.locked?"oui":"non")+(t.limited?utf8(" partiel; "):juce::String("; "));
             }
+            const auto reasoning=reasonMusesProject(p);
+            if(reasoning.available&&reasoning.completeNoteTracks>0){
+                system+=utf8("; comparaison des pistes non partielles : ")+juce::String(reasoning.completeNoteTracks)
+                    +utf8(" pistes avec notes, densité pondérée par durée des clips : ")+juce::String(reasoning.weightedDensity,2)
+                    +utf8(" notes par noire; paires de registres mélodiques qui se recouvrent : ")
+                    +juce::String(reasoning.overlappingRegisterPairs)+"/"+juce::String(reasoning.registerPairs)
+                    +utf8(". Ce recouvrement ne prouve ni simultanéité ni masquage sonore. ");
+            }
             system+=utf8("Densité calculée sur la somme des longueurs de clips, pas sur le temps global. Les registres peuvent se recouvrir sans conflit audible. Ne déduis pas le timbre ni la tonalité globale; ne recommande pas un plugin précis sans preuve.");
         }
         const auto& f=p.clip;
@@ -96,6 +104,12 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
                     +utf8("; notes à probabilité inférieure à 100 % : ")+juce::String(f.probabilisticNotes)
                     +utf8(". Les départs simultanés ne mesurent pas la polyphonie audible; les vélocités ne prouvent pas le niveau audio.");
             }
+            if(f.temporalAvailable){
+                system+=utf8("; occupation MIDI nominale : ")+juce::String(f.occupiedFraction*100.,1)
+                    +utf8(" % du clip; pic d’événements MIDI actifs : ")+juce::String(f.peakActiveEvents)
+                    +utf8("; plus long intervalle sans note MIDI : ")+juce::String(f.longestGapBeats,2)
+                    +utf8(" noires. Probabilités, pédale, enveloppes, audio et effets peuvent modifier le résultat audible.");
+            }
             if(!f.percussion){
                 system+=utf8("; histogramme des classes de hauteur C C# D D# E F F# G G# A A# B : ");
                 for(int n:f.pitchClasses)system+=juce::String(n)+" ";
@@ -104,6 +118,15 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
                 system+=utf8("Ces données ne déterminent pas la tonalité ni les accords du morceau entier.");
             }else system+=utf8("; percussion : aucune analyse harmonique.");
         }else system+=utf8("; aucun clip MIDI actif analysable.");
+        // Role-specific interpretation, never instructions to mutate a track.
+        switch(ctx.muse){
+            case Muse::Luma:system+=utf8(" En pédagogie, explique un indicateur observé et ce qu’il ne mesure pas.");break;
+            case Muse::Pulse:system+=utf8(" Pour le rythme, distingue placement des départs, durée et vélocité; ne confonds pas hors-grille et erreur musicale.");break;
+            case Muse::Aria:system+=utf8(" Pour l’harmonie, distingue classes de hauteur, registre et durée; ne donne pas une tonalité certaine sans contexte suffisant.");break;
+            case Muse::Atlas:system+=utf8(" Pour l’arrangement, compare les pistes observées sans déduire la simultanéité des clips à partir de leur seule densité.");break;
+            case Muse::Nexus:system+=utf8(" Pour le son, précise que le snapshot MIDI ne mesure ni timbre, ni saturation, ni niveau audio.");break;
+            default:break;
+        }
     }
     system+=utf8(" Pour les questions sur le projet actuel, privilégie cette photographie récente plutôt que les anciens échanges. Distingue faits observés, hypothèses et conseils. Ne présume ni le niveau sonore, ni les effets, ni une tonalité globale à partir de ces seules données MIDI. Si le clip ou l’inventaire manque, demande une précision.");
     if(ctx.spokenMode)system+=utf8(" Pour la conversation vocale, réponds naturellement, avec une idée principale et une ou deux phrases courtes et complètes. Prononce les termes techniques sans balisage ni liste.");
