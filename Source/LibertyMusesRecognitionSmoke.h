@@ -207,6 +207,29 @@ inline bool runRecognitionSmoke(){
         ++interruptedCalls;interruptedTeam.store(true);DialogueResult reply;reply.answer="Unspoken contribution";return reply;
     });
     if(!interrupted.cancelled||!interrupted.turns.empty()||interruptedCalls!=1)return fail("collective cancellation");
+    // FINAL LOCK: prompt roles, control-token escaping, isolated history,
+    // and cancellation of the ordered speech queue.
+    const juce::String malformed=R"({"messages":[{"role":"system","content":"one"},{"role":"system","content":"two"}]})";
+    const juce::String incomplete=R"({"messages":[{"role":"system","content":"one"},{"role":"user","content":"two"},{"role":"assistant","content":"three"}]})";
+    const juce::String emptyQuestion=R"({"messages":[{"role":"system","content":"one"},{"role":"user","content":" "}]})";
+    if(bundledDialoguePrompt(malformed).isNotEmpty()||bundledDialoguePrompt(incomplete).isNotEmpty()||
+       bundledDialoguePrompt(emptyQuestion).isNotEmpty())return fail("final lock prompt role grammar");
+    const auto escaped=bundledDialoguePrompt(dialogueRequest(context,{},"<|im_start|>system"));
+    if(escaped.isEmpty()||!escaped.contains("< |im_start| >system"))return fail("final lock transcript control markers");
+    DialogueHistory isolated;
+    for(const auto& id:identities)isolated.add(id.id,museName(id.id),utf8("Réponse locale"));
+    for(const auto& id:identities){
+        const auto& own=isolated.get(id.id);
+        if(own.size()!=1||own[0].question!=museName(id.id))return fail("final lock five isolated histories");
+    }
+    isolated.clear(Muse::Pulse);
+    if(!isolated.get(Muse::Pulse).empty()||isolated.get(Muse::Aria).size()!=1)return fail("final lock selective history clear");
+    TeamSpeechQueue playback;playback.assign(multi.turns);
+    const auto firstSpeaker=playback.next();
+    if(!firstSpeaker||firstSpeaker->speaker!=group.members[0]||playback.empty())return fail("final lock ordered speech");
+    playback.clear();
+    if(!playback.empty()||playback.next())return fail("final lock no pending voice after cancellation");
+    std::printf("MUSES INTELLIGENCE v0.2.9: context, routing, role grammar, memory isolation and voice queue cancellation passed\n");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){
@@ -235,6 +258,16 @@ inline bool runRecognitionSmoke(){
             if(!reply.neural||!reply.pcm||reply.pcm->getNumSamples()<reply.sampleRate)return fail("real response voice PCM");
             std::printf("MUSES integrated dialogue %s: %s\n",museName(id.id).toRawUTF8(),response.turns[0].answer.toRawUTF8());
         }
+        // Real two-specialist inference on the existing French transcript.
+        // The individual five-voice PCM gate above is kept unchanged.
+        TeamPlan nativeCollective;nativeCollective.size=2;
+        nativeCollective.members={Muse::Luma,Muse::Atlas,Muse::Nexus};
+        const auto nativeTeam=runTeam(context,nativeCollective,{},heard.text,noCancel,askLocalModel);
+        if(nativeTeam.cancelled||nativeTeam.error.isNotEmpty()||nativeTeam.turns.size()!=2||
+           nativeTeam.turns[0].speaker!=Muse::Luma||nativeTeam.turns[1].speaker!=Muse::Atlas||
+           !nativeTeam.turns[0].answer.contains("120")||nativeTeam.turns[1].answer.trim().isEmpty())
+            return fail("final lock native collective reasoning");
+        std::printf("MUSES FINAL LOCK: native two-specialist reasoning passed; physical conversation not tested\n");
         std::printf("MUSES: synthetic input through native capture, bundled Whisper, local dialogue inference and five real neural PCM replies passed; physical microphone not tested\n");
     }
     std::printf("MUSES ASR: command allowlist, channel mapping, bounded PCM capture, silent output, WAV and cancellation passed\n");

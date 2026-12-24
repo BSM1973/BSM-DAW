@@ -184,12 +184,16 @@ inline DialogueResult parseDialogueResponse(const juce::String& json){
 inline juce::String bundledDialoguePrompt(const juce::String& body){
     juce::var parsed;if(juce::JSON::parse(body,parsed).failed())return {};
     const auto messages=parsed.getProperty("messages",juce::var());
-    const auto* seq=messages.getArray();if(!seq||seq->isEmpty()||seq->size()>24)return {};
-    juce::String prompt;
+    // Exactly one system message, complete user/assistant history pairs,
+    // then the current user question. Reject malformed role sequences.
+    const auto* seq=messages.getArray();if(!seq||seq->size()<2||seq->size()>24||seq->size()%2!=0)return {};
+    juce::String prompt;int index=0;
     for(const auto& item:*seq){
         const auto role=item.getProperty("role",juce::var()).toString();
         const auto content=item.getProperty("content",juce::var());
-        if((role!="system"&&role!="user"&&role!="assistant")||!content.isString())return {};
+        const auto* expected=index==0?"system":index%2==1?"user":"assistant";
+        if(role!=expected||!content.isString()||content.toString().trim().isEmpty())return {};
+        ++index;
         prompt+="<|im_start|>"+role+"\n"+content.toString().replace("<|","< |").replace("|>","| >")+"<|im_end|>\n";
     }
     prompt+="<|im_start|>assistant\n";
