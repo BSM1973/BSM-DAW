@@ -14,6 +14,8 @@ struct ClipFacts{
     int lowPitch=0,highPitch=0;
     double meanVelocity=0.,meanDurationBeats=0.;
     std::array<double,12> durationWeights{};
+    int distinctOnsets=0,maxNotesAtOnset=0,minVelocity=0,maxVelocity=0,probabilisticNotes=0;
+    double lengthBeats=0.;
 };
 template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_t lengthTicks,bool percussion){
     ClipFacts out;out.percussion=percussion;
@@ -25,6 +27,9 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
         if(n.startTick<0||n.startTick>=lengthTicks||n.lengthTicks<1||n.lengthTicks>lengthTicks-n.startTick||int(n.pitch)<0||n.pitch>127)return {};
         if(int(n.velocity)<1||int(n.velocity)>127||int(n.probability)<1||int(n.probability)>100)return {};
         ++out.notes;
+        if(out.notes==1)out.minVelocity=out.maxVelocity=int(n.velocity);
+        else{out.minVelocity=std::min(out.minVelocity,int(n.velocity));out.maxVelocity=std::max(out.maxVelocity,int(n.velocity));}
+        if(int(n.probability)<100)++out.probabilisticNotes;
         totalVelocity+=double(n.velocity);totalDuration+=double(n.lengthTicks);
         if(n.startTick%240!=0)++out.offGrid;
         if(!percussion){
@@ -38,7 +43,13 @@ template<class Notes> ClipFacts analyzeMusesClip(const Notes& source,std::int64_
     }
     if(!out.notes)return out;
     std::sort(onsets.begin(),onsets.end());
-    for(size_t i=1;i<onsets.size();++i)if(onsets[i]==onsets[i-1])++out.simultaneous;
+    // Count simultaneous starts, not overlapping durations or audible polyphony.
+    out.distinctOnsets=1;out.maxNotesAtOnset=1;int run=1;
+    for(size_t i=1;i<onsets.size();++i){
+        if(onsets[i]==onsets[i-1]){++out.simultaneous;++run;out.maxNotesAtOnset=std::max(out.maxNotesAtOnset,run);}
+        else{++out.distinctOnsets;run=1;}
+    }
+    out.lengthBeats=double(lengthTicks)/960.;
     out.density=double(out.notes)*960./double(lengthTicks);
     out.meanVelocity=totalVelocity/out.notes;out.meanDurationBeats=totalDuration/(960.*out.notes);
     if(!percussion&&totalDuration>0.)for(double& weight:out.durationWeights)weight/=totalDuration;
@@ -89,4 +100,29 @@ struct ProjectFacts{
     std::vector<ProjectTrackFacts> tracks{};
     std::uint64_t destinationRevision=0;
 };
+struct ProjectInventorySummary{
+    bool available=false,partial=false;
+    int observedTracks=0,tracksWithNotes=0,melodicTracks=0,percussionTracks=0,pluginTracks=0,drumKitTracks=0;
+};
+// Summarise only valid, uniquely identified track snapshots. Partial
+// entries are counted as observed, but never treated as complete coverage.
+inline ProjectInventorySummary summarizeMusesInventory(const ProjectFacts& p)noexcept{
+    ProjectInventorySummary out;
+    if(!p.available||!p.inventoryAvailable)return out;
+    out.available=true;out.partial=p.inventoryLimited||p.tracks.size()>maxMusesProjectTracks;
+    std::array<std::array<bool,512>,2> seen{};
+    for(size_t i=0;i<std::min(p.tracks.size(),maxMusesProjectTracks);++i){
+        const auto& t=p.tracks[i];
+        if(!validProjectTrackFacts(t)){out.partial=true;continue;}
+        auto& exists=seen[t.instrument?1:0][size_t(t.lane)];
+        if(exists){out.partial=true;continue;}
+        exists=true;++out.observedTracks;out.partial|=t.limited;
+        if(t.notes>0)++out.tracksWithNotes;
+        if(t.melodicNotes>0)++out.melodicTracks;
+        if(t.percussionNotes>0)++out.percussionTracks;
+        if(t.sound==ProjectTrackSound::Plugin)++out.pluginTracks;
+        if(t.sound==ProjectTrackSound::DrumKit)++out.drumKitTracks;
+    }
+    return out;
+}
 }

@@ -128,6 +128,22 @@ inline bool runRecognitionSmoke(){
     const auto voiceRequest=dialogueRequest(voiceContext,{},utf8("Quel est le tempo du projet ?"));
     if(bundledDialogueTokenBudget(request)!=100||bundledDialogueTokenBudget(voiceRequest)!=80||
        !bundledDialoguePrompt(voiceRequest).contains(utf8("conversation vocale")))return fail("spoken response budget");
+    // Analytical fixtures describe isolated MIDI events, not generated music.
+    struct ContextNote{std::int64_t startTick,lengthTicks;int pitch,velocity,probability;bool muted;};
+    const std::vector<ContextNote> events{{0,240,60,30,100,false},{0,240,60,100,50,false},{480,240,60,80,100,false},{720,240,60,127,100,true}};
+    auto musicalContext=context;musicalContext.project.available=true;musicalContext.project.inventoryAvailable=true;
+    musicalContext.project.clip=analyzeMusesClip(events,960,false);
+    const auto& clip=musicalContext.project.clip;
+    if(!clip.available||clip.notes!=3||clip.distinctOnsets!=2||clip.maxNotesAtOnset!=2||
+       clip.minVelocity!=30||clip.maxVelocity!=100||clip.probabilisticNotes!=1||clip.lengthBeats!=1.)return fail("contextual clip facts");
+    ProjectTrackFacts track;track.instrument=true;track.sound=ProjectTrackSound::Plugin;
+    track.notes=3;track.melodicNotes=3;track.clips=1;track.clipTicks=960;track.lowPitch=track.highPitch=60;
+    musicalContext.project.tracks={track,track};
+    const auto inventory=summarizeMusesInventory(musicalContext.project);
+    if(!inventory.available||!inventory.partial||inventory.observedTracks!=1||inventory.pluginTracks!=1||inventory.melodicTracks!=1)return fail("contextual inventory bounds");
+    const auto contextualPrompt=bundledDialoguePrompt(dialogueRequest(musicalContext,{},utf8("Que sait-on du clip actif ?")));
+    if(!contextualPrompt.contains(utf8("vélocités MIDI min-max : 30-100"))||
+       !contextualPrompt.contains(utf8("Inventaire partiel"))||!contextualPrompt.contains(utf8("ne mesurent pas la polyphonie audible")))return fail("grounded project prompt");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){

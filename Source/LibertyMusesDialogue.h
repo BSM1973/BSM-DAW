@@ -58,9 +58,16 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
         system+=utf8("; signature : ")+juce::String(p.numerator)+"/"+juce::String(p.denominator)
             +utf8("; pistes audio/MIDI/instruments : ")+juce::String(p.audio)+"/"+juce::String(p.midi)+"/"+juce::String(p.instruments)
             +utf8("; piste sélectionnée (type 1 audio, 2 MIDI, 3 instrument) : ")+juce::String(p.selectedKind)+" #"+juce::String(p.selectedNumber);
-        if(p.inventoryAvailable){
+        const auto inventory=summarizeMusesInventory(p);
+        if(inventory.available){
+            system+=utf8("; synthèse des pistes observées : ")+juce::String(inventory.observedTracks)
+                +utf8(" examinées, dont ")+juce::String(inventory.tracksWithNotes)+utf8(" avec notes, ")
+                +juce::String(inventory.melodicTracks)+utf8(" avec notes mélodiques, ")+juce::String(inventory.percussionTracks)
+                +utf8(" avec notes de percussion, ")+juce::String(inventory.pluginTracks)+utf8(" avec plugin identifié, ")
+                +juce::String(inventory.drumKitTracks)+utf8(" avec Drum Sampler. Catégories non exclusives. ")
+                +(inventory.partial?utf8("Inventaire partiel : ne pas extrapoler au projet entier."):utf8("Périmètre limité aux clips MIDI natifs."));
             system+=utf8("; inventaire borné de clips MIDI natifs enregistrés (pas une analyse audio ni des clips Step Seq) : ");
-            system+=p.inventoryLimited?utf8("partiel. "):utf8("dans la limite du périmètre. ");
+            system+=inventory.partial?utf8("partiel. "):utf8("dans la limite du périmètre. ");
             size_t count=0;
             for(const auto& t:p.tracks){
                 if(count++>=maxMusesProjectTracks)break;
@@ -81,6 +88,14 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
                 +utf8("; notes hors grille 1/16 : ")+juce::String(f.offGrid)+utf8("; densité par noire : ")+juce::String(f.density,2)
                 +utf8("; notes supplémentaires aux mêmes instants : ")+juce::String(f.simultaneous)
                 +utf8("; vélocité moyenne : ")+juce::String(f.meanVelocity,1)+utf8("; durée moyenne en noires : ")+juce::String(f.meanDurationBeats,2);
+            if(f.distinctOnsets>0&&f.minVelocity>0){
+                system+=utf8("; longueur du clip en noires : ")+juce::String(f.lengthBeats,2)
+                    +utf8("; instants de départ distincts : ")+juce::String(f.distinctOnsets)
+                    +utf8("; maximum de notes démarrant au même instant : ")+juce::String(f.maxNotesAtOnset)
+                    +utf8("; vélocités MIDI min-max : ")+juce::String(f.minVelocity)+"-"+juce::String(f.maxVelocity)
+                    +utf8("; notes à probabilité inférieure à 100 % : ")+juce::String(f.probabilisticNotes)
+                    +utf8(". Les départs simultanés ne mesurent pas la polyphonie audible; les vélocités ne prouvent pas le niveau audio.");
+            }
             if(!f.percussion){
                 system+=utf8("; histogramme des classes de hauteur C C# D D# E F F# G G# A A# B : ");
                 for(int n:f.pitchClasses)system+=juce::String(n)+" ";
@@ -90,6 +105,7 @@ inline juce::String dialogueRequest(const DialogueContext& ctx,const std::vector
             }else system+=utf8("; percussion : aucune analyse harmonique.");
         }else system+=utf8("; aucun clip MIDI actif analysable.");
     }
+    system+=utf8(" Pour les questions sur le projet actuel, privilégie cette photographie récente plutôt que les anciens échanges. Distingue faits observés, hypothèses et conseils. Ne présume ni le niveau sonore, ni les effets, ni une tonalité globale à partir de ces seules données MIDI. Si le clip ou l’inventaire manque, demande une précision.");
     if(ctx.spokenMode)system+=utf8(" Pour la conversation vocale, réponds naturellement, avec une idée principale et une ou deux phrases courtes et complètes. Prononce les termes techniques sans balisage ni liste.");
     if(ctx.followupMuse)system+=utf8(" Pour cette discussion collective, complète ou nuance la réponse précédente sans répéter son conseil.");
     const auto current=question.trim().substring(0,2400);
