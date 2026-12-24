@@ -65,7 +65,7 @@ public:
         run.onClick=[this]{begin();};cancelButton.onClick=[this]{if(flag)flag->store(true);status.setText(juce::String::fromUTF8("Annulation demandée"),juce::dontSendNotification);};
         trackA.onChange=trackB.onChange=[this]{showResults();};
         resolution.onChange=[this]{results.clear();showResults();};
-        metrics.setFont(juce::Font(13.f));advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(false);
+        metrics.setFont(juce::Font(13.f));advice.setMultiLine(true);advice.setReadOnly(true);advice.setScrollbarsShown(true);
         setSize(660,500);showResults();startTimerHz(15);
     }
     ~AudioAwarenessPanel()override{stopTimer();if(flag)flag->store(true);if(worker.valid())worker.wait();}
@@ -80,7 +80,7 @@ public:
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff101821));g.setColour(juce::Colour(0xff769aff));g.setFont(18.f);
-        g.drawText("NEXUS - AUDIO AWARENESS",12,8,getWidth()-24,28,juce::Justification::centredLeft);
+        g.drawText("NEXUS - MIX ANALYSIS v0.2.7",12,8,getWidth()-24,28,juce::Justification::centredLeft);
         const auto* a=find(trackA.getSelectedId()),*b=find(trackB.getSelectedId());
         const float width=float(getWidth()-24)/8.f;
         constexpr const char* labels[]={"0-60","60-120","120-250","250-500","500-2k","2-6k","6-12k","12k+"};
@@ -135,6 +135,23 @@ private:
             message+="\nCalcul A : "+juce::String(a->elapsedMs,1)+" ms | PCM "+juce::String(double(a->renderBytes)/1048576.,2)+" MiB.";
             const auto* comparison=b&&b!=a?&b->facts:nullptr;
             const auto review=suggestAudioMixReview(a->facts,comparison);
+            if(a->facts.diagnosticsAvailable&&!a->facts.silent){
+                const auto& f=a->facts;
+                message+=juce::String::fromUTF8("\nMarge avant 0 dBFS (crête échantillon) : ")+juce::String(-f.peakDb,1)+" dB";
+                message+=juce::String::fromUTF8(" | échantillons ≥ 0 dBFS : ")+juce::String(f.sampleClipFraction*100.,3)+" %.";
+                if(f.windowRangeAvailable)message+=juce::String::fromUTF8("\nÉcart RMS P90-P10 des fenêtres actives de 10 ms : ")+juce::String(f.windowRangeDb,1)+" dB.";
+                if(f.stereo){
+                    message+=juce::String::fromUTF8("\nRMS G/D : ")+juce::String(f.channelRmsDb[0],1)+" / "+juce::String(f.channelRmsDb[1],1)+" dBFS.";
+                    if(f.correlationAvailable)message+=juce::String::fromUTF8(" Corrélation : ")+juce::String(f.correlation,2)+".";
+                    else message+=juce::String::fromUTF8(" Corrélation non mesurable sur cet extrait.");
+                    if(f.balanceAvailable)message+=juce::String::fromUTF8(" Balance G-D : ")+juce::String(f.balanceDb,1)+" dB.";
+                }
+                if(review.checkStereo)message+=juce::String::fromUTF8("\nNEXUS : corrélation négative ; contrôler à l’écoute mono.");
+                if(review.checkBalance)message+=juce::String::fromUTF8("\nNEXUS : écart G/D important ; vérifier s’il est intentionnel.");
+                if(review.oneSidedChannel)message+=juce::String::fromUTF8("\nNEXUS : un seul canal stéréo est actif dans cet extrait.");
+                if(review.checkDC)message+=juce::String::fromUTF8("\nNEXUS : composante continue mesurable ; vérifier la source.");
+                message+=juce::String::fromUTF8("\nMesures d’extrait : ni LUFS, ni true peak, ni diagnostic de masquage.");
+            }
             if(review.checkHeadroom)message+=juce::String::fromUTF8("\nNEXUS : vérifier la marge de niveau.");
             if(review.checkDynamics)message+=juce::String::fromUTF8("\nNEXUS : écouter la dynamique avant compression.");
             if(comparison){const auto overlap=compareAudioAwareness(a->facts,*comparison);

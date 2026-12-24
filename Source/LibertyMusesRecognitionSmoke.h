@@ -2,6 +2,7 @@
 #include "LibertyMusesRecognition.h"
 #include "LibertyMusesPanel.h"
 #include "LibertyMusesTeam.h"
+#include "LibertyMusesAudioAwareness.h"
 #include <cstdio>
 namespace liberty::muses {
 inline bool runRecognitionSmoke(){
@@ -164,6 +165,22 @@ inline bool runRecognitionSmoke(){
     const auto reasoningPrompt=bundledDialoguePrompt(dialogueRequest(musicalContext,{},utf8("Que sait-on du projet ?")));
     if(!reasoningPrompt.contains(utf8("occupation MIDI nominale"))||!reasoningPrompt.contains(utf8("1/1"))||
        !reasoningPrompt.contains(utf8("ni timbre, ni saturation, ni niveau audio")))return fail("role-specific grounded reasoning");
+    // Numeric sample fixtures for diagnostics only, never played.
+    std::vector<float> sampleL(4096),sampleR(4096);
+    for(size_t i=0;i<sampleL.size();++i){sampleL[i]=(i%2?.25f:-.25f);sampleR[i]=-sampleL[i]*.25f;}
+    const float* stereoSamples[]{sampleL.data(),sampleR.data()};
+    auto stereoFacts=analyzeAudioAwareness(stereoSamples,2,sampleL.size(),48000.,1024);
+    const auto mixReview=suggestAudioMixReview(stereoFacts);
+    if(!validAudioAwareness(stereoFacts)||!stereoFacts.correlationAvailable||std::abs(stereoFacts.correlation+1.)>1.e-6||
+       !stereoFacts.balanceAvailable||std::abs(stereoFacts.balanceDb-12.0412)>.01||
+       !mixReview.checkStereo||!mixReview.checkBalance)return fail("stereo mix diagnostics");
+    std::fill(sampleR.begin(),sampleR.end(),0.f);
+    stereoFacts=analyzeAudioAwareness(stereoSamples,2,sampleL.size(),48000.,1024);
+    if(stereoFacts.correlationAvailable||!suggestAudioMixReview(stereoFacts).oneSidedChannel)return fail("one-sided stereo diagnostics");
+    std::fill(sampleL.begin(),sampleL.end(),1.f);
+    const auto monoFacts=analyzeAudioAwareness(stereoSamples,1,sampleL.size(),48000.,1024);
+    if(!validAudioAwareness(monoFacts)||monoFacts.stereo||monoFacts.sampleClipFraction!=1.||
+       !suggestAudioMixReview(monoFacts).checkDC||!suggestAudioMixReview(monoFacts).checkHeadroom)return fail("sample peak and DC diagnostics");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){
