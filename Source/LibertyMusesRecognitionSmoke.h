@@ -181,6 +181,32 @@ inline bool runRecognitionSmoke(){
     const auto monoFacts=analyzeAudioAwareness(stereoSamples,1,sampleL.size(),48000.,1024);
     if(!validAudioAwareness(monoFacts)||monoFacts.stereo||monoFacts.sampleClipFraction!=1.||
        !suggestAudioMixReview(monoFacts).checkDC||!suggestAudioMixReview(monoFacts).checkHeadroom)return fail("sample peak and DC diagnostics");
+    const auto routed=planTeam(Muse::Luma,utf8("NEXUS et ARIA : rythme, batterie, mélodie."));
+    if(!validTeamPlan(routed)||routed.size!=3||routed.members[0]!=Muse::Luma||routed.members[1]!=Muse::Aria||
+       routed.members[2]!=Muse::Nexus)return fail("explicit specialist routing");
+    const auto scores=teamRoutingScores(utf8("La raison de cette harmonie : vélocité."));
+    if(scores[size_t(Muse::Nexus)]!=0||scores[size_t(Muse::Aria)]<=0||scores[size_t(Muse::Pulse)]<=0)return fail("whole-word French routing");
+    TeamPlan invalid;invalid.size=2;invalid.members={Muse::Luma,Muse::Luma,Muse::Aria};
+    int invalidCalls=0;
+    const auto rejected=runTeam(context,invalid,{},longQuestion,teamCancel,[&](const juce::String&,const std::atomic<bool>&){
+        ++invalidCalls;DialogueResult reply;reply.answer="invalid";return reply;
+    });
+    if(invalidCalls||rejected.error.isEmpty()||!rejected.turns.empty())return fail("duplicate specialist rejection");
+    int collaborativeCalls=0;bool allContributions=true;
+    const auto multi=runTeam(context,group,{},longQuestion,teamCancel,[&](const juce::String& body,const std::atomic<bool>&){
+        const auto p=bundledDialoguePrompt(body);
+        if(collaborativeCalls==2&&(!p.contains("Contribution Alpha")||!p.contains("Contribution Beta")||
+            !p.contains(utf8("Tu conclus le tour"))||!p.contains("FIN DE QUESTION")))allContributions=false;
+        DialogueResult reply;reply.answer=collaborativeCalls==0?"Contribution Alpha":collaborativeCalls==1?"Contribution Beta":"Contribution Gamma";
+        ++collaborativeCalls;return reply;
+    });
+    if(!allContributions||collaborativeCalls!=3||multi.turns.size()!=3||
+       teamNames(group)!="LUMA / PULSE / ARIA")return fail("collective synthesis and evidence");
+    std::atomic<bool> interruptedTeam{false};int interruptedCalls=0;
+    const auto interrupted=runTeam(context,group,{},longQuestion,interruptedTeam,[&](const juce::String&,const std::atomic<bool>&){
+        ++interruptedCalls;interruptedTeam.store(true);DialogueResult reply;reply.answer="Unspoken contribution";return reply;
+    });
+    if(!interrupted.cancelled||!interrupted.turns.empty()||interruptedCalls!=1)return fail("collective cancellation");
     const auto prompt=bundledDialoguePrompt(request);
     if(prompt.isEmpty()||!prompt.contains("120")||!prompt.endsWith("<|im_start|>assistant\n"))return fail("local dialogue prompt");
     if(juce::SystemStats::getEnvironmentVariable("LIBERTY_MUSES_REQUIRE_INTERACTION",{})=="1"){

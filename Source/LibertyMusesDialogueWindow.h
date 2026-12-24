@@ -94,7 +94,7 @@ public:
         g.setColour(colour);g.setFont(19.f);
         g.drawText(utf8("CONVERSATION — ")+juce::String::fromUTF8(id.name.data(),int(id.name.size())),128,10,getWidth()-140,27,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffb7cad6));g.setFont(12.f);
-        g.drawFittedText(utf8("MIX ANALYSIS v0.2.7 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
+        g.drawFittedText(utf8("COLLABORATIVE INTELLIGENCE v0.2.8 · traitement local · aucune action automatique"),128,39,getWidth()-140,30,juce::Justification::centredLeft,2);
         g.setColour(colour);g.setFont(13.f);
         const auto activityLabel=micAttached?(naturalCapture.heardSpeech()?utf8("Parole détectée — je vous écoute"):utf8("En attente de votre voix")):asrFuture.valid()?utf8("Transcription française"):speaking?utf8("Parole en cours"):thinking?utf8("Réflexion / préparation"):lastAnswer.isNotEmpty()?utf8("Réponse disponible"):utf8("Prêt à dialoguer");
         g.drawText(activityLabel,128,73,getWidth()-140,20,juce::Justification::centredLeft);
@@ -252,11 +252,11 @@ private:
         const bool group=collective.getToggleState();
         TeamPlan plan;if(group)plan=planTeam(muse,q);else{plan.members[0]=muse;plan.size=1;}
         auto memory=group?shared.get(Muse::Luma):history.get(muse);
-        pendingQuestion=q;lastAnswer.clear();speechQueue.clear();requestGroup=group;
+        pendingQuestion=q;lastAnswer.clear();speechQueue.clear();requestGroup=group;activeTeam=group?teamNames(plan):juce::String();
         try{
             flag=std::make_shared<std::atomic<bool>>(false);
             future=std::async(std::launch::async,[context,plan,memory=std::move(memory),q,flag=flag]()mutable{return runTeam(context,plan,std::move(memory),q,*flag,askLocalModel);});
-            setStatus(utf8("Réflexion du modèle local…"));
+            setStatus(activeTeam.isNotEmpty()?utf8("Réflexion · ")+activeTeam:utf8("Réflexion du modèle local…"));
         }catch(...){endNatural();setStatus(utf8("Impossible de démarrer la conversation."));}
         refresh();
     }
@@ -303,7 +303,7 @@ private:
             const auto now=juce::Time::getMillisecondCounterHiRes();
             if(voiceStatus.playing){turnTiming.markFirstAudio(now);setStatus(utf8("Réponse vocale · délai ")+juce::String(turnTiming.firstAudioSeconds(),1)+" s");}
             else if(asrFuture.valid()&&asrCancel&&!asrCancel->load())setStatus(utf8("Transcription française · ")+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
-            else if(future.valid()&&flag&&!flag->load())setStatus(utf8("Réflexion locale · ")+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
+            else if(future.valid()&&flag&&!flag->load())setStatus(utf8("Réflexion · ")+(activeTeam.isNotEmpty()?activeTeam+" · ":juce::String())+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
             else if(voiceStatus.preparing)setStatus(utf8("Préparation vocale · ")+juce::String(turnTiming.elapsedSeconds(now),1)+" s");
         }
         refresh();repaint();
@@ -340,7 +340,7 @@ private:
     std::future<RecognitionResult> asrFuture;std::shared_ptr<std::atomic<bool>> asrCancel;
     ConversationTiming turnTiming;bool replyPlaybackObserved=false,interactionReady=false;double nextAvailabilityCheck=0.;
     bool naturalActive=false,micAttached=false,permissionPending=false;unsigned permissionEpoch=0;double resumeAt=0.,captureDeadline=0.;
-    std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer;VoiceStatus voiceStatus;
+    std::future<TeamResult> future;std::shared_ptr<std::atomic<bool>> flag;juce::String pendingQuestion,lastAnswer,activeTeam;VoiceStatus voiceStatus;
 };
 class DialogueWindow final:public juce::DocumentWindow{
 public:
