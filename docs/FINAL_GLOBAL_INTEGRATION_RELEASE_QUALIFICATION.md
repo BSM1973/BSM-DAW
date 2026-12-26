@@ -2,7 +2,7 @@
 
 26 décembre 2026 — MAIN.
 
-**Statut : intégration automatisée verte ; GOLD MASTER macOS ARM64 confirmé ; Windows x64 en attente de qualification physique ; publication globale non autorisée.**
+**Statut : GLOBAL MASTER APPROVAL technique (CI) vert sur le candidat figé ; GOLD MASTER macOS ARM64 confirmé ; validation physique Windows x64 en attente ; approbation de publication multiplateforme non acquise.**
 
 ## Référence figée
 
@@ -41,7 +41,18 @@ Les archives sont non expirées au 26 décembre, expiration le 7 janvier 2027. C
 - [x] Régressions globales observées vertes, dont la stabilité et les voix natives.
 - [x] Confirmation physique Mac reçue.
 - [ ] Qualification physique Windows : lancement, sélection du périphérique audio, lecture/enregistrement, import/export, sauvegarde/réouverture, dialogue continu en français, cinq voix, annulation et DSP simultané à 32/64 samples si supportés, comparaison du projet témoin avec/sans MUSES. Noter les défauts et les conditions réelles.
-- [ ] Contrôle des éventuels workflows du présent commit documentaire.
+- [x] Contrôle des quatre workflows du commit d’intégration `84605a3b0b4da021d9ed071acfe174365c1e0ad8` : tous verts (voir ci-dessous).
 - [ ] Approbation globale après validation des points précédents ; aucun lancement de notarisation ni publication avant autorisation.
 
 Vert : passer à l'étape suivante. Rouge : analyser le job/essai concerné, corriger sur MAIN, requalifier le candidat. Non testé n'est pas vert. Aucun Autopilot, aucune nouvelle branche. Ce rapport ne change ni les sources ni les binaires.
+
+## GLOBAL MASTER APPROVAL — décision technique du 26 décembre 2026
+
+Les quatre workflows déclenchés par le commit documentaire d’intégration `84605a3b0b4da021d9ed071acfe174365c1e0ad8` sont terminés avec succès :
+
+- [MUSES Final Structure QA — 51914784516](https://github.com/BSM1973/BSM-DAW/actions/runs/51914784516) : vert.
+- [MUSES Song Creator QA — 51914784470](https://github.com/BSM1973/BSM-DAW/actions/runs/51914784470) : vert.
+- [Liberty Fast Diagnostic — 51914784487](https://github.com/BSM1973/BSM-DAW/actions/runs/51914784487) : vert.
+- [MUSES Native Final Qualification — 51914784552](https://github.com/BSM1973/BSM-DAW/actions/runs/51914784552) : vert après relance ciblée. Le premier essai Windows a subi HTTP 503 Backend.max_conn reached lors de la récupération d’une dépendance ; la relance a qualifié Windows, Mac et la transcription indépendante des 20 WAV. Aucun changement de DSP ou de voix pour corriger l'incident réseau.
+
+Décision : approbation **technique** du candidat global et maintien du Gold Master physique Mac. Les deux archives BASE exactes, leurs empreintes et le commit exécutable restent ceux de la section précédente. Le test matériel Windows n’est ni présumé ni remplacé par la CI ; la publication multiplateforme reste bloquée jusqu’à sa confirmation. Les éventuels workflows déclenchés par ce nouvel enregistrement documentaire ne sont pas présumés verts ; les contrôler avant publication. Aucun Autopilot, aucune nouvelle branche, aucune notarisation ni publication.
